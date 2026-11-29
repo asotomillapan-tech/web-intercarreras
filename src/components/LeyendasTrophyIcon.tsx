@@ -1,3 +1,5 @@
+import { TOTY_ISO_SVG } from './TotyVisuals';
+
 interface LeyendasTrophyIconProps {
   title: string;
   kind?: 'trophy' | 'award';
@@ -13,6 +15,25 @@ export function LeyendasTrophyIcon({
   const lower = title.toLowerCase();
 
   if (kind === 'award') {
+    const isToty =
+      lower.includes('toty') ||
+      lower.includes('equipo ideal') ||
+      lower.includes('team of the year');
+
+    if (isToty) {
+      return (
+        <span
+          className={`${dim} shrink-0 inline-flex items-center justify-center rounded-lg bg-gradient-to-b from-[#1a49cc] to-[#06102e] border border-[#9ec8ff]/45 p-1 shadow-[0_6px_16px_-6px_rgba(64,132,255,0.75)]`}
+        >
+          <img
+            src={TOTY_ISO_SVG}
+            alt="TOTY"
+            className="w-full h-full object-contain select-none"
+          />
+        </span>
+      );
+    }
+
     const isMvp = lower.includes('mvp');
     const isGlove = lower.includes('guante');
     const isScorer = lower.includes('goleador') || lower.includes('anotador');

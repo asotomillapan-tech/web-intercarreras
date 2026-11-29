@@ -9,15 +9,18 @@ import {
   buildWeeklyLeaderboardViews,
   calculateCareerLeaderboardScore,
   computeCreativeLegacyBanner,
+  countTotyAwards,
   createInitialCareerState,
   drawSemesterFocusCards,
   evaluateCoachRenewal,
   evaluateSportsScholarship,
+  evaluateTotySelection,
   evaluateVisualMiniGameOutcome,
   FOCUS_CARD_POOL,
   formatWeeklyCountdown,
   generateMidSemesterDilemma,
   generateRivalInterview,
+  generateSemesterStats,
   getCareerExclusiveEvent,
   getCareerExclusiveEvents,
   getChileWeekInfo,
@@ -26,6 +29,7 @@ import {
   getTrialAcceptanceChance,
   getVisualMiniGameScenario,
   inferCareerYears,
+  isTotyAwardTitle,
   pickContextualKeyMoment,
   pickSeleccionTournamentForSemester,
   pickSemesterEvent,
@@ -855,6 +859,112 @@ describe('leyendasEngine', () => {
     const legacy = computeCreativeLegacyBanner(career);
     assert.equal(legacy.tier, 'GOAT');
     assert.equal(legacy.title, 'El GOAT de Efiorentina');
+  });
+
+  it('awards TOTY strictly by individual performance across ALL 12 positions and even without winning the championship', () => {
+    const positionMatrix: Array<{ sportKey: 'futbol' | 'basquet' | 'voley'; pos: string }> = [
+      { sportKey: 'futbol', pos: 'DEL' },
+      { sportKey: 'futbol', pos: 'MED' },
+      { sportKey: 'futbol', pos: 'DEF' },
+      { sportKey: 'futbol', pos: 'ARQ' },
+      { sportKey: 'basquet', pos: 'BASE' },
+      { sportKey: 'basquet', pos: 'ESC' },
+      { sportKey: 'basquet', pos: 'ALA' },
+      { sportKey: 'basquet', pos: 'PIV' },
+      { sportKey: 'voley', pos: 'ARM' },
+      { sportKey: 'voley', pos: 'PUN' },
+      { sportKey: 'voley', pos: 'CEN' },
+      { sportKey: 'voley', pos: 'LIB' },
+    ];
+
+    for (const { sportKey, pos } of positionMatrix) {
+      const semStats = generateSemesterStats({
+        sportKey,
+        pos,
+        ovr: 85,
+        statMult: 1.25,
+        extraBonus: 3,
+        matchesPlayed: 8,
+        rng: () => 0.7,
+      });
+
+      const toty = evaluateTotySelection({
+        year: 2027,
+        sportKey,
+        pos,
+        ovr: 85,
+        divisionLabel: '2ª Div',
+        clubName: 'Industrial B',
+        clubSigla: 'INB',
+        semStats,
+        s1IndividualScore: 84,
+        momentSuccess: true,
+        momentum: 2,
+        focusTier: 'ORO',
+        sufferedInjury: false,
+        matchesPlayed: 8,
+        wonChampionship: false,
+        rng: () => 0.5,
+      });
+
+      assert.ok(toty, `Expected standout ${sportKey}:${pos} to win TOTY without winning championship`);
+      assert.equal(toty!.wonWithoutTitle, true);
+      assert.equal(toty!.positionCode, pos);
+      assert.ok(isTotyAwardTitle(toty!.awardRecord.title));
+      assert.ok(toty!.individualRating >= 8.0 && toty!.individualRating <= 9.9);
+    }
+
+    // Verify end-to-end inside simulateSemesterFull: weak team loses championship (no trophies),
+    // yet elite defender/keeper still wins TOTY AND can win alongside other awards!
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const weakTeam = { ...clubs.find((c) => c.realTeamId === 'eq-ind-2')!, ovr: 62, div: '2ª Div' };
+    const career = createInitialCareerState({
+      playerName: 'Ignacio Riffo',
+      careerName: 'Ingeniería Civil Industrial',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'ARQ',
+      team: weakTeam,
+      allClubs: clubs,
+      rng: () => 0.4,
+    });
+    career.semester = 2;
+    career.ovr = 87;
+    career.maxOvr = 87;
+    career.momentum = 2;
+    career.currentYearS1IndividualScore = 86;
+
+    const afterS2 = simulateSemesterFull({
+      career,
+      allClubs: clubs,
+      focusCard: FOCUS_CARD_POOL.find((c) => c.tier === 'ORO')!,
+      eventDelta: { ovrDelta: 1, gpaDelta: 0.1, statBonus: 2 },
+      momentDelta: { ovrDelta: 1, statBoost: 3, success: true },
+      rng: () => 0.25, // low rng keeps perfRoll below 84 so team does NOT win championship
+    });
+
+    const intercarrerasTrophies = afterS2.trophies.filter((t) =>
+      t.title.includes('Campeón Intercarreras')
+    );
+    assert.equal(intercarrerasTrophies.length, 0, 'Weak club should not win the championship');
+    assert.ok(afterS2.lastSemesterCelebration?.totySelection, 'Standout goalkeeper must still win TOTY');
+    assert.equal(afterS2.lastSemesterCelebration?.totySelection?.wonWithoutTitle, true);
+    assert.equal(countTotyAwards(afterS2.awards), 1);
+
+    // Confirm multi-TOTY legacy recognition and leaderboard score boost
+    const scoreWith1Toty = calculateCareerLeaderboardScore(afterS2);
+    const careerWith3Toty = {
+      ...afterS2,
+      awards: [
+        { id: 'toty-2026', title: 'TOTY 2026 · Arquero/a', year: 2026 },
+        { id: 'toty-2027', title: 'TOTY 2027 · Arquero/a', year: 2027 },
+        { id: 'toty-2028', title: 'TOTY 2028 · Arquero/a', year: 2028 },
+      ],
+    };
+    const scoreWith3Toty = calculateCareerLeaderboardScore(careerWith3Toty);
+    assert.ok(scoreWith3Toty > scoreWith1Toty, 'Multiple TOTY selections should boost leaderboard score');
+    const banner = computeCreativeLegacyBanner(careerWith3Toty);
+    assert.ok(banner.title.includes('TOTY'), `Expected TOTY legacy banner, got "${banner.title}"`);
   });
 });
 

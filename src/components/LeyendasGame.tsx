@@ -33,6 +33,7 @@ import {
   buildWeeklyLeaderboardViews,
   calculateCareerLeaderboardScore,
   computeCreativeLegacyBanner,
+  countTotyAwards,
   createInitialCareerState,
   drawSemesterFocusCards,
   formatWeeklyCountdown,
@@ -49,6 +50,7 @@ import {
   getVisualMiniGameScenario,
   getXpRequiredForNextOvr,
   inferCareerYears,
+  isTotyAwardTitle,
   legacyOvrDeltaToXp,
   pickSemesterEvent,
   RANDOM_NAMES_FEMALE,
@@ -90,8 +92,10 @@ import { LeyendasPlayoffGauntlet as LeyendasPlayoffGauntletView } from './Leyend
 import { LeyendasPosterModal } from './LeyendasPosterModal';
 import { LeyendasTrophyIcon } from './LeyendasTrophyIcon';
 import { TeamCrest } from './TeamCrest';
+import { TotyCrestBadge } from './TotyVisuals';
 import { LeyendasCreateScreen, type LocalHofEntry } from './leyendas/LeyendasCreateScreen';
 import { LeyendasPressInterviewCard } from './leyendas/LeyendasPressInterviewCard';
+import { LeyendasTotyAwardCard } from './leyendas/LeyendasTotyAwardCard';
 import { LeyendasTryoutsScreen } from './leyendas/LeyendasTryoutsScreen';
 import { LeyendasWeeklyRankingSection } from './leyendas/LeyendasWeeklyRankingSection';
 
@@ -1134,8 +1138,14 @@ export function LeyendasGame({
                     <p className="text-2xl sm:text-3xl font-semibold text-amber-300 tabular-nums leading-none mt-1.5">
                       {career.trophies.length}
                     </p>
-                    <p className="text-[11px] text-white/45 mt-1.5 tabular-nums">
-                      {career.awards.length} premios
+                    <p className="text-[11px] text-white/45 mt-1.5 tabular-nums flex items-center justify-center gap-1.5">
+                      <span>{career.awards.length} premios</span>
+                      {countTotyAwards(career.awards) > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[#9ec8ff] font-medium">
+                          · <TotyCrestBadge className="h-3.5 w-auto" />
+                          {countTotyAwards(career.awards)}
+                        </span>
+                      )}
                     </p>
                   </div>
 
@@ -1380,26 +1390,55 @@ export function LeyendasGame({
                     </div>
 
                     <div className="rounded-2xl border border-white/[0.08] bg-[#111117] p-5 space-y-3">
-                      <h4 className="text-base font-medium text-white flex items-center gap-2">
-                        <Award className="w-4 h-4 text-[#a5b0ff]" />
-                        <span>Premios individuales ({career.awards.length})</span>
-                      </h4>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-base font-medium text-white flex items-center gap-2">
+                          <Award className="w-4 h-4 text-[#a5b0ff]" />
+                          <span>Premios individuales ({career.awards.length})</span>
+                        </h4>
+                        {countTotyAwards(career.awards) > 0 && (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#b8dcff] tabular-nums">
+                            <TotyCrestBadge className="h-4 w-auto" />
+                            <span>{countTotyAwards(career.awards)}× TOTY</span>
+                          </span>
+                        )}
+                      </div>
                       {career.awards.length === 0 ? (
                         <p className="text-xs text-white/45">Sin premios individuales registrados.</p>
                       ) : (
                         <div className="space-y-2 max-h-60 overflow-y-auto">
-                          {career.awards.map((a) => (
-                            <div
-                              key={a.id}
-                              className="rounded-xl bg-[#09090d] border border-white/[0.06] p-2.5 flex items-center gap-2.5 text-xs"
-                            >
-                              <LeyendasTrophyIcon title={a.title} kind="award" size="sm" />
-                              <div className="min-w-0">
-                                <p className="font-medium text-white truncate">{a.title}</p>
-                                <p className="text-white/45">Temporada {a.year}</p>
+                          {career.awards.map((a) => {
+                            const isToty = isTotyAwardTitle(a.title);
+                            return (
+                              <div
+                                key={a.id}
+                                className={
+                                  isToty
+                                    ? 'toty-collector-card rounded-xl p-2.5 flex items-center gap-2.5 text-xs'
+                                    : 'rounded-xl bg-[#09090d] border border-white/[0.06] p-2.5 flex items-center gap-2.5 text-xs'
+                                }
+                              >
+                                <LeyendasTrophyIcon title={a.title} kind="award" size="sm" />
+                                <div className="min-w-0">
+                                  <p
+                                    className={`font-medium truncate ${
+                                      isToty ? 'text-[#dbeeff]' : 'text-white'
+                                    }`}
+                                  >
+                                    {a.title}
+                                  </p>
+                                  <p
+                                    className={
+                                      isToty ? 'text-[#9ec8ff]/80' : 'text-white/45'
+                                    }
+                                  >
+                                    {isToty
+                                      ? `Team of the Year · Temporada ${a.year}`
+                                      : `Temporada ${a.year}`}
+                                  </p>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1824,8 +1863,20 @@ export function LeyendasGame({
                         </div>
                       </div>
 
+                      {/* Official Team of the Year (TOTY) Showcase Banner */}
+                      {career.lastSemesterCelebration.totySelection && (
+                        <LeyendasTotyAwardCard
+                          selection={career.lastSemesterCelebration.totySelection}
+                          playerName={career.playerName}
+                        />
+                      )}
+
                       {(career.lastSemesterCelebration.trophiesWon.length > 0 ||
-                        career.lastSemesterCelebration.awardsWon.length > 0) && (
+                        career.lastSemesterCelebration.awardsWon.some(
+                          (a) =>
+                            !career.lastSemesterCelebration?.totySelection ||
+                            a.id !== career.lastSemesterCelebration.totySelection.awardRecord.id
+                        )) && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {career.lastSemesterCelebration.trophiesWon.map((t) => (
                             <div
@@ -1841,20 +1892,26 @@ export function LeyendasGame({
                               </div>
                             </div>
                           ))}
-                          {career.lastSemesterCelebration.awardsWon.map((a) => (
-                            <div
-                              key={a.id}
-                              className="rounded-2xl border border-[#707ef9]/35 bg-[#707ef9]/[0.09] p-4 flex items-center gap-3"
-                            >
-                              <LeyendasTrophyIcon title={a.title} kind="award" size="md" />
-                              <div>
-                                <p className="text-[11px] text-[#a5b0ff] font-medium">
-                                  Premio individual
-                                </p>
-                                <p className="text-sm font-medium text-white">{a.title}</p>
+                          {career.lastSemesterCelebration.awardsWon
+                            .filter(
+                              (a) =>
+                                !career.lastSemesterCelebration?.totySelection ||
+                                a.id !== career.lastSemesterCelebration.totySelection.awardRecord.id
+                            )
+                            .map((a) => (
+                              <div
+                                key={a.id}
+                                className="rounded-2xl border border-[#707ef9]/35 bg-[#707ef9]/[0.09] p-4 flex items-center gap-3"
+                              >
+                                <LeyendasTrophyIcon title={a.title} kind="award" size="md" />
+                                <div>
+                                  <p className="text-[11px] text-[#a5b0ff] font-medium">
+                                    Premio individual
+                                  </p>
+                                  <p className="text-sm font-medium text-white">{a.title}</p>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            ))}
                         </div>
                       )}
 

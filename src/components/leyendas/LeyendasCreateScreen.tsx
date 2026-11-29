@@ -14,6 +14,7 @@ import {
   type LeyendasBranch,
   type LeyendasSportKey,
 } from '../../domain/leyendasEngine';
+import { TotyCrestBadge } from '../TotyVisuals';
 
 export interface LocalHofEntry {
   id: string;
@@ -298,6 +299,16 @@ export function LeyendasCreateScreen({
                 <strong className="text-white font-medium">Rutas épicas de playoffs:</strong> En
                 pocas ocasiones especiales jugarás la última pelota consecutiva desde Octavos o
                 Cuartos hasta la Gran Final.
+              </span>
+            </li>
+            <li className="flex items-start gap-3">
+              <span className="w-5 h-5 shrink-0 mt-0.5 inline-flex items-center justify-center rounded-md bg-gradient-to-b from-[#1a49cc] to-[#06102e] border border-[#9ec8ff]/45 p-0.5">
+                <TotyCrestBadge className="w-full h-full" />
+              </span>
+              <span>
+                <strong className="text-white font-medium">Premios oficiales TOTYs:</strong> Entra al
+                Team of the Year por rendimiento individual en cualquier posición, incluso sin ganar
+                el campeonato.
               </span>
             </li>
             <li className="flex items-start gap-3">

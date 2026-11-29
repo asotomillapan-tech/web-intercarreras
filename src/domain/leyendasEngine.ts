@@ -19,11 +19,18 @@ import {
 import type { LeyendasFocusCard } from './leyendasFocusCards';
 import { getCareerExclusiveEvent } from './leyendasCareerEvents';
 import type { LeyendasInterviewOutcome } from './leyendasInterview';
+import {
+  computeSemesterIndividualScore,
+  countTotyAwards,
+  evaluateTotySelection,
+  type LeyendasTotySelection,
+} from './leyendasToty';
 
 export * from './leyendasSpecialModes';
 export * from './leyendasFocusCards';
 export * from './leyendasCareerEvents';
 export * from './leyendasInterview';
+export * from './leyendasToty';
 
 export type LeyendasSportKey = 'futbol' | 'basquet' | 'voley';
 export type LeyendasBranch = 'hombre' | 'mujer';
@@ -247,6 +254,7 @@ export interface LeyendasCareerState {
   qualifiedForInterfacultadYear?: number | null;
   qualifiedForCnuYear?: number | null;
   lastInterviewYear?: number | null;
+  currentYearS1IndividualScore?: number | null;
   lastEventSummary: string | null;
   lastMomentSummary: string | null;
   lastSemesterCelebration: {
@@ -254,6 +262,7 @@ export interface LeyendasCareerState {
     subheadline: string;
     trophiesWon: LeyendasTrophyRecord[];
     awardsWon: LeyendasAwardRecord[];
+    totySelection?: LeyendasTotySelection | null;
     promoted?: string;
     relegated?: string;
     seleccionUfro?: string;
@@ -2406,6 +2415,8 @@ export function simulateSemesterFull(params: {
   let nextClimbed = prev.climbedFromThirdToFirst;
   let nextQualifiedForInterfacultadYear = prev.qualifiedForInterfacultadYear ?? null;
   let nextQualifiedForCnuYear = prev.qualifiedForCnuYear ?? null;
+  let nextS1IndividualScore = prev.currentYearS1IndividualScore ?? null;
+  let totySelection: LeyendasTotySelection | null = null;
   const nextLastInterviewYear = interview ? prev.year : (prev.lastInterviewYear ?? null);
   let headline = '';
   let subheadline = '';
@@ -2515,6 +2526,19 @@ export function simulateSemesterFull(params: {
   const nextLastGauntletYear = gauntlet ? prev.year : (prev.lastGauntletYear ?? null);
 
   if (prev.semester === 1) {
+    // Store S1 individual rating (independent of team placement) for annual TOTY evaluation at S2
+    const s1Ind = computeSemesterIndividualScore({
+      sportKey: prev.sportKey,
+      pos: prev.pos,
+      ovr: nextOvr,
+      semStats,
+      momentSuccess: params.momentDelta.success === true || params.momentDelta.ovrDelta > 0,
+      momentum: nextMomentum,
+      focusTier: params.focusCard.tier,
+      sufferedInjury: sufferedInjuryThisSemester,
+    });
+    nextS1IndividualScore = s1Ind.score;
+
     // S1: Fase de Grupos + Copa por Facultad (ganarla clasifica al Interfacultad S2) + Clasificatorio Zonal CNU
     const qualified = perfRoll >= 74;
     const facLabel = shortFacultadLabel(boostedTeam.facultad || prev.facultad);
@@ -2853,13 +2877,50 @@ export function simulateSemesterFull(params: {
     if (prev.sportKey === 'futbol' && prev.pos === 'ARQ' && nextOvr >= 78 && rng() < 0.65) {
       awardsWon.push({ id: `gloves-${prev.year}`, title: `Guante de Oro ${prev.year}`, year: prev.year });
     }
-    if (nextOvr >= 78 && awardsWon.length === 0 && rng() < 0.55) {
-      awardsWon.push({
-        id: `toty-${prev.year}`,
-        title: `Equipo Ideal (TOTY) ${prev.year}`,
+
+    // Official Team of the Year (TOTY): purely based on individual performance in ANY position,
+    // completely independent of winning the championship or other awards.
+    const totyResult = evaluateTotySelection({
+      year: prev.year,
+      sportKey: prev.sportKey,
+      pos: prev.pos,
+      ovr: nextOvr,
+      divisionLabel: boostedTeam.div,
+      clubName: boostedTeam.name,
+      clubSigla: boostedTeam.sigla,
+      clubEscudo: boostedTeam.escudo,
+      semStats,
+      s1IndividualScore: prev.currentYearS1IndividualScore ?? null,
+      momentSuccess:
+        gauntlet
+          ? gauntlet.roundsCleared >= 2
+          : params.momentDelta.success === true || params.momentDelta.ovrDelta > 0,
+      gauntletRoundsCleared: gauntlet?.roundsCleared ?? 0,
+      momentum: nextMomentum,
+      focusTier: params.focusCard.tier,
+      sufferedInjury: sufferedInjuryThisSemester,
+      matchesPlayed,
+      wonChampionship: wonIntercarreras,
+      rng,
+    });
+
+    if (totyResult) {
+      totySelection = totyResult;
+      awardsWon.push(totyResult.awardRecord);
+      newTimeline.push({
+        id: `tl-toty-${prev.year}`,
         year: prev.year,
+        semester: 2,
+        badge: 'TOTY',
+        title: `¡Elegido en los TOTYs ${prev.year} (${totyResult.positionLabel})!`,
+        detail: totyResult.wonWithoutTitle
+          ? `Nota ${totyResult.individualRating.toFixed(1)} · ${totyResult.communityVoteShare}% votos en tu puesto (${totyResult.statHighlight}). Premio por rendimiento individual sin depender del título.`
+          : `Nota ${totyResult.individualRating.toFixed(1)} · ${totyResult.communityVoteShare}% votos en el ${totyResult.formationLabel} oficial (${totyResult.statHighlight}).`,
+        tone: 'gold',
       });
     }
+
+    nextS1IndividualScore = null;
   }
 
   // Update Rival H2H (affected by Deportes UFRO interview psychology!)
@@ -2954,11 +3015,13 @@ export function simulateSemesterFull(params: {
     qualifiedForInterfacultadYear: nextQualifiedForInterfacultadYear,
     qualifiedForCnuYear: nextQualifiedForCnuYear,
     lastInterviewYear: nextLastInterviewYear,
+    currentYearS1IndividualScore: nextS1IndividualScore,
     lastSemesterCelebration: {
       headline,
       subheadline,
       trophiesWon,
       awardsWon,
+      totySelection,
       promoted: promotedLabel,
       relegated: relegatedLabel,
       seleccionUfro: seleccionLabel,
@@ -3148,6 +3211,14 @@ export function computeCreativeLegacyBanner(career: LeyendasCareerState): {
       tier: 'ICONO',
     };
   }
+  const totyCount = countTotyAwards(career.awards);
+  if (totyCount >= 3) {
+    return {
+      title: `Estrella TOTY Histórica de ${topClub}`,
+      subtitle: `Elegido ${totyCount} veces en el Team of the Year UFRO por rendimiento individual imparable defendiendo a ${topClub}.`,
+      tier: 'ICONO',
+    };
+  }
   if (career.trophies.length >= 2 || career.awards.length >= 3) {
     return {
       title: `Ídolo Histórico de ${topClub}`,
@@ -3171,10 +3242,12 @@ export function computeCreativeLegacyBanner(career: LeyendasCareerState): {
 
 export function calculateCareerLeaderboardScore(career: LeyendasCareerState): number {
   const uniqueClubs = new Set(career.stints.map((s) => s.team)).size;
+  const totyCount = countTotyAwards(career.awards);
   let score = 0;
   score += career.maxOvr * 25;
   score += career.trophies.length * 420;
   score += career.awards.length * 260;
+  score += totyCount * 140;
   score += career.caps * 65;
   score += career.stats.g * 16 + career.stats.a * 11;
   score += Math.round(career.stats.pts * 1.4 + career.stats.reb * 1.2 + career.stats.ast * 1.6 + career.stats.blk * 4 + career.stats.ace * 5);

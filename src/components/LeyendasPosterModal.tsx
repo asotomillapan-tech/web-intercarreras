@@ -3,9 +3,11 @@ import { Download, Share2, X } from 'lucide-react';
 import {
   calculateCareerLeaderboardScore,
   computeCreativeLegacyBanner,
+  countTotyAwards,
   SPORT_CONFIG,
   type LeyendasCareerState,
 } from '../domain/leyendasEngine';
+import { TOTY_ISO_SVG } from './TotyVisuals';
 
 interface LeyendasPosterModalProps {
   career: LeyendasCareerState;
@@ -201,10 +203,45 @@ async function generatePosterDataUrl(career: LeyendasCareerState): Promise<strin
 
   ctx.fillStyle = '#ffffff';
   ctx.font = `500 30px ${bodyFont}`;
-  const honorsLine = `${career.trophies.length} Títulos  ·  ${career.awards.length} Premios  ·  ${career.caps} Sel. UFRO`;
-  ctx.fillText(honorsLine, centerX, summaryY + 56);
+  const totyCount = countTotyAwards(career.awards);
+  const honorsParts = [
+    `${career.trophies.length} Títulos`,
+    `${career.awards.length} Premios`,
+    ...(totyCount > 0 ? [`${totyCount}× TOTY`] : []),
+    `${career.caps} Sel. UFRO`,
+  ];
+  ctx.fillText(honorsParts.join('  ·  '), centerX, summaryY + 56);
 
-  if (career.trophies.length > 0) {
+  if (totyCount > 0) {
+    const totyImg = await loadOptionalImage(TOTY_ISO_SVG);
+    const pillW = 300;
+    const pillH = 54;
+    const pillX = centerX - pillW / 2;
+    const pillY = summaryY + 84;
+    const totyGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+    totyGrad.addColorStop(0, '#0c2164');
+    totyGrad.addColorStop(1, '#1a49cc');
+    ctx.fillStyle = totyGrad;
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeStyle = 'rgba(184,220,255,0.65)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pillX, pillY, pillW, pillH);
+
+    if (totyImg) {
+      const iconH = 34;
+      const iconW = (totyImg.width / Math.max(1, totyImg.height)) * iconH;
+      ctx.drawImage(totyImg, pillX + 24, pillY + (pillH - iconH) / 2, iconW, iconH);
+    }
+
+    ctx.fillStyle = '#dbeeff';
+    ctx.font = `600 22px ${bodyFont}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `TEAM OF THE YEAR ×${totyCount}`,
+      centerX + (totyImg ? 18 : 0),
+      pillY + 35
+    );
+  } else if (career.trophies.length > 0) {
     const highlightTrophy = career.trophies[0];
     ctx.fillStyle = '#d4d4d8';
     ctx.font = `400 24px ${bodyFont}`;
