@@ -37,6 +37,7 @@ import {
   drawSemesterFocusCards,
   formatWeeklyCountdown,
   generateMidSemesterDilemma,
+  generateRivalInterview,
   getAcademicNarrativeHint,
   getChileWeekInfo,
   getOvrCapForCareer,
@@ -53,8 +54,10 @@ import {
   RANDOM_NAMES_FEMALE,
   RANDOM_NAMES_MALE,
   resolveMidSemesterOption,
+  resolveRivalInterview,
   shouldTriggerMidSemesterDilemma,
   shouldTriggerPlayoffGauntlet,
+  shouldTriggerRivalInterview,
   simulateSemesterFull,
   SPORT_CONFIG,
   type LeyendasBranch,
@@ -64,6 +67,8 @@ import {
   type LeyendasFocusCard,
   type LeyendasGameEvent,
   type LeyendasGauntletResult,
+  type LeyendasInterviewOutcome,
+  type LeyendasInterviewTone,
   type LeyendasMidSemesterDilemma,
   type LeyendasMidSemesterOption,
   type LeyendasMidSemesterResolution,
@@ -72,6 +77,7 @@ import {
   type LeyendasMiniGameScenario,
   type LeyendasPlayoffGauntlet,
   type LeyendasRankingCategory,
+  type LeyendasRivalInterview,
   type LeyendasSportKey,
 } from '../domain/leyendasEngine';
 import type {
@@ -85,6 +91,7 @@ import { LeyendasPosterModal } from './LeyendasPosterModal';
 import { LeyendasTrophyIcon } from './LeyendasTrophyIcon';
 import { TeamCrest } from './TeamCrest';
 import { LeyendasCreateScreen, type LocalHofEntry } from './leyendas/LeyendasCreateScreen';
+import { LeyendasPressInterviewCard } from './leyendas/LeyendasPressInterviewCard';
 import { LeyendasTryoutsScreen } from './leyendas/LeyendasTryoutsScreen';
 import { LeyendasWeeklyRankingSection } from './leyendas/LeyendasWeeklyRankingSection';
 
@@ -103,6 +110,7 @@ type SemesterPhase =
   | 'FOCUS'
   | 'EVENT'
   | 'MIDSEMESTER'
+  | 'INTERVIEW'
   | 'MOMENT'
   | 'GAUNTLET'
   | 'CELEBRATION'
@@ -209,9 +217,11 @@ export function LeyendasGame({
     narrative: string;
   } | null>(null);
 
-  // Dynamic Mid-Semester Crossroads & Rare Playoff Gauntlet State
+  // Dynamic Mid-Semester Crossroads, Rare Deportes UFRO Interview & Playoff Gauntlet State
   const [activeMidDilemma, setActiveMidDilemma] = useState<LeyendasMidSemesterDilemma | null>(null);
   const [midResolution, setMidResolution] = useState<LeyendasMidSemesterResolution | null>(null);
+  const [activeInterview, setActiveInterview] = useState<LeyendasRivalInterview | null>(null);
+  const [interviewOutcome, setInterviewOutcome] = useState<LeyendasInterviewOutcome | null>(null);
   const [activeGauntlet, setActiveGauntlet] = useState<LeyendasPlayoffGauntlet | null>(null);
 
   const [activeMiniGame, setActiveMiniGame] = useState<LeyendasMiniGameScenario | null>(null);
@@ -426,8 +436,31 @@ export function LeyendasGame({
     }
   };
 
-  // Helper to route to Rare Playoff Gauntlet or Standard Decisive Mini-Game
-  const routeToDecisiveStage = (currentCareer: LeyendasCareerState) => {
+  // Helper to route to Rare Deportes UFRO Press Interview, Playoff Gauntlet, or Decisive Mini-Game
+  const routeToDecisiveStage = (
+    currentCareer: LeyendasCareerState,
+    resolvedInterview?: LeyendasInterviewOutcome | null
+  ) => {
+    if (
+      resolvedInterview === undefined &&
+      shouldTriggerRivalInterview({
+        hasRival: Boolean(currentCareer.rival),
+        hasActiveInjury: Boolean(currentCareer.activeInjury),
+        semestersPlayed: currentCareer.semestersPlayed,
+        lastInterviewYear: currentCareer.lastInterviewYear ?? null,
+        year: currentCareer.year,
+      })
+    ) {
+      const interview = generateRivalInterview({ career: currentCareer });
+      setActiveInterview(interview);
+      setInterviewOutcome(null);
+      setActiveGauntlet(null);
+      setActiveMiniGame(null);
+      setMomentNarrative(null);
+      setSemPhase('INTERVIEW');
+      return;
+    }
+
     const triggerGauntlet = shouldTriggerPlayoffGauntlet({
       semester: currentCareer.semester,
       year: currentCareer.year,
@@ -449,7 +482,7 @@ export function LeyendasGame({
         buildScenario: (rivalName, prevKind, speedBump) =>
           getVisualMiniGameScenario(currentCareer, Math.random, prevKind, {
             rivalName,
-            speedBump,
+            speedBump: speedBump + (resolvedInterview?.speedDelta ?? 0),
           }),
       });
       setActiveGauntlet(gauntlet);
@@ -459,7 +492,25 @@ export function LeyendasGame({
       return;
     }
 
-    const nextMiniGame = getVisualMiniGameScenario(currentCareer, Math.random, lastMiniGameKind);
+    const baseMiniGame = getVisualMiniGameScenario(currentCareer, Math.random, lastMiniGameKind, {
+      rivalName: resolvedInterview ? currentCareer.rival?.clubName : undefined,
+      speedBump: resolvedInterview?.speedDelta ?? 0,
+    });
+    const nextMiniGame: LeyendasMiniGameScenario = resolvedInterview
+      ? {
+          ...baseMiniGame,
+          sweetSpotWidth: Math.max(
+            8,
+            Math.min(26, Math.round(baseMiniGame.sweetSpotWidth + resolvedInterview.sweetSpotDelta))
+          ),
+          goodZoneWidth: Math.max(
+            20,
+            Math.min(46, Math.round(baseMiniGame.goodZoneWidth + resolvedInterview.sweetSpotDelta * 1.5))
+          ),
+          speedMultiplier: Math.max(0.82, Math.min(1.5, baseMiniGame.speedMultiplier)),
+        }
+      : baseMiniGame;
+
     setLastMiniGameKind(nextMiniGame.kind);
     setActiveMiniGame(nextMiniGame);
     setActiveGauntlet(null);
@@ -479,6 +530,8 @@ export function LeyendasGame({
     setEventResult(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
+    setActiveInterview(null);
+    setInterviewOutcome(null);
     setActiveGauntlet(null);
     setSemPhase('EVENT');
   };
@@ -538,6 +591,7 @@ export function LeyendasGame({
         gpa: updated.gpa,
         injuryRisk: updated.injuryRisk,
         hasActiveInjury: Boolean(updated.activeInjury) || injuryTriggered,
+        qualifiedForCnuThisYear: updated.qualifiedForCnuYear === updated.year,
       });
       setActiveMidDilemma(dilemma);
       setMidResolution(null);
@@ -561,6 +615,23 @@ export function LeyendasGame({
     routeToDecisiveStage(updated);
   };
 
+  const handleSelectInterviewTone = (tone: LeyendasInterviewTone) => {
+    if (!career || !activeInterview || interviewOutcome) return;
+    const outcome = resolveRivalInterview({
+      interview: activeInterview,
+      tone,
+      career,
+    });
+    const updated = applyIncrementalOvrXp(career, outcome.playerXpDelta);
+    setCareer(updated);
+    setInterviewOutcome(outcome);
+  };
+
+  const handleContinueAfterInterview = () => {
+    if (!career) return;
+    routeToDecisiveStage(career, interviewOutcome ?? null);
+  };
+
   const handleCompleteMiniGame = (outcome: LeyendasMiniGameOutcome) => {
     if (!career || !chosenFocus || !eventResult) return;
     setMomentNarrative(`${outcome.headline} — ${outcome.narrative}`);
@@ -579,6 +650,7 @@ export function LeyendasGame({
         success: outcome.success,
       },
       midSemesterImpact: midResolution,
+      interviewOutcome,
       incrementalOvrAlreadyApplied: true,
     });
     if (nextCareer.ovr !== afterMomentOvr.ovr) {
@@ -606,6 +678,7 @@ export function LeyendasGame({
       },
       midSemesterImpact: midResolution,
       gauntletResult: result,
+      interviewOutcome,
       incrementalOvrAlreadyApplied: true,
     });
     if (nextCareer.ovr !== afterGauntletOvr.ovr) {
@@ -645,6 +718,8 @@ export function LeyendasGame({
     setEventResult(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
+    setActiveInterview(null);
+    setInterviewOutcome(null);
     setActiveGauntlet(null);
     setActiveMiniGame(null);
     setMomentNarrative(null);
@@ -794,6 +869,8 @@ export function LeyendasGame({
     setLastMiniGameKind(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
+    setActiveInterview(null);
+    setInterviewOutcome(null);
     setActiveGauntlet(null);
     autoPublishAttemptedKeyRef.current = null;
   };
@@ -819,7 +896,7 @@ export function LeyendasGame({
       ? 1
       : semPhase === 'EVENT'
       ? 2
-      : semPhase === 'MIDSEMESTER'
+      : semPhase === 'MIDSEMESTER' || semPhase === 'INTERVIEW'
       ? 3
       : semPhase === 'MOMENT' || semPhase === 'GAUNTLET'
       ? 4
@@ -1088,6 +1165,27 @@ export function LeyendasGame({
                 </div>
               )}
 
+              {/* Active S2 Cup Qualifications Strip (Copa Facultad -> Interfacultad S2 / Zonal -> CNU S2) */}
+              {!career.finished &&
+                career.semester === 2 &&
+                (career.qualifiedForInterfacultadYear === career.year ||
+                  career.qualifiedForCnuYear === career.year) && (
+                  <div className="rounded-2xl bg-amber-500/[0.08] border border-amber-400/30 px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                    {career.qualifiedForInterfacultadYear === career.year && (
+                      <span className="inline-flex items-center gap-1.5 text-amber-200">
+                        <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>Cupo activo: Campeonato Interfacultad UFRO S2 (Campeón Copa Facultad)</span>
+                      </span>
+                    )}
+                    {career.qualifiedForCnuYear === career.year && (
+                      <span className="inline-flex items-center gap-1.5 text-[#c8ceff]">
+                        <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+                        <span>Selección UFRO clasificada al CNU FENAUDE S2</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
               {/* Bottom HUD Strip: Academic + Physical + Momentum + Recurring Rival */}
               <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
                 {academicHint && (
@@ -1337,14 +1435,23 @@ export function LeyendasGame({
                 {/* Main Interactive Stage (8 cols) */}
                 <div className="lg:col-span-8 space-y-5">
                   {/* Clean Semester Stepper Indicator */}
-                  {['FOCUS', 'EVENT', 'MIDSEMESTER', 'MOMENT', 'GAUNTLET', 'CELEBRATION'].includes(
-                    semPhase
-                  ) && (
+                  {[
+                    'FOCUS',
+                    'EVENT',
+                    'MIDSEMESTER',
+                    'INTERVIEW',
+                    'MOMENT',
+                    'GAUNTLET',
+                    'CELEBRATION',
+                  ].includes(semPhase) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/40 px-1">
                       {[
                         { step: 1, label: 'Enfoque' },
                         { step: 2, label: 'Evento campus' },
-                        { step: 3, label: 'Medio semestre' },
+                        {
+                          step: 3,
+                          label: semPhase === 'INTERVIEW' ? 'Entrevista prensa' : 'Medio semestre',
+                        },
                         { step: 4, label: semPhase === 'GAUNTLET' ? 'Ruta playoffs' : 'Jugada clave' },
                         { step: 5, label: 'Balance' },
                       ].map((item, idx) => (
@@ -1386,41 +1493,72 @@ export function LeyendasGame({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {focusCards.map((card, idx) => {
                           const xpGain = card.ovrXpDelta ?? legacyOvrDeltaToXp(card.ovrDelta);
+                          const isEspecial = card.tier === 'ESPECIAL';
+                          const isOro = card.tier === 'ORO';
+                          const isPlata = card.tier === 'PLATA';
+
+                          const cardBorderClass = isEspecial
+                            ? 'border-fuchsia-400/60 hover:border-amber-300/80 bg-gradient-to-br from-[#231238] via-[#151326] to-[#1d1810] hover:from-[#2b1546] hover:to-[#241c11]'
+                            : isOro
+                            ? 'border-amber-400/35 hover:border-amber-300/75 bg-gradient-to-br from-[#19150e] to-[#111117] hover:bg-[#191610]'
+                            : isPlata
+                            ? 'border-[#707ef9]/25 hover:border-[#707ef9]/65 bg-[#111117] hover:bg-[#151520]'
+                            : 'border-white/[0.08] hover:border-white/25 bg-[#111117] hover:bg-[#15151c]';
+
                           return (
                             <button
                               key={`${career.year}-${career.semester}-${card.id}`}
                               type="button"
+                              data-focus-tier={card.tier}
                               onClick={() => handleChooseFocus(card)}
                               style={{ animationDelay: `${idx * 55}ms` }}
-                              className="leyendas-card-deal text-left rounded-2xl border border-white/[0.08] hover:border-[#707ef9]/60 bg-[#111117] hover:bg-[#15151e] p-5 flex flex-col justify-between gap-4 transition-all cursor-pointer group"
+                              className={`leyendas-card-deal text-left rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all cursor-pointer group ${cardBorderClass}`}
                             >
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2 text-xs">
                                   <span
                                     className={
-                                      card.tier === 'ORO'
+                                      isEspecial
+                                        ? 'inline-flex items-center gap-1.5 text-fuchsia-200 font-semibold'
+                                        : isOro
                                         ? 'text-amber-300 font-medium'
-                                        : card.tier === 'PLATA'
+                                        : isPlata
                                         ? 'text-[#a5b0ff] font-medium'
-                                        : 'text-white/50'
+                                        : 'text-orange-200/70'
                                     }
                                   >
-                                    {card.tier === 'ORO'
-                                      ? 'Enfoque de élite'
-                                      : card.tier === 'PLATA'
-                                      ? 'Enfoque equilibrado'
-                                      : 'Enfoque de soporte'}
+                                    {isEspecial && <Sparkles className="w-3.5 h-3.5 text-amber-300" />}
+                                    <span>
+                                      {isEspecial
+                                        ? 'ESPECIAL · Ultra rara'
+                                        : isOro
+                                        ? 'ORO · Enfoque de élite'
+                                        : isPlata
+                                        ? 'PLATA · Enfoque equilibrado'
+                                        : 'BRONCE · Enfoque base'}
+                                    </span>
                                   </span>
-                                  <span className="tabular-nums font-medium text-emerald-300">
+                                  <span
+                                    className={`tabular-nums font-medium ${
+                                      isEspecial ? 'text-amber-300' : 'text-emerald-300'
+                                    }`}
+                                  >
                                     {xpGain > 0 ? `+${xpGain} XP` : 'Foco estudio'}
+                                    {card.teamOvrBoost ? ` · +${card.teamOvrBoost} Eq.` : ''}
                                   </span>
                                 </div>
-                                <h4 className="text-lg font-medium text-white group-hover:text-[#c8ceff] transition-colors">
+                                <h4
+                                  className={`text-lg font-medium transition-colors ${
+                                    isEspecial
+                                      ? 'text-white group-hover:text-amber-200'
+                                      : 'text-white group-hover:text-[#c8ceff]'
+                                  }`}
+                                >
                                   {card.title}
                                 </h4>
-                                <p className="text-xs text-white/55">{card.subtitle}</p>
+                                <p className="text-xs text-white/60">{card.subtitle}</p>
                               </div>
-                              <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] text-white/45">
+                              <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 text-[11px] text-white/50">
                                 <span>{card.flair}</span>
                                 <ArrowRight className="w-3.5 h-3.5 shrink-0 text-white/35 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
                               </div>
@@ -1559,6 +1697,16 @@ export function LeyendasGame({
                     </div>
                   )}
 
+                  {/* PHASE 2C: RARE DEPORTES UFRO PRESS INTERVIEW VS RIVAL */}
+                  {semPhase === 'INTERVIEW' && activeInterview && (
+                    <LeyendasPressInterviewCard
+                      interview={activeInterview}
+                      outcome={interviewOutcome}
+                      onSelectTone={handleSelectInterviewTone}
+                      onContinue={handleContinueAfterInterview}
+                    />
+                  )}
+
                   {/* PHASE 3A: STANDARD VISUAL MINI-GAME */}
                   {semPhase === 'MOMENT' && activeMiniGame && (
                     <div className="space-y-4">
@@ -1646,6 +1794,16 @@ export function LeyendasGame({
                           {career.lastSemesterCelebration.injuryNote && (
                             <p className="text-rose-300 font-medium">
                               ✚ {career.lastSemesterCelebration.injuryNote}
+                            </p>
+                          )}
+                          {career.lastSemesterCelebration.copaFacultadNote && (
+                            <p className="text-amber-300 font-medium">
+                              ★ {career.lastSemesterCelebration.copaFacultadNote}
+                            </p>
+                          )}
+                          {career.lastSemesterCelebration.interfacultadNote && (
+                            <p className="text-amber-200 font-medium">
+                              ★ {career.lastSemesterCelebration.interfacultadNote}
                             </p>
                           )}
                           {career.lastSemesterCelebration.promoted && (

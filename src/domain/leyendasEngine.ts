@@ -12,11 +12,18 @@ import {
   applyOvrXpDelta,
   getOvrCapForCareer,
   legacyOvrDeltaToXp,
+  pickSeleccionTournamentForSemester,
   type LeyendasGauntletResult,
   type LeyendasMidSemesterResolution,
 } from './leyendasSpecialModes';
+import type { LeyendasFocusCard } from './leyendasFocusCards';
+import { getCareerExclusiveEvent } from './leyendasCareerEvents';
+import type { LeyendasInterviewOutcome } from './leyendasInterview';
 
 export * from './leyendasSpecialModes';
+export * from './leyendasFocusCards';
+export * from './leyendasCareerEvents';
+export * from './leyendasInterview';
 
 export type LeyendasSportKey = 'futbol' | 'basquet' | 'voley';
 export type LeyendasBranch = 'hombre' | 'mujer';
@@ -43,19 +50,6 @@ export interface LeyendasPositionMeta {
   code: string;
   label: string;
   shortDesc: string;
-}
-
-export interface LeyendasFocusCard {
-  id: string;
-  tier: 'ORO' | 'PLATA' | 'BRONCE';
-  title: string;
-  subtitle: string;
-  ovrDelta: number;
-  ovrXpDelta: number;
-  gpaDelta: number;
-  statMult: number;
-  injuryRiskDelta: number;
-  flair: string;
 }
 
 export interface LeyendasEventOption {
@@ -245,10 +239,14 @@ export interface LeyendasCareerState {
   caps: number;
   stats: LeyendasStats;
   stints: LeyendasStintRecord[];
+  clubSemesters?: Record<string, number>;
   trophies: LeyendasTrophyRecord[];
   awards: LeyendasAwardRecord[];
   timeline: LeyendasTimelineEntry[];
   rival: LeyendasRival | null;
+  qualifiedForInterfacultadYear?: number | null;
+  qualifiedForCnuYear?: number | null;
+  lastInterviewYear?: number | null;
   lastEventSummary: string | null;
   lastMomentSummary: string | null;
   lastSemesterCelebration: {
@@ -259,6 +257,8 @@ export interface LeyendasCareerState {
     promoted?: string;
     relegated?: string;
     seleccionUfro?: string;
+    copaFacultadNote?: string;
+    interfacultadNote?: string;
     injuryNote?: string;
     ovrChange?: number;
     gauntletBadge?: string;
@@ -429,28 +429,95 @@ const FALLBACK_CLUB_BLUEPRINTS: Array<{
  * and supplements any sparse/empty division with canonical UFRO career clubs so every sport
  * and branch is immediately playable with competitive 8-team pools.
  */
+function getMatchStageRank(fase?: string): number {
+  if (!fase) return 0;
+  const f = fase
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  if (f.includes('FINAL') && !f.includes('SEMI') && !f.includes('CUART') && !f.includes('OCTAV')) {
+    return 4;
+  }
+  if (f.includes('SEMI') || f.includes('TERCER') || f.includes('3ER') || f.includes('3°')) {
+    return 3;
+  }
+  if (f.includes('CUART') || f.includes('4TO')) {
+    return 2;
+  }
+  if (f.includes('OCTAV') || f.includes('8VO') || f.includes('PLAYOFF')) {
+    return 1;
+  }
+  return 0;
+}
+
 export function buildLeyendasTeamsFromTournament(
   teams: Team[],
   matches: Match[]
 ): LeyendasClub[] {
-  const perf = new Map<string, { wins: number; draws: number; losses: number }>();
+  const perf = new Map<
+    string,
+    {
+      wins: number;
+      draws: number;
+      losses: number;
+      gf: number;
+      ga: number;
+      maxStageRank: number;
+      wonFinal: boolean;
+    }
+  >();
+
+  const ensureRec = (teamId: string) => {
+    let rec = perf.get(teamId);
+    if (!rec) {
+      rec = {
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        gf: 0,
+        ga: 0,
+        maxStageRank: 0,
+        wonFinal: false,
+      };
+      perf.set(teamId, rec);
+    }
+    return rec;
+  };
 
   for (const m of matches) {
     if (m.status !== 'FINALIZADO') continue;
-    const h = perf.get(m.homeTeamId) ?? { wins: 0, draws: 0, losses: 0 };
-    const a = perf.get(m.awayTeamId) ?? { wins: 0, draws: 0, losses: 0 };
+    const h = ensureRec(m.homeTeamId);
+    const a = ensureRec(m.awayTeamId);
+    const stageRank = getMatchStageRank(m.fase);
+    h.maxStageRank = Math.max(h.maxStageRank, stageRank);
+    a.maxStageRank = Math.max(a.maxStageRank, stageRank);
+    h.gf += m.homeScore;
+    h.ga += m.awayScore;
+    a.gf += m.awayScore;
+    a.ga += m.homeScore;
+
+    let winner: 'home' | 'away' | 'draw' = 'draw';
     if (m.homeScore > m.awayScore) {
+      winner = 'home';
+    } else if (m.awayScore > m.homeScore) {
+      winner = 'away';
+    } else if (m.penaltyScore) {
+      if (m.penaltyScore.home > m.penaltyScore.away) winner = 'home';
+      else if (m.penaltyScore.away > m.penaltyScore.home) winner = 'away';
+    }
+
+    if (winner === 'home') {
       h.wins += 1;
       a.losses += 1;
-    } else if (m.awayScore > m.homeScore) {
+      if (stageRank === 4) h.wonFinal = true;
+    } else if (winner === 'away') {
       a.wins += 1;
       h.losses += 1;
+      if (stageRank === 4) a.wonFinal = true;
     } else {
       h.draws += 1;
       a.draws += 1;
     }
-    perf.set(m.homeTeamId, h);
-    perf.set(m.awayTeamId, a);
   }
 
   const clubs: LeyendasClub[] = teams.map((team) => {
@@ -461,8 +528,24 @@ export function buildLeyendasTeamsFromTournament(
     if (rec) {
       const total = rec.wins + rec.draws + rec.losses;
       if (total > 0) {
+        const confidence = Math.min(1, total / 4);
         const winRatio = (rec.wins + rec.draws * 0.45) / total;
-        ovr += Math.round((winRatio - 0.5) * 14);
+        const winBonus = (winRatio - 0.5) * 12 * confidence;
+
+        const diffPerMatch = (rec.gf - rec.ga) / total;
+        const diffScale =
+          meta.sportKey === 'basquet' ? 0.18 : meta.sportKey === 'voley' ? 1.1 : 1.15;
+        const diffBonus =
+          Math.max(-3.5, Math.min(3.5, diffPerMatch * diffScale)) * confidence;
+
+        let stageBonus = 0;
+        if (rec.wonFinal) stageBonus = 5;
+        else if (rec.maxStageRank >= 4) stageBonus = 3.5;
+        else if (rec.maxStageRank === 3) stageBonus = 2.5;
+        else if (rec.maxStageRank === 2) stageBonus = 1.5;
+        else if (rec.maxStageRank === 1) stageBonus = 0.5;
+
+        ovr += Math.round(winBonus + diffBonus + stageBonus);
       }
     } else {
       // Deterministic slight spread by id hash so equal-division teams have personality
@@ -490,7 +573,7 @@ export function buildLeyendasTeamsFromTournament(
       sportKey: meta.sportKey,
       branch: meta.branch,
       div: meta.div,
-      ovr: Math.max(60, Math.min(91, ovr)),
+      ovr: Math.max(60, Math.min(93, ovr)),
       carrera: team.carrera,
       facultad: team.facultad,
       logrosAnteriores: team.logrosAnteriores,
@@ -792,114 +875,7 @@ export function computeRoleFromOvr(ovr: number, teamOvr: number, semestersPlayed
   return 'Reserva';
 }
 
-const FOCUS_CARD_POOL: LeyendasFocusCard[] = [
-  {
-    id: 'focus-estadio-ufro',
-    tier: 'ORO',
-    title: 'Pretemporada Estadio UFRO',
-    subtitle: 'Doble jornada física y técnica con balón/aro',
-    ovrDelta: 2,
-    ovrXpDelta: 38,
-    gpaDelta: -0.22,
-    statMult: 1.22,
-    injuryRiskDelta: 0.12,
-    flair: 'Ritmo intenso: progreso sólido en cancha, exige carga física y estudio.',
-  },
-  {
-    id: 'focus-seleccion-ufro',
-    tier: 'ORO',
-    title: 'Sparring con Selección UFRO',
-    subtitle: 'Entrenamiento táctico de máxima exigencia',
-    ovrDelta: 2,
-    ovrXpDelta: 42,
-    gpaDelta: -0.28,
-    statMult: 1.28,
-    injuryRiskDelta: 0.16,
-    flair: 'Exigencia de selección universitaria. Alto impacto estadístico y fatiga.',
-  },
-  {
-    id: 'focus-equilibrio',
-    tier: 'PLATA',
-    title: 'Método Atleta-Estudiante',
-    subtitle: 'Planificación entre Gimnasio Olímpico y Biblioteca',
-    ovrDelta: 1,
-    ovrXpDelta: 22,
-    gpaDelta: 0.35,
-    statMult: 1.05,
-    injuryRiskDelta: -0.05,
-    flair: 'Crecimiento constante y notas sólidas para Beca y Postgrado.',
-  },
-  {
-    id: 'focus-tactico',
-    tier: 'PLATA',
-    title: 'Videoanálisis con el DT',
-    subtitle: 'Lectura de rivales y pelota detenida',
-    ovrDelta: 1,
-    ovrXpDelta: 26,
-    gpaDelta: 0.08,
-    statMult: 1.15,
-    injuryRiskDelta: -0.04,
-    flair: 'Mejora táctica progresiva sin desgaste físico extra.',
-  },
-  {
-    id: 'focus-gimnasio',
-    tier: 'PLATA',
-    title: 'Potencia en Gimnasio Olímpico',
-    subtitle: 'Fuerza explosiva y prevención de lesiones',
-    ovrDelta: 1,
-    ovrXpDelta: 24,
-    gpaDelta: -0.08,
-    statMult: 1.12,
-    injuryRiskDelta: -0.08,
-    flair: 'Más potencia en cancha reduciendo el riesgo de lesión.',
-  },
-  {
-    id: 'focus-biblioteca',
-    tier: 'BRONCE',
-    title: 'Modo Biblioteca Central',
-    subtitle: 'Prioridad absoluta a certámenes y promedio',
-    ovrDelta: 0,
-    ovrXpDelta: 0,
-    gpaDelta: 0.65,
-    statMult: 0.9,
-    injuryRiskDelta: -0.08,
-    flair: 'Rescata tu semestre académico y asegura Beca Deportiva.',
-  },
-  {
-    id: 'focus-kine',
-    tier: 'BRONCE',
-    title: 'Recuperación Kinesiológica',
-    subtitle: 'Descarga muscular en clínica UFRO',
-    ovrDelta: 1,
-    ovrXpDelta: 10,
-    gpaDelta: 0.2,
-    statMult: 0.96,
-    injuryRiskDelta: -0.16,
-    flair: 'Descarga muscular completa: previene lesiones largas en playoffs.',
-  },
-  {
-    id: 'focus-camarin',
-    tier: 'BRONCE',
-    title: 'Liderazgo de Camarín',
-    subtitle: 'Cohesión con mechones y capitanes de carrera',
-    ovrDelta: 1,
-    ovrXpDelta: 14,
-    gpaDelta: 0.12,
-    statMult: 1.08,
-    injuryRiskDelta: -0.03,
-    flair: 'Sube la química del plantel y tu peso ante el DT.',
-  },
-];
-
-export function drawSemesterFocusCards(rng: () => number = Math.random): LeyendasFocusCard[] {
-  const oro = FOCUS_CARD_POOL.filter((c) => c.tier === 'ORO');
-  const plata = FOCUS_CARD_POOL.filter((c) => c.tier === 'PLATA');
-  const bronce = FOCUS_CARD_POOL.filter((c) => c.tier === 'BRONCE');
-
-  const pick = <T,>(arr: T[]) => arr[Math.floor(rng() * arr.length)];
-  const chosenPlata = [...plata].sort(() => rng() - 0.5).slice(0, 2);
-  return [pick(oro), chosenPlata[0], chosenPlata[1], pick(bronce)];
-}
+// Focus cards & weighted draw are modularized in ./leyendasFocusCards.ts and re-exported above.
 
 export function initRecurringRival(
   allClubs: LeyendasClub[],
@@ -994,623 +970,7 @@ export function rollSportInjury(
   };
 }
 
-export function getCareerExclusiveEvent(
-  careerName: string,
-  seedIndex: number = 0
-): LeyendasGameEvent {
-  const lower = careerName.toLowerCase();
-
-  const pickBySeed = (events: LeyendasGameEvent[]) =>
-    events[Math.abs(seedIndex) % events.length];
-
-  if (lower.includes('odontolog')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-odo-coda',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO ODONTOLOGÍA UFRO',
-        title: 'Turno en Clínica Odontológica CODA',
-        description:
-          'Tu paciente de clínica confirmó tarde justo a dos horas del cruce de Intercarreras.',
-        options: [
-          {
-            id: 'opt-odo-cumplir',
-            label: 'Atender perfecto y salir corriendo al Complejo',
-            hint: '+1 OVR · +0.35 GPA · desgaste físico',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 2,
-            injuryChance: 0.14,
-            outcomeSuccess: 'Aprobaste clínica con nota destacada y llegaste justo al pitazo inicial.',
-          },
-          {
-            id: 'opt-odo-reagendar',
-            label: 'Coordinar reemplazo y priorizar calentamiento',
-            hint: '+2 OVR · -0.1 GPA · sin riesgo de lesión',
-            ovrDelta: 2,
-            gpaDelta: -0.1,
-            statBonus: 2,
-            outcomeSuccess: 'Entraste fresco y concentrado, marcando diferencias desde el primer minuto.',
-          },
-        ],
-      },
-      {
-        id: 'ev-career-odo-protector',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO ODONTOLOGÍA UFRO',
-        title: 'Protectores Bucales para el Plantel',
-        description:
-          'Con tus compañeros de taller confeccionan protectores deportivos a medida para todo el equipo.',
-        options: [
-          {
-            id: 'opt-odo-equipo',
-            label: 'Liderar el proyecto con todo el camarín',
-            hint: '+1 OVR · +2 OVR al equipo · +0.2 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.2,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'Gran gesto de liderazgo: el plantel juega más confiado y unido (+2 OVR club).',
-          },
-          {
-            id: 'opt-odo-entreno',
-            label: 'Apoyar brevemente y hacer sesión extra de cancha',
-            hint: '+2 OVR · +0.05 GPA',
-            ovrDelta: 2,
-            gpaDelta: 0.05,
-            statBonus: 2,
-            outcomeSuccess: 'Tu técnica dio un salto visible esta semana.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (
-    lower.includes('kinesiolog') ||
-    lower.includes('nutrici') ||
-    lower.includes('fonoaudiolog') ||
-    lower.includes('terapia ocupacional')
-  ) {
-    return pickBySeed([
-      {
-        id: 'ev-career-kine-plan',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO REHABILITACIÓN Y SALUD',
-        title: 'Protocolo Propio de Recuperación y Nutrición',
-        description:
-          'Aplicas tus ramos de biomecánica y nutrición deportiva para optimizar cargas antes de playoffs.',
-        options: [
-          {
-            id: 'opt-kine-plantel',
-            label: 'Diseñar plan preventivo para todo el equipo',
-            hint: '+1 OVR · +2 OVR al equipo · +0.3 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.3,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'Tu club bajó a cero las molestias musculares y subió su nivel colectivo.',
-          },
-          {
-            id: 'opt-kine-personal',
-            label: 'Personalizar tu pico físico individual',
-            hint: '+2 OVR · +0.15 GPA · reduce fatiga',
-            ovrDelta: 2,
-            gpaDelta: 0.15,
-            statBonus: 2,
-            outcomeSuccess: 'Rendimiento físico impecable sin sobrecargas durante el semestre.',
-          },
-        ],
-      },
-      {
-        id: 'ev-career-kine-vendaje',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO SALUD DEPORTIVA UFRO',
-        title: 'Emergencia en el Camarín Previa al Clásico',
-        description:
-          'El goleador/figura de tu equipo llega con una sobrecarga muscular 30 minutos antes del partido.',
-        options: [
-          {
-            id: 'opt-kine-taping',
-            label: 'Hacer vendaje funcional y activación exprés',
-            hint: '+1 OVR · +2 OVR al equipo · +0.2 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.2,
-            statBonus: 2,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'Tu compañero pudo jugar al 100% y el camarín te ovacionó.',
-          },
-          {
-            id: 'opt-kine-asumir',
-            label: 'Recomendar reposo y asumir tú el protagonismo',
-            hint: '+2 OVR · +3 bonus estadístico · riesgo fatiga',
-            ovrDelta: 2,
-            gpaDelta: 0.05,
-            statBonus: 3,
-            injuryChance: 0.12,
-            outcomeSuccess: 'Cargaste con la ofensiva del equipo y brillaste como referente.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('medicina') || lower.includes('enfermer') || lower.includes('obstetricia')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-salud-turno',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO SALUD UFRO',
-        title: 'Turno en Hospital Hernán Henríquez',
-        description:
-          'Tu turno clínico termina justo antes de la fecha clave en el Complejo Deportivo UFRO.',
-        options: [
-          {
-            id: 'opt-doblar',
-            label: 'Cumplir turno y correr directo a cancha',
-            hint: '+2 OVR · +0.25 GPA · riesgo de lesión por fatiga',
-            ovrDelta: 2,
-            gpaDelta: 0.25,
-            statBonus: 2,
-            injuryChance: 0.18,
-            outcomeSuccess: 'Garra total: llegaste con delantal en el bolso y dejaste todo en cancha.',
-          },
-          {
-            id: 'opt-permutar',
-            label: 'Permutar turno con compañero y descansar',
-            hint: '+1 OVR · -0.1 GPA · llegas al 100% físico',
-            ovrDelta: 1,
-            gpaDelta: -0.1,
-            statBonus: 2,
-            outcomeSuccess: 'Llegaste descansado y lúcido al partido decisivo.',
-          },
-        ],
-      },
-      {
-        id: 'ev-career-salud-anatomia',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO FACULTAD DE MEDICINA',
-        title: 'Gymkhana de Anatomía y Certamen Acumulativo',
-        description:
-          'Semana brutal en la Facultad de Medicina en Claro Solar justo en medio de la fase decisiva.',
-        options: [
-          {
-            id: 'opt-anato-equilibrio',
-            label: 'Estudiar con tarjetas entre entrenamientos',
-            hint: '+1 OVR · +0.4 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.4,
-            statBonus: 1,
-            outcomeSuccess: 'Disciplina de reloj: aprobaste la gymkhana sin perder ritmo de juego.',
-          },
-          {
-            id: 'opt-anato-cancha',
-            label: 'Apostar todo al clásico de la fecha',
-            hint: '+2 OVR · -0.3 GPA · +2 bonus estadístico',
-            ovrDelta: 2,
-            gpaDelta: -0.3,
-            statBonus: 2,
-            outcomeSuccess: 'Partidazo memorable en cancha, aunque tocará trasnochar para el certamen.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('informát') || lower.includes('computaci')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-inf-hack',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO INFORMÁTICA UFRO',
-        title: 'Hackathon Nocturna y Entrega de Proyecto',
-        description:
-          'Tu equipo de desarrollo compite en el edificio de Ingeniería justo la noche previa al partido.',
-        options: [
-          {
-            id: 'opt-inf-script',
-            label: 'Cerrar el deploy a medianoche y dormir 6 horas',
-            hint: '+1 OVR · +0.35 GPA · +1 OVR equipo',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 1,
-            teamOvrBoost: 1,
-            outcomeSuccess: 'Entregaron a tiempo, analizaron estadísticas del rival y ganaron en cancha.',
-          },
-          {
-            id: 'opt-inf-redbull',
-            label: 'Amanecer programando y jugar igual el sábado',
-            hint: '60% épica (+2 OVR) · 40% fatiga (-1 OVR + riesgo lesión)',
-            ovrDelta: 2,
-            gpaDelta: 0.45,
-            statBonus: 2,
-            successChance: 0.6,
-            altOvrDelta: -1,
-            altGpaDelta: 0.25,
-            injuryChance: 0.2,
-            outcomeSuccess: '¡Locura! Ganaron la hackathon y además jugaste con lucidez inexplicable.',
-            outcomeFail: 'El sueño te pasó la cuenta en el segundo tiempo.',
-          },
-        ],
-      },
-      {
-        id: 'ev-career-inf-scouting',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO INFORMÁTICA UFRO',
-        title: 'Dashboard de Scouting Intercarreras',
-        description:
-          'Programas un analizador de tendencias y jugadas repetidas de los punteros de tu división.',
-        options: [
-          {
-            id: 'opt-inf-dt',
-            label: 'Compartir el informe completo con el DT',
-            hint: '+1 OVR · +2 OVR al equipo · +0.2 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.2,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'El cuerpo técnico desarmó al rival gracias a tus datos (+2 OVR club).',
-          },
-          {
-            id: 'opt-inf-duelo',
-            label: 'Estudiar exclusivamente a tu marcador directo',
-            hint: '+2 OVR · +2 bonus estadístico',
-            ovrDelta: 2,
-            gpaDelta: 0.1,
-            statBonus: 2,
-            outcomeSuccess: 'Leíste cada movimiento de tu rival como si tuvieras el código fuente.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('ingeniería') || lower.includes('construcción')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-ing-d1',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO INGENIERÍA FICA',
-        title: 'Maratón de Cálculo y Proyecto en Edificio D1',
-        description:
-          'Semana de solemnes en el D1 y entrega de taller justo antes de los cruces de grupo.',
-        options: [
-          {
-            id: 'opt-trasnoche',
-            label: 'Organizar estudio en grupo y entrenar parejo',
-            hint: '+1 OVR · +0.35 GPA · desgaste controlado',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 1,
-            injuryChance: 0.08,
-            outcomeSuccess: 'Aprobaste el solemne con nota azul y sumaste minutos de calidad.',
-          },
-          {
-            id: 'opt-cancha',
-            label: 'Priorizar táctica y definición con el equipo',
-            hint: '+2 OVR · -0.3 GPA · +2 bonus estadístico',
-            ovrDelta: 2,
-            gpaDelta: -0.3,
-            statBonus: 2,
-            outcomeSuccess: 'En cancha fuiste figura indiscutida, aunque tocará remontar el promedio.',
-          },
-        ],
-      },
-      {
-        id: 'ev-career-ing-barra',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO INGENIERÍA FICA',
-        title: 'Clásico de Ingenierías en Cancha 1',
-        description:
-          'El centro de alumnos organizó lienzos y batucada para enfrentar a otra ingeniería en fecha estelar.',
-        options: [
-          {
-            id: 'opt-ing-liderar',
-            label: 'Asumir la capitanía emocional del partido',
-            hint: '70% figura (+2 OVR, +1 club) · 30% presión (-1 OVR)',
-            ovrDelta: 2,
-            gpaDelta: 0,
-            statBonus: 3,
-            teamOvrBoost: 1,
-            successChance: 0.7,
-            altOvrDelta: -1,
-            altGpaDelta: 0,
-            outcomeSuccess: 'Manejaste el partido con jerarquía frente a toda la Facultad.',
-            outcomeFail: 'La ansiedad del clásico te jugó una mala pasada en los minutos finales.',
-          },
-          {
-            id: 'opt-ing-frio',
-            label: 'Jugar cabeza fría y sin caer en provocaciones',
-            hint: '+1 OVR garantizado · +0.15 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.15,
-            statBonus: 1,
-            outcomeSuccess: 'Lectura fría y precisa: el DT elogió tu madurez competitiva.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('derecho')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-der-alegato',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO DERECHO UFRO',
-        title: 'Juicio Simulado y Apelación en Tribunal Deportivo',
-        description:
-          'El equipo tiene una fecha clave el mismo día de tu examen oral de Derecho Civil.',
-        options: [
-          {
-            id: 'opt-der-oral',
-            label: 'Rendir el examen oral impecable y llegar al 2° tiempo',
-            hint: '+1 OVR · +0.45 GPA · entrada decisiva',
-            ovrDelta: 1,
-            gpaDelta: 0.45,
-            statBonus: 2,
-            outcomeSuccess: 'Sacaste un 6.2 en el oral y entraste en el segundo tiempo a cerrar el partido.',
-          },
-          {
-            id: 'opt-der-reglamento',
-            label: 'Preparar defensa reglamentaria para habilitar a un compañero',
-            hint: '+1 OVR · +2 OVR al equipo · +0.2 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.2,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'Tu apelación fue aceptada y recuperaron a una pieza clave del plantel.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('comercial') || lower.includes('contador') || lower.includes('auditor')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-fcje-auspicio',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO FCJE UFRO',
-        title: 'Gestión de Auspicio en Temuco',
-        description:
-          'Conseguiste un auspiciador local de Avenida Alemania para indumentaria nueva si lideras la presentación del club.',
-        options: [
-          {
-            id: 'opt-auspicio',
-            label: 'Cerrar auspicio y equipar al plantel',
-            hint: '+1 OVR · +2 OVR al equipo · +0.2 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.2,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'Camisetas nuevas y motivación a tope: el club sube +2 OVR.',
-          },
-          {
-            id: 'opt-enfoque',
-            label: 'Delegar la gestión y concentrarte en entrenar',
-            hint: '+2 OVR · +0.05 GPA',
-            ovrDelta: 2,
-            gpaDelta: 0.05,
-            statBonus: 2,
-            outcomeSuccess: 'Tu enfoque deportivo rindió frutos inmediatos en el torneo.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('educación física')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-efi-lab',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO ED. FÍSICA UFRO',
-        title: 'Laboratorio de Fisiología del Ejercicio',
-        description:
-          'Tus evaluaciones de VO2 máx y potencia en laboratorio te permiten ajustar tu preparación.',
-        options: [
-          {
-            id: 'opt-pico',
-            label: 'Aplicar microciclo de potencia máxima',
-            hint: '+2 OVR · +0.2 GPA · ligera sobrecarga',
-            ovrDelta: 2,
-            gpaDelta: 0.2,
-            statBonus: 3,
-            injuryChance: 0.1,
-            outcomeSuccess: 'Tus registros físicos destacaron en todo el Complejo Deportivo UFRO.',
-          },
-          {
-            id: 'opt-prevencion',
-            label: 'Blindar articulaciones y resistencia aeróbica',
-            hint: '+1 OVR · +0.35 GPA · cero riesgo físico',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 1,
-            outcomeSuccess: 'Rendimiento parejo todo el semestre sin una sola molestia física.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (
-    lower.includes('psicolog') ||
-    lower.includes('sociolog') ||
-    lower.includes('periodismo') ||
-    lower.includes('trabajo social')
-  ) {
-    return pickBySeed([
-      {
-        id: 'ev-career-fecsh-mental',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO CIENCIAS SOCIALES FECSH',
-        title: 'Charla Motivacional y Cobertura Ufrovisión',
-        description:
-          'El plantel viene golpeado tras una derrota ajustada y las cámaras universitarias siguen la fecha.',
-        options: [
-          {
-            id: 'opt-fecsh-charla',
-            label: 'Liderar sesión de cohesión grupal en el camarín',
-            hint: '+1 OVR · +2 OVR al equipo · +0.25 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.25,
-            statBonus: 1,
-            teamOvrBoost: 2,
-            outcomeSuccess: 'El equipo recuperó la confianza y salió enchufado desde el calentamiento.',
-          },
-          {
-            id: 'opt-fecsh-entrevista',
-            label: 'Dar la cara ante las cámaras y responder en cancha',
-            hint: '68% partidazo (+2 OVR) · 32% presión mediática (-1 OVR)',
-            ovrDelta: 2,
-            gpaDelta: 0.1,
-            statBonus: 3,
-            successChance: 0.68,
-            altOvrDelta: -1,
-            altGpaDelta: 0,
-            outcomeSuccess: 'Tus declaraciones y tu rendimiento se compartieron en todas las redes del campus.',
-            outcomeFail: 'La presión extra te hizo apurar decisiones clave en el partido.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (
-    lower.includes('agronom') ||
-    lower.includes('biotecnolog') ||
-    lower.includes('veterinari') ||
-    lower.includes('recursos naturales')
-  ) {
-    return pickBySeed([
-      {
-        id: 'ev-career-agro-maquehue',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO AGRO / CAMPO MAQUEHUE',
-        title: 'Salida a Terreno en Campo Experimental Maquehue',
-        description:
-          'Vuelves en bus institucional desde Maquehue con el tiempo justo antes del pitazo inicial.',
-        options: [
-          {
-            id: 'opt-agro-bajar',
-            label: 'Bajarte con el bolso listo y entrar a calentar',
-            hint: '+2 OVR · +0.25 GPA · riesgo fatiga',
-            ovrDelta: 2,
-            gpaDelta: 0.25,
-            statBonus: 2,
-            injuryChance: 0.12,
-            outcomeSuccess: 'Mística pura del sur: jugaste con una intensidad contagiosa.',
-          },
-          {
-            id: 'opt-agro-informe',
-            label: 'Entregar informe temprano y descansar bien',
-            hint: '+1 OVR · +0.35 GPA · físico intacto',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 1,
-            outcomeSuccess: 'Cerraste el ramo práctico con excelente nota y piernas frescas.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  if (lower.includes('bioquím') || lower.includes('farmacia') || lower.includes('tecnología médica')) {
-    return pickBySeed([
-      {
-        id: 'ev-career-ciencia-lab',
-        category: 'CARRERA',
-        tag: 'EXCLUSIVO LABORATORIO UFRO',
-        title: 'Jornada Doble de Laboratorio Químico',
-        description:
-          'Los informes de laboratorio consumen toda la tarde, justo cuando el equipo entrena jugadas preparadas.',
-        options: [
-          {
-            id: 'opt-lab-doble',
-            label: 'Optimizar protocolos y alcanzar el último bloque de cancha',
-            hint: '+1 OVR · +0.35 GPA',
-            ovrDelta: 1,
-            gpaDelta: 0.35,
-            statBonus: 1,
-            outcomeSuccess: 'Precisión de laboratorio en los ramos y en la definición.',
-          },
-          {
-            id: 'opt-lab-cancha',
-            label: 'Entrenar la sesión táctica completa y redactar de noche',
-            hint: '+2 OVR · -0.15 GPA · riesgo cansancio',
-            ovrDelta: 2,
-            gpaDelta: -0.15,
-            statBonus: 2,
-            injuryChance: 0.1,
-            outcomeSuccess: 'Entendiste a la perfección la pizarra del DT para este semestre.',
-          },
-        ],
-      },
-    ]);
-  }
-
-  return pickBySeed([
-    {
-      id: 'ev-career-ufro-semana',
-      category: 'CARRERA',
-      tag: 'VIDA UNIVERSITARIA UFRO',
-      title: 'Semana de Carrera en Campus Andrés Bello',
-      description:
-        'Tu centro de estudiantes organiza actividades y pide que lideres la delegación deportiva.',
-      options: [
-        {
-          id: 'opt-abanderado',
-          label: 'Liderar la barra y jugar con la cinta',
-          hint: '+2 OVR · +1 OVR al equipo',
-          ovrDelta: 2,
-          gpaDelta: -0.05,
-          statBonus: 2,
-          teamOvrBoost: 1,
-          outcomeSuccess: 'El campus entero coreó a tu carrera y el plantel respondió en la cancha.',
-        },
-        {
-          id: 'opt-estudio',
-          label: 'Adelantar trabajos para liberar playoffs',
-          hint: '+1 OVR · +0.4 GPA',
-          ovrDelta: 1,
-          gpaDelta: 0.4,
-          statBonus: 0,
-          outcomeSuccess: 'Quedaste libre de entregas justo cuando llegan los partidos decisivos.',
-        },
-      ],
-    },
-    {
-      id: 'ev-career-ufro-practica',
-      category: 'CARRERA',
-      tag: 'VIDA UNIVERSITARIA UFRO',
-      title: 'Talleres y Práctica Profesional en Temuco',
-      description:
-        'Comienzan tus horas prácticas fuera del campus y debes coordinar horarios con el capitán.',
-      options: [
-        {
-          id: 'opt-prac-plan',
-          label: 'Ajustar rutina de madrugada para no faltar',
-          hint: '+2 OVR · +0.2 GPA · ligera fatiga',
-          ovrDelta: 2,
-          gpaDelta: 0.2,
-          statBonus: 2,
-          injuryChance: 0.1,
-          outcomeSuccess: 'Tu compromiso profesional impresionó tanto a tu tutor como al DT.',
-        },
-        {
-          id: 'opt-prac-foco',
-          label: 'Priorizar tu evaluación práctica esta semana',
-          hint: '+0 OVR · +0.5 GPA · descanso físico',
-          ovrDelta: 0,
-          gpaDelta: 0.5,
-          statBonus: 0,
-          outcomeSuccess: 'Sumaste una excelente nota de práctica y descargaste piernas.',
-        },
-      ],
-    },
-  ]);
-}
+// Career-exclusive events for all 43 UFRO careers live in ./leyendasCareerEvents.ts
 
 const STANDARD_EVENTS: LeyendasGameEvent[] = [
   {
@@ -2840,6 +2200,18 @@ export function evaluateCoachRenewal(params: {
  * Note: `incrementalOvrAlreadyApplied` lets the UI apply gradual OVR steps during Focus/Event/Mini-Game
  * so OVR never jumps abruptly at the end of the semester.
  */
+function shortFacultadLabel(facultad: string): string {
+  const cleaned = facultad
+    .replace(/^Facultad de\s+/i, '')
+    .trim();
+  if (cleaned.length <= 28) return cleaned;
+  if (/agropecuar/i.test(cleaned)) return 'Cs. Agropecuarias';
+  if (/jur[ií]dicas/i.test(cleaned)) return 'Cs. Jurídicas y Emp.';
+  if (/educaci[oó]n/i.test(cleaned)) return 'Educación y Cs. Sociales';
+  if (/ingenier[ií]a/i.test(cleaned)) return 'Ingeniería y Ciencias';
+  return cleaned.slice(0, 26);
+}
+
 export function simulateSemesterFull(params: {
   career: LeyendasCareerState;
   allClubs: LeyendasClub[];
@@ -2856,6 +2228,7 @@ export function simulateSemesterFull(params: {
   momentDelta: { ovrDelta: number; statBoost: number; success?: boolean; ovrXpDelta?: number };
   midSemesterImpact?: LeyendasMidSemesterResolution | null;
   gauntletResult?: LeyendasGauntletResult | null;
+  interviewOutcome?: LeyendasInterviewOutcome | null;
   incrementalOvrAlreadyApplied?: boolean;
   rng?: () => number;
 }): LeyendasCareerState {
@@ -2863,6 +2236,7 @@ export function simulateSemesterFull(params: {
   const prev = params.career;
   const mid = params.midSemesterImpact ?? null;
   const gauntlet = params.gauntletResult ?? null;
+  const interview = params.interviewOutcome ?? null;
 
   // Update physical load / injury risk (0..100)
   const riskShift =
@@ -2945,10 +2319,11 @@ export function simulateSemesterFull(params: {
       params.focusCard.ovrXpDelta ?? legacyOvrDeltaToXp(params.focusCard.ovrDelta);
     const eventXp = legacyOvrDeltaToXp(params.eventDelta.ovrDelta);
     const midXp = mid?.xpDelta ?? 0;
+    const interviewXp = interview?.playerXpDelta ?? 0;
     const momentXp = gauntlet
       ? gauntlet.totalXpEarned
       : params.momentDelta.ovrXpDelta ?? legacyOvrDeltaToXp(params.momentDelta.ovrDelta);
-    const totalXp = focusXp + eventXp + midXp + momentXp + scholarshipXp + injuryXp;
+    const totalXp = focusXp + eventXp + midXp + interviewXp + momentXp + scholarshipXp + injuryXp;
     const res = applyOvrXpDelta({
       currentOvr: prev.ovr,
       currentProgress: prev.ovrProgress ?? 0,
@@ -2974,8 +2349,11 @@ export function simulateSemesterFull(params: {
   const boostedTeam: LeyendasClub = {
     ...prev.team,
     ovr: Math.min(
-      93,
-      prev.team.ovr + (params.eventDelta.teamOvrBoost ?? 0) + (mid?.teamOvrBoost ?? 0)
+      95,
+      prev.team.ovr +
+        (params.focusCard.teamOvrBoost ?? 0) +
+        (params.eventDelta.teamOvrBoost ?? 0) +
+        (mid?.teamOvrBoost ?? 0)
     ),
   };
 
@@ -3020,14 +2398,53 @@ export function simulateSemesterFull(params: {
   let promotedLabel: string | undefined;
   let relegatedLabel: string | undefined;
   let seleccionLabel: string | undefined;
+  let copaFacultadNote: string | undefined;
+  let interfacultadNote: string | undefined;
   let gauntletBadge: string | undefined;
   let nextTeam = boostedTeam;
   let nextCaps = prev.caps + (mid?.capsGain ?? 0);
   let nextClimbed = prev.climbedFromThirdToFirst;
+  let nextQualifiedForInterfacultadYear = prev.qualifiedForInterfacultadYear ?? null;
+  let nextQualifiedForCnuYear = prev.qualifiedForCnuYear ?? null;
+  const nextLastInterviewYear = interview ? prev.year : (prev.lastInterviewYear ?? null);
   let headline = '';
   let subheadline = '';
 
+  if (params.focusCard.tier === 'ESPECIAL') {
+    newTimeline.push({
+      id: `tl-especial-${prev.year}-${prev.semester}`,
+      year: prev.year,
+      semester: prev.semester,
+      badge: 'FOCO ESPECIAL',
+      title: params.focusCard.title,
+      detail: params.focusCard.subtitle,
+      tone: 'gold',
+    });
+  }
+
+  if (interview) {
+    newTimeline.push({
+      id: `tl-interview-${prev.year}-${prev.semester}`,
+      year: prev.year,
+      semester: prev.semester,
+      badge: 'PRENSA UFRO',
+      title: `Entrevista Deportes UFRO · ${interview.rivalConfidenceLabel}`,
+      detail: interview.timelineDetail,
+      tone:
+        interview.rivalConfidence === 'INTIMIDADO' ||
+        interview.rivalConfidence === 'EXCESO_CONFIANZA'
+          ? 'accent'
+          : interview.rivalConfidence === 'MOTIVADO'
+          ? 'danger'
+          : 'neutral',
+    });
+  }
+
   if (mid) {
+    if (mid.qualifiedCnuFromZonal && prev.semester === 1) {
+      nextQualifiedForCnuYear = prev.year;
+    }
+
     newTimeline.push({
       id: `tl-mid-${prev.year}-${prev.semester}`,
       year: prev.year,
@@ -3044,6 +2461,9 @@ export function simulateSemesterFull(params: {
 
     if (mid.capsGain > 0 && mid.seleccionTournamentName) {
       seleccionLabel = `Selección UFRO · ${mid.seleccionTournamentName} (+${mid.capsGain} caps)`;
+      if (mid.qualifiedCnuFromZonal) {
+        seleccionLabel += ' · ¡Clasificados al CNU FENAUDE S2!';
+      }
       if (mid.success && prev.semester === 2 && nextOvr >= 84 && rng() < 0.45) {
         trophiesWon.push({
           id: `sel-mid-${prev.year}`,
@@ -3070,11 +2490,18 @@ export function simulateSemesterFull(params: {
   const perfRoll =
     teamStrength +
     (rng() * 20 - 10) +
-    (mid?.qualificationBonus ?? 0) -
+    (mid?.qualificationBonus ?? 0) +
+    (interview?.perfRollBonus ?? 0) -
     (sufferedInjuryThisSemester ? 3 : 0);
 
   // Update Momentum streak (-2..+3)
   let nextMomentum = prev.momentum ?? 0;
+  if (params.focusCard.momentumBoost) {
+    nextMomentum = Math.min(3, nextMomentum + params.focusCard.momentumBoost);
+  }
+  if (interview?.momentumDelta) {
+    nextMomentum = Math.max(-2, Math.min(3, nextMomentum + interview.momentumDelta));
+  }
   if (gauntlet) {
     nextMomentum = gauntlet.wonChampionship
       ? Math.min(3, nextMomentum + 2)
@@ -3088,26 +2515,59 @@ export function simulateSemesterFull(params: {
   const nextLastGauntletYear = gauntlet ? prev.year : (prev.lastGauntletYear ?? null);
 
   if (prev.semester === 1) {
-    // S1: Fase de Grupos + Copa Facultad
+    // S1: Fase de Grupos + Copa por Facultad (ganarla clasifica al Interfacultad S2) + Clasificatorio Zonal CNU
     const qualified = perfRoll >= 74;
-    const wonCopaFacultad = perfRoll >= 84 && rng() < 0.55;
+    const facLabel = shortFacultadLabel(boostedTeam.facultad || prev.facultad);
+    const wonCopaFacultad =
+      !sufferedInjuryThisSemester && perfRoll >= 80 && rng() < 0.62;
 
     if (wonCopaFacultad) {
+      nextQualifiedForInterfacultadYear = prev.year;
       const trophy: LeyendasTrophyRecord = {
         id: `copa-fac-${prev.year}`,
-        title: `Copa Facultad · ${SPORT_CONFIG[prev.sportKey].shortName}`,
+        title: `Copa Facultad · ${facLabel}`,
         year: prev.year,
         team: boostedTeam.name,
       };
       trophiesWon.push(trophy);
+      copaFacultadNote = `¡Campeón Copa Facultad (${facLabel})! Cupo asegurado al Campeonato Interfacultad UFRO en S2.`;
       newTimeline.push({
         id: `tl-copafac-${prev.year}`,
         year: prev.year,
         semester: 1,
-        badge: 'CAMPEÓN',
-        title: `¡Campeón Copa Facultad ${prev.year}!`,
-        detail: `Levantaste la Copa Facultad con ${boostedTeam.name} tras un Apertura brillante.`,
+        badge: 'COPA FACULTAD',
+        title: `¡Campeón Copa Facultad ${prev.year} (${facLabel})!`,
+        detail: `${boostedTeam.name} conquistó su facultad y ganó el cupo oficial para disputar el Interfacultad UFRO en el Semestre 2.`,
         tone: 'gold',
+      });
+    } else {
+      nextQualifiedForInterfacultadYear = null;
+    }
+
+    // S1 Selección UFRO: únicamente Clasificatorio Zonal al CNU (Zona Sur)
+    if (nextOvr >= 80 && !sufferedInjuryThisSemester && !mid?.seleccionTournamentName) {
+      const zonalTourney = pickSeleccionTournamentForSemester(1, prev.year);
+      const addedCaps = nextOvr >= 88 ? 3 : 2;
+      nextCaps += addedCaps;
+      const qualifiedCnu = nextOvr >= 82 && rng() < 0.72;
+      if (qualifiedCnu) {
+        nextQualifiedForCnuYear = prev.year;
+      }
+      seleccionLabel = qualifiedCnu
+        ? `Selección UFRO · ${zonalTourney} (+${addedCaps} caps · ¡Clasificados al CNU S2!)`
+        : `Selección UFRO · ${zonalTourney} (+${addedCaps} caps)`;
+      newTimeline.push({
+        id: `tl-sel-s1-${prev.year}`,
+        year: prev.year,
+        semester: 1,
+        badge: 'CLASIFICATORIO CNU',
+        title: qualifiedCnu
+          ? `Clasificación Zonal al CNU FENAUDE (${zonalTourney})`
+          : `Nómina Selección UFRO (${zonalTourney})`,
+        detail: qualifiedCnu
+          ? `Superaste la zona sur con la Selección UFRO (+${addedCaps} caps) y clasificaron al CNU FENAUDE del Semestre 2.`
+          : `Representaste a la UFRO en el clasificatorio zonal sumando ${addedCaps} partidos oficiales.`,
+        tone: qualifiedCnu ? 'gold' : 'accent',
       });
     }
 
@@ -3115,7 +2575,9 @@ export function simulateSemesterFull(params: {
       headline = wonCopaFacultad
         ? `¡Campeón de Copa Facultad y Clasificado a Playoffs!`
         : `Clasificados a Playoffs ${prev.year}`;
-      subheadline = `${boostedTeam.name} superó la Fase de Grupos en ${boostedTeam.div} y jugará por el título en el Semestre 2.`;
+      subheadline = wonCopaFacultad
+        ? `${boostedTeam.name} superó la Fase de Grupos en ${boostedTeam.div} y además clasificó al Interfacultad UFRO del Semestre 2.`
+        : `${boostedTeam.name} superó la Fase de Grupos en ${boostedTeam.div} y jugará por el título en el Semestre 2.`;
       newTimeline.push({
         id: `tl-s1-${prev.year}`,
         year: prev.year,
@@ -3126,8 +2588,12 @@ export function simulateSemesterFull(params: {
         tone: 'accent',
       });
     } else {
-      headline = `Eliminados en Fase de Grupos (${boostedTeam.div})`;
-      subheadline = `${boostedTeam.name} no avanzó a los playoffs, pero clubes clasificados buscan refuerzos a préstamo para el S2.`;
+      headline = wonCopaFacultad
+        ? `¡Campeón Copa Facultad! (Ventana de Préstamo S2)`
+        : `Eliminados en Fase de Grupos (${boostedTeam.div})`;
+      subheadline = wonCopaFacultad
+        ? `Aunque cayeron en Fase de Grupos, ganaron la Copa Facultad para jugar el Interfacultad S2 y clubes clasificados preguntan por ti.`
+        : `${boostedTeam.name} no avanzó a los playoffs, pero clubes clasificados buscan refuerzos a préstamo para el S2.`;
       const contenders = params.allClubs
         .filter(
           (c) =>
@@ -3150,7 +2616,7 @@ export function simulateSemesterFull(params: {
       });
     }
   } else {
-    // S2: Playoffs + Ascenso/Descenso + Interfacultades + Selección UFRO + Premios Individuales
+    // S2: Playoffs + Ascenso/Descenso + Interfacultades (si ganó Copa Facultad S1) + LDES / CNU FENAUDE + Premios
     const wonIntercarreras = gauntlet
       ? gauntlet.finalStageReached === 'CAMPEÓN'
       : perfRoll >= 84;
@@ -3293,24 +2759,50 @@ export function simulateSemesterFull(params: {
       });
     }
 
-    // Interfacultades bonus cup
-    if (perfRoll >= 86 && rng() < 0.45) {
-      trophiesWon.push({
-        id: `interfac-${prev.year}`,
-        title: `Campeón Interfacultades UFRO`,
-        year: prev.year,
-        team: boostedTeam.facultad,
-      });
+    // Campeonato Interfacultad UFRO (S2): SOLO se juega si ganó la Copa de Facultad en S1 de este mismo año
+    if (prev.qualifiedForInterfacultadYear === prev.year) {
+      const wonInterfacultad =
+        perfRoll >= 79 || Boolean(gauntlet && gauntlet.roundsCleared >= 2);
+      if (wonInterfacultad) {
+        trophiesWon.push({
+          id: `interfac-${prev.year}`,
+          title: `Campeón Interfacultad UFRO`,
+          year: prev.year,
+          team: boostedTeam.name,
+        });
+        interfacultadNote = `¡Campeón Interfacultad UFRO ${prev.year}! Coronaste el cupo ganado en la Copa de Facultad S1.`;
+        newTimeline.push({
+          id: `tl-interfac-win-${prev.year}`,
+          year: prev.year,
+          semester: 2,
+          badge: 'INTERFACULTAD',
+          title: `¡Campeón Interfacultad UFRO ${prev.year}!`,
+          detail: `Tras ganar tu facultad en S1, ${boostedTeam.name} derrotó a las demás facultades en el Semestre 2.`,
+          tone: 'gold',
+        });
+      } else {
+        interfacultadNote = `Disputaste el Campeonato Interfacultad UFRO ${prev.year} como representante de tu facultad.`;
+        newTimeline.push({
+          id: `tl-interfac-run-${prev.year}`,
+          year: prev.year,
+          semester: 2,
+          badge: 'INTERFACULTAD',
+          title: `Participación en Interfacultad UFRO ${prev.year}`,
+          detail: `Representaste a ${shortFacultadLabel(boostedTeam.facultad || prev.facultad)} en la llave interfacultades de S2.`,
+          tone: 'accent',
+        });
+      }
+      nextQualifiedForInterfacultadYear = null;
     }
 
-    // Selección UFRO (CNU / LDES / Univerciudad / FENAUDE)
-    if (nextOvr >= 80 && !sufferedInjuryThisSemester) {
-      const tournaments = ['FENAUDE Nacional', 'LDES Araucanía', 'CNU Universitario', 'Univerciudad'];
-      const chosenTourney = tournaments[prev.year % tournaments.length];
+    // Selección UFRO S2: estrictamente LDES Araucanía y CNU FENAUDE Nacional
+    if (nextOvr >= 80 && !sufferedInjuryThisSemester && !mid?.seleccionTournamentName) {
+      const qualifiedCnu = prev.qualifiedForCnuYear === prev.year;
+      const chosenTourney = pickSeleccionTournamentForSemester(2, prev.year, qualifiedCnu);
       const addedCaps = nextOvr >= 88 ? 4 : 2;
       nextCaps += addedCaps;
       seleccionLabel = `Convocado Selección UFRO · ${chosenTourney} (+${addedCaps} caps)`;
-      if (nextOvr >= 86 && rng() < 0.42) {
+      if (nextOvr >= 86 && rng() < (qualifiedCnu ? 0.55 : 0.42)) {
         trophiesWon.push({
           id: `sel-${prev.year}`,
           title: `Selección UFRO · ${chosenTourney}`,
@@ -3324,10 +2816,13 @@ export function simulateSemesterFull(params: {
         semester: 2,
         badge: 'SELECCIÓN',
         title: `Nómina Selección UFRO (${chosenTourney})`,
-        detail: `Representaste a la Universidad de La Frontera sumando ${addedCaps} partidos oficiales.`,
+        detail: qualifiedCnu
+          ? `Disputaste el ${chosenTourney} en S2 tras clasificar en el zonal, sumando ${addedCaps} partidos oficiales.`
+          : `Representaste a la Universidad de La Frontera en ${chosenTourney} sumando ${addedCaps} partidos oficiales.`,
         tone: 'accent',
       });
     }
+    nextQualifiedForCnuYear = null;
 
     // Individual Awards
     if (nextOvr >= 85 && (wonIntercarreras || finalist) && rng() < 0.72) {
@@ -3367,10 +2862,11 @@ export function simulateSemesterFull(params: {
     }
   }
 
-  // Update Rival H2H
+  // Update Rival H2H (affected by Deportes UFRO interview psychology!)
   let nextRival = prev.rival;
   if (nextRival) {
-    const wonH2h = nextOvr + (rng() * 14 - 7) >= nextRival.ovr;
+    const wonH2h =
+      nextOvr + (interview?.h2hBonus ?? 0) + (rng() * 14 - 7) >= nextRival.ovr;
     nextRival = {
       ...nextRival,
       ovr: Math.min(97, nextRival.ovr + (rng() < 0.55 ? 1 : 0)),
@@ -3381,6 +2877,10 @@ export function simulateSemesterFull(params: {
 
   const nextSemestersPlayed = prev.semestersPlayed + 1;
   const nextTotalSemesters = prev.totalSemesters + (params.eventDelta.extraSemester ? 1 : 0);
+
+  // Track club relevance (semesters played per club)
+  const nextClubSemesters: Record<string, number> = { ...(prev.clubSemesters ?? {}) };
+  nextClubSemesters[boostedTeam.name] = (nextClubSemesters[boostedTeam.name] ?? 0) + 1;
 
   // Return from loan automatically at end of S2
   let finalTeamForNext = nextTeam;
@@ -3446,10 +2946,14 @@ export function simulateSemesterFull(params: {
     caps: nextCaps,
     stats: nextStats,
     stints: nextStints,
+    clubSemesters: nextClubSemesters,
     trophies: [...prev.trophies, ...trophiesWon],
     awards: [...prev.awards, ...awardsWon],
     timeline: [...newTimeline, ...prev.timeline].slice(0, 45),
     rival: nextRival,
+    qualifiedForInterfacultadYear: nextQualifiedForInterfacultadYear,
+    qualifiedForCnuYear: nextQualifiedForCnuYear,
+    lastInterviewYear: nextLastInterviewYear,
     lastSemesterCelebration: {
       headline,
       subheadline,
@@ -3458,6 +2962,8 @@ export function simulateSemesterFull(params: {
       promoted: promotedLabel,
       relegated: relegatedLabel,
       seleccionUfro: seleccionLabel,
+      copaFacultadNote,
+      interfacultadNote,
       injuryNote,
       ovrChange: appliedDelta,
       gauntletBadge,
@@ -3505,64 +3011,160 @@ export function simulateSemesterFull(params: {
   return updatedBase;
 }
 
+function estimateStintSpanSemesters(yearsLabel: string): number {
+  const parts = yearsLabel.split(/[–-]/).map((s) => Number(s.trim()));
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+    return Math.max(2, (parts[1] - parts[0] + 1) * 2);
+  }
+  return 2;
+}
+
+export function getMostRelevantClub(career: LeyendasCareerState): {
+  clubName: string;
+  clubTrophies: number;
+  clubSemesters: number;
+} {
+  const scores = new Map<
+    string,
+    { trophies: number; semesters: number; score: number }
+  >();
+
+  const ensure = (name: string) => {
+    let item = scores.get(name);
+    if (!item) {
+      item = { trophies: 0, semesters: 0, score: 0 };
+      scores.set(name, item);
+    }
+    return item;
+  };
+
+  for (const stint of career.stints) {
+    const rec = ensure(stint.team);
+    const trackedSemesters = career.clubSemesters?.[stint.team];
+    const semCount =
+      typeof trackedSemesters === 'number' && trackedSemesters > 0
+        ? trackedSemesters
+        : estimateStintSpanSemesters(stint.years);
+    rec.semesters = Math.max(rec.semesters, semCount);
+  }
+
+  for (const [clubName, semCount] of Object.entries(career.clubSemesters ?? {})) {
+    const rec = ensure(clubName);
+    rec.semesters = Math.max(rec.semesters, semCount);
+  }
+
+  for (const trophy of career.trophies) {
+    if (!trophy.team || trophy.team === 'Selección UFRO') continue;
+    if (/^Facultad de\s+/i.test(trophy.team)) continue;
+    const rec = ensure(trophy.team);
+    rec.trophies += 1;
+  }
+
+  if (scores.size === 0) {
+    return {
+      clubName: career.team.name,
+      clubTrophies: 0,
+      clubSemesters: Math.max(1, career.semestersPlayed),
+    };
+  }
+
+  let bestName = career.team.name;
+  let bestScore = -1;
+  let bestTrophies = 0;
+  let bestSemesters = 0;
+
+  for (const [name, data] of scores.entries()) {
+    const totalScore =
+      data.trophies * 4.5 +
+      data.semesters * 1.4 +
+      (name === career.team.name ? 0.5 : 0);
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestName = name;
+      bestTrophies = data.trophies;
+      bestSemesters = data.semesters;
+    }
+  }
+
+  return {
+    clubName: bestName,
+    clubTrophies: bestTrophies,
+    clubSemesters: bestSemesters,
+  };
+}
+
 export function computeCreativeLegacyBanner(career: LeyendasCareerState): {
   title: string;
   subtitle: string;
   tier: 'GOAT' | 'LEYENDA' | 'ICONO' | 'FIGURA' | 'PROMESA';
 } {
   const uniqueClubs = new Set(career.stints.map((s) => s.team)).size;
-  if (career.maxOvr >= 99 || (career.trophies.length >= 5 && career.maxOvr >= 90)) {
+  const relevant = getMostRelevantClub(career);
+  const topClub = relevant.clubName;
+  const clubTitleSuffix =
+    relevant.clubTrophies > 0
+      ? `${relevant.clubTrophies} ${relevant.clubTrophies === 1 ? 'título' : 'títulos'} defendiendo a ${topClub}`
+      : `su paso inolvidable por ${topClub}`;
+
+  if (
+    career.maxOvr >= 99 ||
+    (career.trophies.length >= 5 && career.maxOvr >= 90) ||
+    (relevant.clubTrophies >= 4 && career.maxOvr >= 88)
+  ) {
     return {
-      title: 'GOAT Absoluto del Campus UFRO',
-      subtitle: 'Tu camiseta y tu apellido quedaron grabados en la historia grande de Intercarreras.',
+      title: `El GOAT de ${topClub}`,
+      subtitle: `El máximo referente en la historia de ${topClub} (${clubTitleSuffix} y ${career.maxOvr} OVR pico en la UFRO).`,
       tier: 'GOAT',
     };
   }
   if (career.climbedFromThirdToFirst && career.trophies.length >= 2) {
     return {
-      title: 'Héroe del Ascenso 3ª → 1ª',
-      subtitle: 'De las canchas de Tercera División hasta levantar gloria en la élite universitaria.',
+      title: `Héroe del Ascenso de ${topClub}`,
+      subtitle: `De las canchas de Tercera División hasta levantar gloria en Primera defendiendo el escudo de ${topClub}.`,
       tier: 'LEYENDA',
     };
   }
-  if (uniqueClubs === 1 && career.trophies.length >= 3) {
+  if ((uniqueClubs === 1 && career.trophies.length >= 3) || relevant.clubTrophies >= 3) {
     return {
-      title: 'Leyenda de Un Solo Escudo',
-      subtitle: `Fidelidad absoluta a ${career.team.name} con una vitrina repleta de copas.`,
+      title: `Leyenda Eterna de ${topClub}`,
+      subtitle:
+        uniqueClubs === 1
+          ? `Fidelidad absoluta de un solo escudo en ${topClub} con una vitrina repleta de copas.`
+          : `Marcaste una época dorada con ${clubTitleSuffix}.`,
       tier: 'LEYENDA',
     };
   }
   if (career.caps >= 10) {
     return {
-      title: 'Estrella de Selección UFRO',
-      subtitle: 'Llevaste la bandera universitaria a lo más alto en torneos nacionales.',
+      title: `Emblema de ${topClub} y Selección UFRO`,
+      subtitle: `Brillaste con ${topClub} y llevaste la camiseta de la Selección UFRO en ${career.caps} partidos oficiales.`,
       tier: 'ICONO',
     };
   }
   if (career.postgradStage === 'DOCTORADO' && career.trophies.length >= 1) {
     return {
-      title: 'Doctor Honoris Causa de la Cancha',
-      subtitle: 'Excelencia académica hasta el Doctorado y jerarquía intacta en playoffs.',
+      title: `Doctor Honoris Causa de ${topClub}`,
+      subtitle: `Excelencia académica hasta el Doctorado y jerarquía intacta levantando copas con ${topClub}.`,
       tier: 'ICONO',
     };
   }
   if (career.trophies.length >= 2 || career.awards.length >= 3) {
     return {
-      title: 'Ídolo de Intercarreras',
-      subtitle: 'Referente indiscutido de tu generación en la Universidad de La Frontera.',
+      title: `Ídolo Histórico de ${topClub}`,
+      subtitle: `Referente indiscutido de tu generación en Intercarreras tras ${clubTitleSuffix}.`,
       tier: 'FIGURA',
     };
   }
   if (uniqueClubs >= 4) {
     return {
-      title: 'Trotamundos del Campus',
-      subtitle: 'Defendiste múltiples escudos dejando huella en cada camarín.',
+      title: `Trotamundos UFRO · Figura en ${topClub}`,
+      subtitle: `Defendiste ${uniqueClubs} escudos en el campus, dejando tu mayor huella con ${topClub}.`,
       tier: 'FIGURA',
     };
   }
   return {
-    title: 'Guerrero Universitario UFRO',
-    subtitle: 'Defendiste tu carrera con orgullo desde el mechoneo hasta el egreso.',
+    title: `Guerrero de ${topClub}`,
+    subtitle: `Defendiste a ${topClub} y a tu carrera con orgullo desde el mechoneo hasta el egreso.`,
     tier: 'PROMESA',
   };
 }
@@ -3729,6 +3331,7 @@ export function createInitialCareerState(params: {
         years: String(startYear),
       },
     ],
+    clubSemesters: {},
     trophies: [],
     awards: [],
     timeline: [
@@ -3745,6 +3348,9 @@ export function createInitialCareerState(params: {
       },
     ],
     rival,
+    qualifiedForInterfacultadYear: null,
+    qualifiedForCnuYear: null,
+    lastInterviewYear: null,
     lastEventSummary: null,
     lastMomentSummary: null,
     lastSemesterCelebration: null,

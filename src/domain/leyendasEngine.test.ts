@@ -14,19 +14,28 @@ import {
   evaluateCoachRenewal,
   evaluateSportsScholarship,
   evaluateVisualMiniGameOutcome,
+  FOCUS_CARD_POOL,
   formatWeeklyCountdown,
+  generateMidSemesterDilemma,
+  generateRivalInterview,
   getCareerExclusiveEvent,
+  getCareerExclusiveEvents,
   getChileWeekInfo,
+  getMostRelevantClub,
   getPostgradEligibility,
   getTrialAcceptanceChance,
   getVisualMiniGameScenario,
   inferCareerYears,
   pickContextualKeyMoment,
+  pickSeleccionTournamentForSemester,
   pickSemesterEvent,
   resolveKeyMomentChoice,
+  resolveRivalInterview,
   rollSportInjury,
+  shouldTriggerRivalInterview,
   simulateSemesterFull,
 } from './leyendasEngine.ts';
+import { UFRO_CAREERS } from '../data/ufroSeed.ts';
 import type { Match, Team } from '../types/tournament.ts';
 
 const SAMPLE_TEAMS: Team[] = [
@@ -346,7 +355,7 @@ describe('leyendasEngine', () => {
 
     const cards = drawSemesterFocusCards(() => 0.25);
     assert.equal(cards.length, 4);
-    assert.equal(cards[0].tier, 'ORO');
+    assert.equal(new Set(cards.map((c) => c.id)).size, 4, 'Focus hand must contain 4 distinct cards');
 
     const ev = pickSemesterEvent(initial, () => 0.3);
     assert.ok(ev.options.length >= 2);
@@ -500,5 +509,353 @@ describe('leyendasEngine', () => {
     );
     assert.ok(afterMid.momentum > 0, 'Winning the gauntlet must boost momentum');
   });
+
+  it('provides 15+ focus cards per standard tier plus ultra-rare ESPECIAL cards with weighted probabilities', () => {
+    const bronce = FOCUS_CARD_POOL.filter((c) => c.tier === 'BRONCE');
+    const plata = FOCUS_CARD_POOL.filter((c) => c.tier === 'PLATA');
+    const oro = FOCUS_CARD_POOL.filter((c) => c.tier === 'ORO');
+    const especial = FOCUS_CARD_POOL.filter((c) => c.tier === 'ESPECIAL');
+
+    assert.ok(bronce.length >= 15, `Expected >=15 BRONCE cards, got ${bronce.length}`);
+    assert.ok(plata.length >= 15, `Expected >=15 PLATA cards, got ${plata.length}`);
+    assert.ok(oro.length >= 15, `Expected >=15 ORO cards, got ${oro.length}`);
+    assert.ok(especial.length >= 4, `Expected >=4 ESPECIAL cards, got ${especial.length}`);
+    for (const sp of especial) {
+      assert.ok(sp.ovrXpDelta >= 80, `ESPECIAL card ${sp.id} should grant big XP boost`);
+      assert.ok((sp.teamOvrBoost ?? 0) >= 1, `ESPECIAL card ${sp.id} should boost team OVR`);
+    }
+
+    let seed = 123456;
+    const rng = () => {
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const counts = { ESPECIAL: 0, ORO: 0, PLATA: 0, BRONCE: 0 };
+    for (let i = 0; i < 4000; i += 1) {
+      const hand = drawSemesterFocusCards(rng);
+      assert.equal(hand.length, 4);
+      assert.equal(new Set(hand.map((c) => c.id)).size, 4, 'No duplicate cards in hand');
+      const especialInHand = hand.filter((c) => c.tier === 'ESPECIAL').length;
+      assert.ok(especialInHand <= 1, 'At most 1 ESPECIAL card per hand');
+      for (const c of hand) counts[c.tier] += 1;
+    }
+
+    assert.ok(counts.ESPECIAL > 50 && counts.ESPECIAL < counts.ORO, 'ESPECIAL must be much rarer than ORO');
+    assert.ok(counts.ORO < counts.PLATA, 'ORO must be rarer than PLATA');
+    assert.ok(counts.PLATA < counts.BRONCE, 'PLATA must be rarer than BRONCE');
+  });
+
+  it('provides at least 3 unique domain-specific events for EVERY SINGLE ONE of the 43 UFRO careers', () => {
+    assert.equal(UFRO_CAREERS.length, 43);
+    for (const item of UFRO_CAREERS) {
+      const events = getCareerExclusiveEvents(item.carrera);
+      assert.ok(
+        events.length >= 3,
+        `Career "${item.carrera}" must have >= 3 exclusive events, got ${events.length}`
+      );
+      const uniqueIds = new Set(events.map((e) => e.id));
+      const uniqueTitles = new Set(events.map((e) => e.title));
+      assert.equal(uniqueIds.size, events.length, `Duplicate event IDs in "${item.carrera}"`);
+      assert.equal(uniqueTitles.size, events.length, `Duplicate titles in "${item.carrera}"`);
+      for (const ev of events) {
+        assert.ok(ev.options.length >= 2, `Event ${ev.id} must have >= 2 options`);
+      }
+    }
+  });
+
+  it('levels team OVRs based on real win rate, goal differential, and championship playoff stage reached', () => {
+    const teams: Team[] = [
+      { id: 't-champ', nombre: 'Efiorentina', sigla: 'EFI', disciplineId: 'f7-h-1', carrera: 'Ed. Física', facultad: 'FECSH', groupName: 'Grupo A' },
+      { id: 't-final', nombre: 'Medicina FC', sigla: 'MED', disciplineId: 'f7-h-1', carrera: 'Medicina', facultad: 'Medicina', groupName: 'Grupo A' },
+      { id: 't-semi', nombre: 'Derecho FC', sigla: 'DER', disciplineId: 'f7-h-1', carrera: 'Derecho', facultad: 'FCJE', groupName: 'Grupo A' },
+      { id: 't-group', nombre: 'Plan Común FC', sigla: 'PLC', disciplineId: 'f7-h-1', carrera: 'Plan Común', facultad: 'FICA', groupName: 'Grupo A' },
+    ];
+    const mkMatch = (
+      id: string,
+      fase: Match['fase'],
+      homeTeamId: string,
+      awayTeamId: string,
+      homeScore: number,
+      awayScore: number
+    ): Match => ({
+      id,
+      disciplineId: 'f7-h-1',
+      groupName: fase === 'Grupos' ? 'Grupo A' : fase,
+      fase,
+      jornada: 1,
+      fecha: '2026-06-01',
+      hora: '18:00',
+      cancha: 'Cancha 1',
+      homeTeamId,
+      awayTeamId,
+      homeScore,
+      awayScore,
+      status: 'FINALIZADO',
+      periodLabel: 'Final',
+      clock: "50'",
+      periods: [],
+      fouls: { home: 1, away: 1 },
+      timeouts: { home: 0, away: 0 },
+      events: [],
+      refereeId: 'ref-1',
+    });
+
+    const matches: Match[] = [
+      mkMatch('m1', 'Grupos', 't-champ', 't-group', 5, 0),
+      mkMatch('m2', 'Grupos', 't-final', 't-group', 3, 1),
+      mkMatch('m3', 'Grupos', 't-semi', 't-group', 2, 1),
+      mkMatch('m4', 'Semifinal', 't-champ', 't-semi', 3, 1),
+      mkMatch('m5', 'Final', 't-champ', 't-final', 2, 1),
+    ];
+
+    const clubs = buildLeyendasTeamsFromTournament(teams, matches);
+    const champ = clubs.find((c) => c.realTeamId === 't-champ')!;
+    const finalist = clubs.find((c) => c.realTeamId === 't-final')!;
+    const semi = clubs.find((c) => c.realTeamId === 't-semi')!;
+    const groupLoser = clubs.find((c) => c.realTeamId === 't-group')!;
+
+    assert.ok(champ.ovr > finalist.ovr, `Champion (${champ.ovr}) should outrank Finalist (${finalist.ovr})`);
+    assert.ok(finalist.ovr >= semi.ovr, `Finalist (${finalist.ovr}) should be >= Semifinalist (${semi.ovr})`);
+    assert.ok(semi.ovr > groupLoser.ovr, `Semifinalist (${semi.ovr}) should outrank group loser (${groupLoser.ovr})`);
+  });
+
+  it('schedules Clasificatorio Zonal CNU in S1 and LDES / CNU FENAUDE Nacional in S2', () => {
+    for (const yr of [2026, 2027, 2028, 2029]) {
+      const s1Tourney = pickSeleccionTournamentForSemester(1, yr, false);
+      assert.match(s1Tourney, /Clasificatorio Zonal CNU/i);
+      assert.doesNotMatch(s1Tourney, /LDES|FENAUDE Nacional/i);
+
+      const s2Qualified = pickSeleccionTournamentForSemester(2, yr, true);
+      assert.equal(s2Qualified, 'CNU FENAUDE Nacional');
+
+      const s2Regular = pickSeleccionTournamentForSemester(2, yr, false);
+      assert.match(s2Regular, /LDES|CNU FENAUDE/i);
+    }
+
+    const s1Dilemma = generateMidSemesterDilemma({
+      year: 2026,
+      semester: 1,
+      ovr: 80,
+      teamName: 'Industrial FC',
+      teamDiv: '1ª Div',
+      sportName: 'Fútbol 7',
+      rivalClubName: 'Medicina FC',
+      gpa: 5.5,
+      injuryRisk: 20,
+      hasActiveInjury: false,
+      rng: () => 0.2,
+    });
+    assert.match(s1Dilemma.description, /Clasificatorio Zonal CNU/i);
+
+    const s2Dilemma = generateMidSemesterDilemma({
+      year: 2026,
+      semester: 2,
+      ovr: 80,
+      teamName: 'Industrial FC',
+      teamDiv: '1ª Div',
+      sportName: 'Fútbol 7',
+      rivalClubName: 'Medicina FC',
+      gpa: 5.5,
+      injuryRisk: 20,
+      hasActiveInjury: false,
+      qualifiedForCnuThisYear: true,
+      rng: () => 0.2,
+    });
+    assert.match(s2Dilemma.description, /CNU FENAUDE Nacional/i);
+  });
+
+  it('links S1 Copa Facultad title directly to playing Campeonato Interfacultad UFRO in S2', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const base = createInitialCareerState({
+      playerName: 'Martín Silva',
+      careerName: 'Ingeniería Civil Industrial',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'DEL',
+      team: { ...team, ovr: 86 },
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+    const focus = FOCUS_CARD_POOL.find((c) => c.tier === 'ORO')!;
+
+    // Win Copa Facultad in S1 (high OVR + favorable rng)
+    const afterS1Win = simulateSemesterFull({
+      career: { ...base, ovr: 86, semester: 1 },
+      allClubs: clubs,
+      focusCard: focus,
+      eventDelta: { ovrDelta: 2, gpaDelta: 0.1, statBonus: 2 },
+      momentDelta: { ovrDelta: 2, statBoost: 3, success: true },
+      rng: () => 0.4,
+    });
+    assert.equal(
+      afterS1Win.qualifiedForInterfacultadYear,
+      base.year,
+      'Winning Copa Facultad in S1 must grant the Interfacultad S2 berth'
+    );
+    assert.ok(
+      afterS1Win.trophies.some((t) => /Copa Facultad/i.test(t.title)),
+      'S1 should award Copa Facultad trophy'
+    );
+
+    // S2 WITH S1 Copa Facultad berth -> plays & wins Campeonato Interfacultad UFRO
+    const afterS2Qualified = simulateSemesterFull({
+      career: afterS1Win,
+      allClubs: clubs,
+      focusCard: focus,
+      eventDelta: { ovrDelta: 2, gpaDelta: 0.1, statBonus: 2 },
+      momentDelta: { ovrDelta: 2, statBoost: 3, success: true },
+      rng: () => 0.5,
+    });
+    assert.ok(
+      afterS2Qualified.trophies.some((t) => /Campeón Interfacultad UFRO/i.test(t.title)),
+      'Qualified S2 team should compete for and win Campeonato Interfacultad UFRO'
+    );
+    assert.equal(afterS2Qualified.qualifiedForInterfacultadYear, null, 'Berth resets after S2');
+
+    // S2 WITHOUT S1 Copa Facultad berth -> NEVER plays or wins Interfacultad
+    const afterS2Unqualified = simulateSemesterFull({
+      career: { ...base, ovr: 90, semester: 2, qualifiedForInterfacultadYear: null },
+      allClubs: clubs,
+      focusCard: focus,
+      eventDelta: { ovrDelta: 2, gpaDelta: 0.1, statBonus: 2 },
+      momentDelta: { ovrDelta: 2, statBoost: 3, success: true },
+      rng: () => 0.5,
+    });
+    assert.equal(
+      afterS2Unqualified.trophies.some((t) => /Interfacultad/i.test(t.title)),
+      false,
+      'Teams that did not win Copa Facultad in S1 must NOT win Interfacultad in S2'
+    );
+  });
+
+  it('triggers rare Deportes UFRO rival press interviews with 4 distinct tones and form-sensitive rival confidence', () => {
+    assert.equal(
+      shouldTriggerRivalInterview({
+        hasRival: true,
+        hasActiveInjury: false,
+        semestersPlayed: 2,
+        lastInterviewYear: 2027,
+        year: 2027,
+        rng: () => 0.01,
+      }),
+      false,
+      'Interview must respect annual cooldown'
+    );
+    assert.equal(
+      shouldTriggerRivalInterview({
+        hasRival: true,
+        hasActiveInjury: false,
+        semestersPlayed: 2,
+        lastInterviewYear: 2026,
+        year: 2027,
+        rng: () => 0.1,
+      }),
+      true
+    );
+
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const career = createInitialCareerState({
+      playerName: 'Benjamín Rojas',
+      careerName: 'Periodismo',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'DEL',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+
+    const interview = generateRivalInterview({ career, rng: () => 0.2 });
+    assert.equal(interview.options.length, 4);
+    assert.deepEqual(
+      interview.options.map((o) => o.tone),
+      ['BURLESCO', 'ARROGANTE', 'HUMILDE', 'ESTRATEGICO']
+    );
+
+    // Dominating player using BURLESCO rattles/intimidates rival
+    const domCareer = {
+      ...career,
+      ovr: 88,
+      momentum: 2,
+      rival: { ...career.rival!, ovr: 74, h2hWins: 3, h2hLosses: 0 },
+    };
+    const domOutcome = resolveRivalInterview({
+      interview: generateRivalInterview({ career: domCareer, rng: () => 0.2 }),
+      tone: 'BURLESCO',
+      career: domCareer,
+      rng: () => 0.5,
+    });
+    assert.equal(domOutcome.rivalConfidence, 'INTIMIDADO');
+    assert.ok(domOutcome.perfRollBonus > 0 && domOutcome.h2hBonus > 0);
+
+    // Trailing player using BURLESCO fires up rival
+    const weakCareer = {
+      ...career,
+      ovr: 68,
+      momentum: -1,
+      rival: { ...career.rival!, ovr: 86, h2hWins: 0, h2hLosses: 3 },
+    };
+    const weakOutcome = resolveRivalInterview({
+      interview: generateRivalInterview({ career: weakCareer, rng: () => 0.2 }),
+      tone: 'BURLESCO',
+      career: weakCareer,
+      rng: () => 0.5,
+    });
+    assert.equal(weakOutcome.rivalConfidence, 'MOTIVADO');
+    assert.ok(weakOutcome.perfRollBonus < 0 && weakOutcome.h2hBonus < 0);
+
+    // HUMILDE induces rival overconfidence safely
+    const humbleOutcome = resolveRivalInterview({
+      interview: generateRivalInterview({ career: weakCareer, rng: () => 0.2 }),
+      tone: 'HUMILDE',
+      career: weakCareer,
+      rng: () => 0.2,
+    });
+    assert.equal(humbleOutcome.rivalConfidence, 'EXCESO_CONFIANZA');
+    assert.ok(humbleOutcome.playerXpDelta > 0);
+  });
+
+  it('computes club-anchored legacy titles like "El GOAT de Efiorentina" based on the most relevant club', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const career = createInitialCareerState({
+      playerName: 'Matías Vera',
+      careerName: 'Pedagogía en Educación Física, Deportes y Recreación',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'DEL',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+
+    // Player spent 8 semesters & won 4 titles at Efiorentina, then 2 semesters at Industrial FC Real
+    career.ovr = 94;
+    career.maxOvr = 95;
+    career.stints = [
+      { team: 'Efiorentina', sigla: 'EFI', div: '1ª Div', years: '2026–2029' },
+      { team: 'Industrial FC Real', sigla: 'IND', div: '1ª Div', years: '2030' },
+    ];
+    career.clubSemesters = { Efiorentina: 8, 'Industrial FC Real': 2 };
+    career.trophies = [
+      { id: 't1', title: 'Campeón Intercarreras · 1ª Div', year: 2026, team: 'Efiorentina' },
+      { id: 't2', title: 'Copa Facultad · Educación', year: 2027, team: 'Efiorentina' },
+      { id: 't3', title: 'Campeón Interfacultad UFRO', year: 2027, team: 'Efiorentina' },
+      { id: 't4', title: 'Campeón Intercarreras · 1ª Div', year: 2028, team: 'Efiorentina' },
+      { id: 't5', title: 'Campeón Intercarreras · 1ª Div', year: 2030, team: 'Industrial FC Real' },
+    ];
+
+    const relevant = getMostRelevantClub(career);
+    assert.equal(relevant.clubName, 'Efiorentina');
+    assert.equal(relevant.clubTrophies, 4);
+
+    const legacy = computeCreativeLegacyBanner(career);
+    assert.equal(legacy.tier, 'GOAT');
+    assert.equal(legacy.title, 'El GOAT de Efiorentina');
+  });
 });
+
 

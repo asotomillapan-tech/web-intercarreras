@@ -207,18 +207,37 @@ export interface LeyendasMidSemesterResolution {
   statBonus: number;
   teamOvrBoost: number;
   seleccionTournamentName?: string;
+  qualifiedCnuFromZonal?: boolean;
   headline: string;
   narrative: string;
   timelineBadge: string;
   timelineTitle: string;
 }
 
-const SELECCION_TOURNAMENTS = [
-  'FENAUDE Nacional',
+export const SELECCION_S1_TOURNAMENT = 'Clasificatorio Zonal CNU (Zona Sur)';
+export const SELECCION_S2_TOURNAMENTS = [
   'LDES Araucanía',
-  'CNU Universitario',
-  'Copa Univerciudad',
-];
+  'CNU FENAUDE Nacional',
+] as const;
+
+/**
+ * Enforces authentic Chilean university sports calendar order:
+ * - Primer Semestre (S1): Clasificatorio Zonal al CNU (Zona Sur).
+ * - Segundo Semestre (S2): LDES y CNU FENAUDE Nacional (prioritizing CNU FENAUDE when qualified in S1).
+ */
+export function pickSeleccionTournamentForSemester(
+  semester: 1 | 2,
+  year: number,
+  qualifiedForCnuThisYear = false
+): string {
+  if (semester === 1) {
+    return SELECCION_S1_TOURNAMENT;
+  }
+  if (qualifiedForCnuThisYear) {
+    return 'CNU FENAUDE Nacional';
+  }
+  return SELECCION_S2_TOURNAMENTS[year % SELECCION_S2_TOURNAMENTS.length];
+}
 
 export function shouldTriggerMidSemesterDilemma(params: {
   semestersPlayed: number;
@@ -246,10 +265,15 @@ export function generateMidSemesterDilemma(params: {
   gpa: number;
   injuryRisk: number;
   hasActiveInjury: boolean;
+  qualifiedForCnuThisYear?: boolean;
   rng?: () => number;
 }): LeyendasMidSemesterDilemma {
   const rng = params.rng ?? Math.random;
-  const tourney = SELECCION_TOURNAMENTS[(params.year + params.semester) % SELECCION_TOURNAMENTS.length];
+  const tourney = pickSeleccionTournamentForSemester(
+    params.semester,
+    params.year,
+    Boolean(params.qualifiedForCnuThisYear)
+  );
 
   // When OVR >= 74 (or rare early call-up at >= 70), present the signature Selección UFRO vs Pase de Fase dilemma
   const triggerSeleccion = params.ovr >= 74 || (params.ovr >= 70 && rng() < 0.45);
@@ -432,6 +456,12 @@ export function resolveMidSemesterOption(params: {
       option.seleccionTournamentName && capsGain > 0
         ? option.seleccionTournamentName
         : undefined,
+    qualifiedCnuFromZonal: Boolean(
+      success &&
+        capsGain > 0 &&
+        option.seleccionTournamentName &&
+        option.seleccionTournamentName.includes('Clasificatorio Zonal CNU')
+    ),
     headline: success
       ? option.riskTag === 'SELECCIÓN'
         ? `Brillaste con la Selección UFRO (+${capsGain} caps)`
