@@ -17,12 +17,23 @@ if (typeof window !== 'undefined') {
   standaloneMedia.addEventListener?.('change', syncStandaloneClass);
 
   if ('serviceWorker' in navigator) {
-    registerSW({
-      immediate: true,
-      onRegisterError(error) {
-        console.warn('[PWA] Error registrando Service Worker:', error);
-      },
-    });
+    if (import.meta.env.PROD) {
+      registerSW({
+        immediate: true,
+        onRegisterError(error) {
+          console.warn('[PWA] Error registrando Service Worker:', error);
+        },
+      });
+    } else {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => {
+          registrations.forEach((registration) => {
+            registration.unregister().catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
   }
 }
 
