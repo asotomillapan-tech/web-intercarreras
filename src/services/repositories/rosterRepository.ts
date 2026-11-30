@@ -182,6 +182,78 @@ export async function deleteFirestoreMatchesForDiscipline(matchIds: string[]): P
   });
 }
 
+const SHEET_BATCH_CHUNK_SIZE = 80;
+
+async function postBatchWithRetry<T>(
+  path: string,
+  payloadKey: 'teams' | 'players' | 'matches',
+  items: T[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<{ savedCount: number; skippedCount: number }> {
+  if (items.length === 0) return { savedCount: 0, skippedCount: 0 };
+  let savedCount = 0;
+  let skippedCount = 0;
+
+  for (let i = 0; i < items.length; i += SHEET_BATCH_CHUNK_SIZE) {
+    const chunk = items.slice(i, i + SHEET_BATCH_CHUNK_SIZE);
+    let lastError: unknown = null;
+    let res: { ok: boolean; savedCount?: number; skippedCount?: number } | null = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await tursoRequest<{ ok: boolean; savedCount?: number; skippedCount?: number }>(
+          path,
+          {
+            method: 'POST',
+            requiresAuth: true,
+            body: { [payloadKey]: chunk },
+          }
+        );
+        lastError = null;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+    }
+
+    if (lastError || !res) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error(`Error guardando lote en ${path}.`);
+    }
+
+    savedCount += res.savedCount ?? chunk.length;
+    skippedCount += res.skippedCount ?? 0;
+    onProgress?.(Math.min(i + chunk.length, items.length), items.length);
+  }
+
+  return { savedCount, skippedCount };
+}
+
+export async function saveFirestoreTeamsBatch(
+  teams: Team[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<{ savedCount: number; skippedCount: number }> {
+  return postBatchWithRetry('/teams/batch', 'teams', teams, onProgress);
+}
+
+export async function saveFirestorePlayersBatch(
+  players: Player[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<{ savedCount: number; skippedCount: number }> {
+  return postBatchWithRetry('/players/batch', 'players', players, onProgress);
+}
+
+export async function saveFirestoreMatchesBatch(
+  matches: Match[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<{ savedCount: number; skippedCount: number }> {
+  return postBatchWithRetry('/matches/batch', 'matches', matches, onProgress);
+}
+
 export async function fetchApprovedTransfersBounded(
   maxDocs: number = 60
 ): Promise<TransferRecord[]> {

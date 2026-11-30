@@ -17,10 +17,10 @@ import {
 import { getGoogleAccessToken } from '../services/firebaseAuth';
 import {
   saveFirestoreDisciplineConfig,
-  saveFirestoreMatch,
-  saveFirestorePlayer,
+  saveFirestoreMatchesBatch,
+  saveFirestorePlayersBatch,
   saveFirestoreSettings,
-  saveFirestoreTeam,
+  saveFirestoreTeamsBatch,
 } from '../services/firestoreService';
 import type {
   AppUserProfile,
@@ -88,69 +88,77 @@ export function useSheetsAutoSync({
   }, []);
 
   const handleApplySheetImports = useCallback(
-    async (imports: SheetImportDelta) => {
+    async (imports: SheetImportDelta, onProgress?: (label: string) => void) => {
       if (!currentUser || !hasAnySheetImports(imports)) return;
 
-      setState((prev) => {
-        const teamMap = new Map(prev.teams.map((t) => [t.id, t]));
-        imports.teamsToCreate.forEach((t) =>
-          teamMap.set(t.id, { ...t, createdByUid: currentUser.uid })
-        );
-        imports.teamsToUpdate.forEach((t) => teamMap.set(t.id, t));
-
-        const playerMap = new Map(prev.players.map((p) => [p.id, p]));
-        imports.playersToCreate.forEach((p) => playerMap.set(p.id, p));
-        imports.playersToUpdate.forEach((p) => playerMap.set(p.id, p));
-
-        const matchMap = new Map(prev.matches.map((m) => [m.id, m]));
-        imports.matchesToCreate.forEach((m) => matchMap.set(m.id, m));
-        imports.matchesToUpdate.forEach((m) => matchMap.set(m.id, m));
-
-        const nextConfigs = { ...prev.configs };
-        imports.configsToUpdate.forEach((cfg) => {
-          nextConfigs[cfg.disciplineId] = cfg;
-        });
-
-        return {
-          ...prev,
-          teams: Array.from(teamMap.values()),
-          players: Array.from(playerMap.values()),
-          matches: Array.from(matchMap.values()),
-          configs: nextConfigs,
-        };
-      });
+      const allTeams = [
+        ...imports.teamsToCreate.map((t) => ({
+          ...t,
+          createdByUid: t.createdByUid || currentUser.uid,
+        })),
+        ...imports.teamsToUpdate,
+      ];
+      const allPlayers = [...imports.playersToCreate, ...imports.playersToUpdate];
+      const allMatches = [...imports.matchesToCreate, ...imports.matchesToUpdate];
 
       try {
-        if (imports.teamsToCreate.length > 0 || imports.teamsToUpdate.length > 0) {
-          await Promise.all([
-            ...imports.teamsToCreate.map((t) =>
-              saveFirestoreTeam(t, currentUser.uid, true, currentUser.role, true)
-            ),
-            ...imports.teamsToUpdate.map((t) =>
-              saveFirestoreTeam(t, currentUser.uid, false, currentUser.role, true)
-            ),
-          ]);
+        if (allTeams.length > 0) {
+          onProgress?.(`Guardando equipos: 0/${allTeams.length}...`);
+          await saveFirestoreTeamsBatch(allTeams, (done, total) => {
+            onProgress?.(`Guardando equipos: ${done}/${total}...`);
+          });
         }
-        await Promise.all([
-          ...imports.playersToCreate.map((p) =>
-            saveFirestorePlayer(p, true, currentUser.role, true)
-          ),
-          ...imports.playersToUpdate.map((p) =>
-            saveFirestorePlayer(p, false, currentUser.role, true)
-          ),
-          ...imports.matchesToCreate.map((m) =>
-            saveFirestoreMatch(m, true, currentUser.role, true)
-          ),
-          ...imports.matchesToUpdate.map((m) =>
-            saveFirestoreMatch(m, false, currentUser.role, true)
-          ),
-          ...imports.configsToUpdate.map((cfg) => saveFirestoreDisciplineConfig(cfg)),
-        ]);
+
+        if (allPlayers.length > 0) {
+          onProgress?.(`Guardando jugadores: 0/${allPlayers.length}...`);
+          await saveFirestorePlayersBatch(allPlayers, (done, total) => {
+            onProgress?.(`Guardando jugadores: ${done}/${total}...`);
+          });
+        }
+
+        if (allMatches.length > 0) {
+          onProgress?.(`Guardando partidos: 0/${allMatches.length}...`);
+          await saveFirestoreMatchesBatch(allMatches, (done, total) => {
+            onProgress?.(`Guardando partidos: ${done}/${total}...`);
+          });
+        }
+
+        if (imports.configsToUpdate.length > 0) {
+          onProgress?.(`Actualizando configuración de ${imports.configsToUpdate.length} disciplina(s)...`);
+          for (const cfg of imports.configsToUpdate) {
+            await saveFirestoreDisciplineConfig(cfg);
+          }
+        }
+
+        setState((prev) => {
+          const teamMap = new Map(prev.teams.map((t) => [t.id, t]));
+          allTeams.forEach((t) => teamMap.set(t.id, t));
+
+          const playerMap = new Map(prev.players.map((p) => [p.id, p]));
+          allPlayers.forEach((p) => playerMap.set(p.id, p));
+
+          const matchMap = new Map(prev.matches.map((m) => [m.id, m]));
+          allMatches.forEach((m) => matchMap.set(m.id, m));
+
+          const nextConfigs = { ...prev.configs };
+          imports.configsToUpdate.forEach((cfg) => {
+            nextConfigs[cfg.disciplineId] = cfg;
+          });
+
+          return {
+            ...prev,
+            teams: Array.from(teamMap.values()),
+            players: Array.from(playerMap.values()),
+            matches: Array.from(matchMap.values()),
+            configs: nextConfigs,
+          };
+        });
       } catch (err) {
         reportCloudError(
           'Error aplicando cambios importados desde Google Sheets a la base de datos',
           err
         );
+        throw err;
       }
     },
     [currentUser, reportCloudError, setState]
@@ -179,9 +187,8 @@ export function useSheetsAutoSync({
     const keysSnapshot = [...pendingSyncKeys];
     const timer = window.setTimeout(async () => {
       try {
-        const { MASTER_SHEET_GROUP_MAP, syncMultipleMasterSheets } = await import(
-          '../services/googleSheets'
-        );
+        const { MASTER_SHEET_GROUP_MAP, commitSyncBaseline, syncMultipleMasterSheets } =
+          await import('../services/googleSheets');
         setAutoSyncState({
           status: 'syncing',
           message: `Fusionando bidireccionalmente: ${keysSnapshot
@@ -197,8 +204,14 @@ export function useSheetsAutoSync({
         if (succeeded.length > 0) {
           for (const summary of succeeded) {
             if (hasAnySheetImports(summary.imports)) {
-              await handleApplySheetImports(summary.imports);
+              await handleApplySheetImports(summary.imports, (label) => {
+                setAutoSyncState({
+                  status: 'syncing',
+                  message: `${summary.masterLabel || 'Master'}: ${label}`,
+                });
+              });
             }
+            commitSyncBaseline(summary.spreadsheetId, summary.pendingBaselineTabs);
           }
           const syncedKeys = new Set(
             succeeded.map((s) => s.masterKey).filter((k): k is MasterSheetKey => Boolean(k))

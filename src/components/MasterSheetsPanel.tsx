@@ -2,15 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownToLine,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Link2,
   Plus,
   RefreshCw,
+  RotateCcw,
   SearchCheck,
   ShieldCheck,
   Zap,
@@ -27,11 +31,14 @@ import {
   signInWithGoogleSheets,
   signOutGoogle,
 } from '../services/firebaseAuth';
+import { fetchAllPlayersForAdmin } from '../services/firestoreService';
 import {
   MASTER_SHEET_GROUPS,
   MASTER_SHEET_GROUP_MAP,
   TEMPLATE_TABS,
   buildTemplateSheetPayloads,
+  clearSyncBaseline,
+  commitSyncBaseline,
   createMasterGoogleSheetForGroup,
   downloadTemplateCsv,
   extractSpreadsheetId,
@@ -70,12 +77,16 @@ interface MasterSheetsPanelProps {
   onApproveAutoSyncSession: (approved: boolean) => void;
   onClearPendingSyncKeys: (keys: MasterSheetKey[]) => void;
   onClearDeletedTombstones?: () => void;
-  onApplySheetImports: (imports: SheetImportDelta) => Promise<void>;
+  onApplySheetImports: (
+    imports: SheetImportDelta,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
   onMarkSynced: (spreadsheetId: string) => void;
 }
 
 type PendingConfirmAction =
   | { type: 'sync-one'; masterKey: MasterSheetKey; spreadsheetId: string }
+  | { type: 'force-reimport'; masterKey: MasterSheetKey; spreadsheetId: string }
   | { type: 'sync-all' }
   | { type: 'create-one'; masterKey: MasterSheetKey }
   | { type: 'enable-autosync' };
@@ -95,6 +106,9 @@ function formatMergeStatsLine(stats: SheetMergeStats, mode: 'bidirectional' | 'p
   }
   if (stats.preservedExtraColumns > 0) {
     parts.push(`${stats.preservedExtraColumns} col. extra conservada(s)`);
+  }
+  if (stats.skippedPlayersCount > 0) {
+    parts.push(`${stats.skippedPlayersCount} fila(s) omitida(s)`);
   }
   if (parts.length === 0) {
     return mode === 'pull'
@@ -140,7 +154,9 @@ export function MasterSheetsPanel({
   const [inspectingKey, setInspectingKey] = useState<MasterSheetKey | null>(null);
   const [pullingKey, setPullingKey] = useState<MasterSheetKey | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [syncResults, setSyncResults] = useState<SheetSyncSummary[]>([]);
+  const [expandedDiagnostics, setExpandedDiagnostics] = useState<Record<string, boolean>>({});
   const [syncError, setSyncError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
 
@@ -245,7 +261,26 @@ export function MasterSheetsPanel({
     }
   };
 
-  const handlePullFromMaster = async (key: MasterSheetKey, rawId: string) => {
+  const buildFreshSyncState = async (): Promise<TournamentState> => {
+    setImportProgress('Cargando plantel actual desde la base de datos...');
+    try {
+      const allPlayers = await fetchAllPlayersForAdmin();
+      if (allPlayers.length > 0) {
+        const mergedMap = new Map(state.players.map((p) => [p.id, p]));
+        allPlayers.forEach((p) => mergedMap.set(p.id, p));
+        return { ...state, players: Array.from(mergedMap.values()) };
+      }
+    } catch {
+      // Fall back to current in-memory state if admin roster fetch is unavailable
+    }
+    return state;
+  };
+
+  const handlePullFromMaster = async (
+    key: MasterSheetKey,
+    rawId: string,
+    options?: { ignoreBaseline?: boolean }
+  ) => {
     if (!googleToken) {
       setAuthError('Conecta tu cuenta Google primero.');
       return;
@@ -256,21 +291,37 @@ export function MasterSheetsPanel({
     setSyncError(null);
     setSavedToast(null);
     try {
-      const summary = await pullChangesFromMasterSheet(googleToken, key, cleanId, state);
-      if (hasAnySheetImports(summary.imports)) {
-        await onApplySheetImports(summary.imports);
+      const freshState = await buildFreshSyncState();
+      setImportProgress(
+        options?.ignoreBaseline
+          ? `Re-importando planilla ${MASTER_SHEET_GROUP_MAP[key].shortLabel} sin caché...`
+          : `Leyendo planilla ${MASTER_SHEET_GROUP_MAP[key].shortLabel}...`
+      );
+      if (options?.ignoreBaseline) {
+        clearSyncBaseline(cleanId);
       }
+      const summary = await pullChangesFromMasterSheet(
+        googleToken,
+        key,
+        cleanId,
+        freshState,
+        options
+      );
+      if (hasAnySheetImports(summary.imports)) {
+        await onApplySheetImports(summary.imports, (msg) => setImportProgress(msg));
+      }
+      commitSyncBaseline(summary.spreadsheetId, summary.pendingBaselineTabs);
       setSyncResults([summary]);
       setSavedToast(
-        `Lectura desde ${MASTER_SHEET_GROUP_MAP[key].shortLabel}: ${formatMergeStatsLine(
-          summary.mergeStats,
-          'pull'
-        )}`
+        `${options?.ignoreBaseline ? 'Re-importación completa' : 'Lectura'} desde ${
+          MASTER_SHEET_GROUP_MAP[key].shortLabel
+        }: ${formatMergeStatsLine(summary.mergeStats, 'pull')}`
       );
     } catch (err: unknown) {
       setSyncError(err instanceof Error ? err.message : 'Error leyendo desde Google Sheets.');
     } finally {
       setPullingKey(null);
+      setImportProgress(null);
     }
   };
 
@@ -288,8 +339,11 @@ export function MasterSheetsPanel({
   const applySummaryImports = async (summaries: SheetSyncSummary[]) => {
     for (const s of summaries) {
       if (hasAnySheetImports(s.imports)) {
-        await onApplySheetImports(s.imports);
+        await onApplySheetImports(s.imports, (msg) =>
+          setImportProgress(`${s.masterLabel || 'Master'}: ${msg}`)
+        );
       }
+      commitSyncBaseline(s.spreadsheetId, s.pendingBaselineTabs);
     }
   };
 
@@ -305,12 +359,40 @@ export function MasterSheetsPanel({
     setSyncError(null);
 
     try {
-      if (confirmAction.type === 'enable-autosync') {
+      const freshState = await buildFreshSyncState();
+
+      if (confirmAction.type === 'force-reimport') {
+        const cleanId = extractSpreadsheetId(confirmAction.spreadsheetId);
+        if (cleanId && state.masterSheets[confirmAction.masterKey] !== cleanId) {
+          await onSaveMasterSheets({ ...state.masterSheets, [confirmAction.masterKey]: cleanId });
+        }
+        setImportProgress(
+          `Re-importando ${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel} sin caché...`
+        );
+        clearSyncBaseline(cleanId);
+        const summary = await pullChangesFromMasterSheet(
+          googleToken,
+          confirmAction.masterKey,
+          cleanId,
+          freshState,
+          { ignoreBaseline: true }
+        );
+        await applySummaryImports([summary]);
+        setSyncResults([summary]);
+        onMarkSynced(summary.spreadsheetId);
+        setSavedToast(
+          `Re-importación completa (${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel}): ${formatMergeStatsLine(
+            summary.mergeStats,
+            'pull'
+          )}`
+        );
+      } else if (confirmAction.type === 'enable-autosync') {
         await onSaveMasterSheets(state.masterSheets, true);
         onApproveAutoSyncSession(true);
+        setImportProgress('Fusionando todas las planillas Master...');
         const { succeeded, failed } = await syncMultipleMasterSheets(
           googleToken,
-          state,
+          freshState,
           undefined,
           deletedIds
         );
@@ -335,11 +417,14 @@ export function MasterSheetsPanel({
         if (cleanId && state.masterSheets[confirmAction.masterKey] !== cleanId) {
           await onSaveMasterSheets({ ...state.masterSheets, [confirmAction.masterKey]: cleanId });
         }
+        setImportProgress(
+          `Sincronizando ${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel}...`
+        );
         const summary = await syncMasterSheet(
           googleToken,
           confirmAction.masterKey,
           cleanId,
-          state,
+          freshState,
           undefined,
           deletedIds
         );
@@ -349,9 +434,10 @@ export function MasterSheetsPanel({
         onClearPendingSyncKeys([confirmAction.masterKey]);
         onClearDeletedTombstones?.();
       } else if (confirmAction.type === 'sync-all') {
+        setImportProgress('Sincronizando todas las planillas Master...');
         const { succeeded, failed } = await syncMultipleMasterSheets(
           googleToken,
-          state,
+          freshState,
           undefined,
           deletedIds
         );
@@ -370,11 +456,15 @@ export function MasterSheetsPanel({
           );
         }
       } else if (confirmAction.type === 'create-one') {
+        setImportProgress(
+          `Creando planilla Master ${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel}...`
+        );
         const summary = await createMasterGoogleSheetForGroup(
           googleToken,
           confirmAction.masterKey,
-          state
+          freshState
         );
+        commitSyncBaseline(summary.spreadsheetId, summary.pendingBaselineTabs);
         const nextConfig: MasterSheetsConfig = {
           ...state.masterSheets,
           [confirmAction.masterKey]: summary.spreadsheetId,
@@ -391,6 +481,7 @@ export function MasterSheetsPanel({
       setConfirmAction(null);
     } finally {
       setSyncLoading(false);
+      setImportProgress(null);
     }
   };
 
@@ -424,6 +515,19 @@ export function MasterSheetsPanel({
         description: `Se creará una nueva hoja de cálculo en tu Google Drive para ${meta.label} con las 5 pestañas Web_*.`,
         details: [`Pestañas: ${TEMPLATE_TABS.join(', ')}`],
         confirmLabel: 'Crear Master',
+      };
+    }
+
+    if (confirmAction.type === 'force-reimport') {
+      const meta = MASTER_SHEET_GROUP_MAP[confirmAction.masterKey];
+      const cleanId = extractSpreadsheetId(confirmAction.spreadsheetId);
+      return {
+        title: `Re-importar todo (sin caché) — ${meta.label}`,
+        description: `Se limpiará la caché local de sincronización y se importarán todos los equipos, jugadores y partidos desde Google Sheets ("${cleanId}") hacia la base de datos por lotes, sin modificar tu planilla.`,
+        details: [
+          'Ideal para recuperar jugadores o planteles que no terminaron de guardarse en la web.',
+        ],
+        confirmLabel: 'Re-importar todo',
       };
     }
 
@@ -570,6 +674,16 @@ export function MasterSheetsPanel({
           </div>
         )}
 
+        {importProgress && (
+          <div
+            role="status"
+            className="rounded-2xl border border-[#707ef9]/35 bg-[#707ef9]/10 p-3.5 text-xs text-[#c8ceff] flex items-center gap-2.5"
+          >
+            <RefreshCw className="w-4 h-4 text-[#707ef9] animate-spin shrink-0" />
+            <span>{importProgress}</span>
+          </div>
+        )}
+
         {savedToast && (
           <div
             role="status"
@@ -583,7 +697,7 @@ export function MasterSheetsPanel({
         {syncResults.length > 0 && (
           <div
             role="status"
-            className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-2 text-xs text-emerald-200"
+            className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3 text-xs text-emerald-200"
           >
             <p className="font-medium text-white">
               {syncResults[0].mode === 'pull'
@@ -592,31 +706,88 @@ export function MasterSheetsPanel({
                     syncResults.length > 1 ? 's' : ''
                   })`}
             </p>
-            <ul className="space-y-2">
-              {syncResults.map((res) => (
-                <li
-                  key={`${res.spreadsheetId}-${res.syncedAt}`}
-                  className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2 first:border-t-0 first:pt-0"
-                >
-                  <div>
-                    <p className="text-white font-medium">
-                      {res.masterLabel || res.spreadsheetTitle || res.spreadsheetId}
-                    </p>
-                    <p className="text-emerald-200/80">
-                      {formatMergeStatsLine(res.mergeStats, res.mode)}
-                    </p>
-                  </div>
-                  <a
-                    href={res.spreadsheetUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[#c8ceff] hover:text-white underline shrink-0"
+            <ul className="space-y-2.5">
+              {syncResults.map((res) => {
+                const resKey = `${res.spreadsheetId}-${res.syncedAt}`;
+                const skipped = res.mergeStats.skippedRows ?? [];
+                const isDiagOpen = Boolean(expandedDiagnostics[resKey]);
+                return (
+                  <li
+                    key={resKey}
+                    className="space-y-2 border-t border-emerald-500/20 pt-2.5 first:border-t-0 first:pt-0"
                   >
-                    <span>Abrir Sheet</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </li>
-              ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-white font-medium">
+                          {res.masterLabel || res.spreadsheetTitle || res.spreadsheetId}
+                        </p>
+                        <p className="text-emerald-200/80">
+                          {formatMergeStatsLine(res.mergeStats, res.mode)}
+                        </p>
+                      </div>
+                      <a
+                        href={res.spreadsheetUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[#c8ceff] hover:text-white underline shrink-0"
+                      >
+                        <span>Abrir Sheet</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+
+                    {skipped.length > 0 && (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-amber-100">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedDiagnostics((prev) => ({
+                              ...prev,
+                              [resKey]: !prev[resKey],
+                            }))
+                          }
+                          className="w-full flex items-center justify-between gap-2 text-left font-medium cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>
+                              Diagnóstico: {skipped.length} fila{skipped.length > 1 ? 's' : ''} omitida
+                              {skipped.length > 1 ? 's' : ''} en Web_Jugadores
+                            </span>
+                          </span>
+                          {isDiagOpen ? (
+                            <ChevronUp className="w-4 h-4 text-amber-300 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-amber-300 shrink-0" />
+                          )}
+                        </button>
+
+                        {isDiagOpen && (
+                          <div className="max-h-56 overflow-y-auto space-y-1.5 pt-1 border-t border-amber-500/20 text-[11px]">
+                            {skipped.slice(0, 50).map((row, idx) => (
+                              <div
+                                key={`${row.rowNumber}-${idx}`}
+                                className="rounded-lg bg-[#050507]/70 px-2.5 py-1.5 flex flex-col gap-0.5"
+                              >
+                                <p className="text-amber-200 font-medium">
+                                  Fila #{row.rowNumber} · {row.entityLabel}
+                                  {row.teamRef ? ` (Equipo: "${row.teamRef}")` : ''}
+                                </p>
+                                <p className="text-amber-100/80">{row.reason}</p>
+                              </div>
+                            ))}
+                            {skipped.length > 50 && (
+                              <p className="text-amber-300/80 italic">
+                                Mostrando las primeras 50 de {skipped.length} filas omitidas.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
@@ -662,6 +833,11 @@ export function MasterSheetsPanel({
                     {isPending && savedId && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                         Pendiente
+                      </span>
+                    )}
+                    {discTeamsCount > 0 && discPlayersCount === 0 && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Sin jugadores cargados
                       </span>
                     )}
                   </div>
@@ -745,6 +921,22 @@ export function MasterSheetsPanel({
                     >
                       <ArrowDownToLine className="w-3.5 h-3.5" />
                       <span>{pullingKey === group.key ? 'Leyendo...' : 'Traer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!googleToken || syncLoading || pullingKey === group.key}
+                      onClick={() =>
+                        setConfirmAction({
+                          type: 'force-reimport',
+                          masterKey: group.key,
+                          spreadsheetId: cleanDraftId,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/20 text-xs text-amber-200 cursor-pointer disabled:opacity-40"
+                      title="Ignora la caché local y re-importa todos los equipos y jugadores desde Google Sheets por lotes"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Re-importar todo</span>
                     </button>
                     <button
                       type="button"

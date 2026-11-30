@@ -144,7 +144,10 @@ interface AdminRefereeViewProps {
   onApproveAutoSyncSession: (approved: boolean) => void;
   onClearPendingSyncKeys: (keys: MasterSheetKey[]) => void;
   onClearDeletedTombstones: () => void;
-  onApplySheetImports: (imports: SheetImportDelta) => Promise<void>;
+  onApplySheetImports: (
+    imports: SheetImportDelta,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
   onMarkSynced: (spreadsheetId: string) => void;
   onAdminChangeUserRole: (
     targetUid: string,

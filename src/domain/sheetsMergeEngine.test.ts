@@ -399,3 +399,204 @@ test('Auto-namespaces colliding cross-discipline IDs (e.g. EQ01 in f7-m when f7-
   assert.equal(result.mergedTabs.Web_Equipos[1][0], 'f7-m-EQ01');
 });
 
+test('Resolves Spanish division aliases (1ra, 2da, 3ra) and punctuation-tolerant team names across Master Fútbol 7 Hombres', () => {
+  const webState = buildFixtureState();
+  // Add a 2nd-division team with punctuation & parenthetical in name
+  webState.teams.push({
+    id: 'tm-kine-2',
+    nombre: 'Kinesiología F.C. (2ª Div)',
+    sigla: 'KIN',
+    disciplineId: 'f7-h-2',
+    carrera: 'Kinesiología',
+    facultad: 'Facultad de Medicina',
+    groupName: 'Grupo A',
+  });
+  webState.teams.push({
+    id: 'tm-med-3',
+    nombre: 'Medicina Unido',
+    sigla: 'MED',
+    disciplineId: 'f7-h-3',
+    carrera: 'Medicina',
+    facultad: 'Facultad de Medicina',
+    groupName: 'Grupo A',
+  });
+
+  const sheetTabs = buildStandardSheetPayloads(webState, ['f7-h-1', 'f7-h-2', 'f7-h-3']);
+
+  // Row 1: Team written as "Kinesiologia FC" without dots/accents/parenthetical and discipline "2da Division"
+  sheetTabs.Web_Jugadores.push([
+    '',
+    '2da División',
+    'Kinesiologia FC',
+    '8',
+    'Mediocampista',
+    'Benjamín',
+    'Riquelme',
+    'Pinto',
+    'Kinesiología',
+    'Facultad de Medicina',
+    '',
+    '',
+    '',
+    'Pregrado',
+    '',
+    '',
+    'No',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+
+  // Row 2: Discipline written as "3ra" and team "Medicina Unido", with full name placed in Nombre and blank Apellido_Paterno
+  sheetTabs.Web_Jugadores.push([
+    '',
+    '3ra',
+    'Medicina Unido',
+    '11',
+    'Delantero',
+    'Diego Morales Rojas',
+    '',
+    '',
+    'Medicina',
+    'Facultad de Medicina',
+    '',
+    '',
+    '',
+    'Pregrado',
+    '',
+    '',
+    'No',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+
+  // Row 3: Team is in 2nd division, but organizer accidentally wrote "1ra" in Disciplina column (cross-division lookup inside f7-h Master)
+  sheetTabs.Web_Jugadores.push([
+    '',
+    '1ra',
+    'Kinesiología F.C.',
+    '4',
+    'Defensa',
+    'Tomás',
+    'Vega',
+    '',
+    'Kinesiología',
+    'Facultad de Medicina',
+    '',
+    '',
+    '',
+    'Pregrado',
+    '',
+    '',
+    'No',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+
+  const result = mergeTournamentWithSheets({
+    webState,
+    sheetTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+  });
+
+  assert.equal(result.stats.skippedPlayersCount, 0);
+  assert.equal(result.imports.playersToCreate.length, 3);
+
+  const p1 = result.imports.playersToCreate.find((p) => p.nombre === 'Benjamín');
+  assert.ok(p1);
+  assert.equal(p1.teamId, 'tm-kine-2');
+  assert.equal(p1.disciplineId, 'f7-h-2');
+
+  const p2 = result.imports.playersToCreate.find((p) => p.apellidoPaterno === 'Morales');
+  assert.ok(p2);
+  assert.equal(p2.nombre, 'Diego');
+  assert.equal(p2.apellidoMaterno, 'Rojas');
+  assert.equal(p2.teamId, 'tm-med-3');
+  assert.equal(p2.disciplineId, 'f7-h-3');
+
+  const p3 = result.imports.playersToCreate.find((p) => p.nombre === 'Tomás');
+  assert.ok(p3);
+  assert.equal(p3.teamId, 'tm-kine-2');
+  assert.equal(p3.disciplineId, 'f7-h-2');
+});
+
+test('Reports detailed skippedRows diagnostics when a player references an unknown team', () => {
+  const webState = buildFixtureState();
+  const sheetTabs = buildStandardSheetPayloads(webState, ['f7-h-1', 'f7-h-2', 'f7-h-3']);
+
+  sheetTabs.Web_Jugadores.push([
+    '',
+    'f7-h-1',
+    'Equipo Fantasma XYZ',
+    '99',
+    'Delantero',
+    'Pedro',
+    'Nadie',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    'Pregrado',
+    '',
+    '',
+    'No',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+    '0',
+  ]);
+
+  const result = mergeTournamentWithSheets({
+    webState,
+    sheetTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+  });
+
+  assert.equal(result.stats.skippedPlayersCount, 1);
+  assert.equal(result.stats.skippedRows.length, 1);
+  assert.equal(result.stats.skippedRows[0].tab, 'Web_Jugadores');
+  assert.equal(result.stats.skippedRows[0].rowNumber, 3);
+  assert.equal(result.stats.skippedRows[0].teamRef, 'Equipo Fantasma XYZ');
+  assert.equal(result.stats.skippedRows[0].entityLabel, 'Pedro Nadie');
+  assert.match(result.stats.skippedRows[0].reason, /no coincide con ningún equipo/);
+});
+
+test('ignoreBaseline forces Sheet values to win even if a stale local baseline claims otherwise', () => {
+  const baselineState = buildFixtureState();
+  const baselineTabs = buildStandardSheetPayloads(baselineState, ['f7-h-1', 'f7-h-2', 'f7-h-3']);
+
+  // Simulate DB losing player1 while local baseline still thinks player1 was synced
+  const webStateMissingPlayer = buildFixtureState();
+  webStateMissingPlayer.players = [];
+
+  const sheetTabs = structuredClone(baselineTabs);
+
+  const result = mergeTournamentWithSheets({
+    webState: webStateMissingPlayer,
+    sheetTabs,
+    baselineTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+    ignoreBaseline: true,
+  });
+
+  assert.equal(result.imports.playersToCreate.length, 1);
+  assert.equal(result.imports.playersToCreate[0].id, 'pl-1');
+  assert.equal(result.imports.playersToCreate[0].nombre, 'Matías');
+});
+
+

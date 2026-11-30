@@ -274,15 +274,16 @@ export function useTournamentCoreData({
         disciplineId ?? stateRef.current.teams.find((t) => t.id === teamId)?.disciplineId;
       try {
         const fetched = await fetchPlayersByTeam(teamId, resolvedDiscipline);
-        teamRosterFetchedAtRef.current[teamId] = Date.now();
         setSyncHealthState((prev) => markSyncStreamHealthy(prev, 'players'));
         if (fetched.length > 0) {
+          teamRosterFetchedAtRef.current[teamId] = Date.now();
           setState((prev) => ({
             ...prev,
             players: mergeLazyPlayersPreservingPii(prev.players, fetched),
           }));
+          return fetched;
         }
-        return fetched.length > 0 ? fetched : cachedLocal;
+        return cachedLocal;
       } catch (err) {
         reportCloudError('Cargando plantel del equipo', err, 'players');
         return cachedLocal;

@@ -41,6 +41,14 @@ export interface SheetImportDelta {
   configsToUpdate: DisciplineFormatConfig[];
 }
 
+export interface SheetSkippedRowDiagnostic {
+  tab: ManagedSheetTabName;
+  rowNumber: number;
+  entityLabel: string;
+  teamRef?: string;
+  reason: string;
+}
+
 export interface SheetMergeStats {
   pulledNewTeams: number;
   pulledUpdatedTeams: number;
@@ -52,6 +60,8 @@ export interface SheetMergeStats {
   pushedToSheet: number;
   preservedExtraColumns: number;
   preservedUnparsedSheetRows: number;
+  skippedPlayersCount: number;
+  skippedRows: SheetSkippedRowDiagnostic[];
 }
 
 export interface BidirectionalMergeResult {
@@ -165,6 +175,54 @@ export function sanitizeFirestoreId(raw: string, fallbackPrefix: string, seedInd
   return `${fallbackPrefix}-${Date.now().toString(36)}-${seedIndex}`;
 }
 
+function normalizeTeamLookupKey(value: string | undefined | null): string {
+  return normalizeText(value)
+    .replace(/[._/\\\-–—'"`´’“”()[\]{},;:!?]+/g, ' ')
+    .replace(/\b(f\s*c|c\s*d|c\s*a)\b/g, (m) => m.replace(/\s+/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripParenthetical(value: string): string {
+  return value.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function splitFullNameIfNeeded(
+  nombreRaw: string,
+  apellidoPaternoRaw: string,
+  apellidoMaternoRaw: string
+): { nombre: string; apellidoPaterno: string; apellidoMaterno: string } {
+  const nombre = cleanCell(nombreRaw);
+  const ap = cleanCell(apellidoPaternoRaw);
+  const am = cleanCell(apellidoMaternoRaw);
+
+  if (ap.length >= 1) {
+    return { nombre, apellidoPaterno: ap, apellidoMaterno: am || '-' };
+  }
+
+  // Organizer pasted full name in "Nombre" column leaving Apellido_Paterno blank
+  const parts = nombre.split(/\s+/).filter(Boolean);
+  if (parts.length >= 3) {
+    return {
+      nombre: parts.slice(0, parts.length - 2).join(' '),
+      apellidoPaterno: parts[parts.length - 2],
+      apellidoMaterno: am || parts[parts.length - 1],
+    };
+  }
+  if (parts.length === 2) {
+    return {
+      nombre: parts[0],
+      apellidoPaterno: parts[1],
+      apellidoMaterno: am || '-',
+    };
+  }
+  return {
+    nombre,
+    apellidoPaterno: '-',
+    apellidoMaterno: am || '-',
+  };
+}
+
 export function resolveDisciplineId(
   raw: string | undefined,
   disciplineFilter?: DisciplineId[]
@@ -180,7 +238,37 @@ export function resolveDisciplineId(
         return d.id;
       }
     }
-    // Partial fuzzy match for organizer edits like "1ra division", "futbol mujeres", etc.
+
+    // Handle common Spanish organizer shorthands ("1ra", "2da", "3ra", "Primera", "Damas", etc.)
+    const hasFem = /\b(mujer|mujeres|dama|damas|fem|femenino|femenina)\b/.test(norm);
+    const hasMasc = /\b(hombre|hombres|varon|varones|masc|masculino)\b/.test(norm);
+    const isFutbol = /\b(fut|futbol|f7)\b/.test(norm);
+    const isBasquet = /\b(basquet|basket|basquetbol|baloncesto)\b/.test(norm);
+    const isVoley = /\b(voley|volei|voleibol|volleyball)\b/.test(norm);
+    const isDiv1 =
+      /(?:^|[\s\-_/])(1|1a|1ra|1ª|1°|1º|primera)(?:$|[\s\-_/])/.test(norm) ||
+      /\bdiv(?:ision)?\s*1\b/.test(norm);
+    const isDiv2 =
+      /(?:^|[\s\-_/])(2|2a|2da|2ª|2°|2º|segunda)(?:$|[\s\-_/])/.test(norm) ||
+      /\bdiv(?:ision)?\s*2\b/.test(norm);
+    const isDiv3 =
+      /(?:^|[\s\-_/])(3|3a|3ra|3ª|3°|3º|tercera)(?:$|[\s\-_/])/.test(norm) ||
+      /\bdiv(?:ision)?\s*3\b/.test(norm);
+
+    if (isVoley) {
+      if (hasFem) return 'voley-m';
+      if (hasMasc) return 'voley-h';
+    }
+    if (isBasquet || /\b3\s*[x×]\s*3\b/.test(norm)) {
+      if (/\b3\s*[x×]\s*3\b/.test(norm) || hasFem) return 'basquet-3x3-m';
+      if (hasMasc || !disciplineFilter || disciplineFilter.includes('basquet-h')) return 'basquet-h';
+    }
+    if (isFutbol && hasFem) return 'f7-m';
+    if (isDiv1 && (!isBasquet && !isVoley)) return 'f7-h-1';
+    if (isDiv2 && (!isBasquet && !isVoley)) return 'f7-h-2';
+    if (isDiv3 && (!isBasquet && !isVoley)) return 'f7-h-3';
+
+    // Partial fuzzy match for organizer edits
     for (const d of DISCIPLINES) {
       if (normalizeText(d.nombre).includes(norm) || norm.includes(normalizeText(d.nombreCorto))) {
         return d.id;
@@ -571,8 +659,10 @@ export function mergeTournamentWithSheets(params: {
   baselineTabs?: Partial<Record<ManagedSheetTabName, string[][]>>;
   disciplineFilter?: DisciplineId[];
   deletedIds?: DeletedEntityIds;
+  ignoreBaseline?: boolean;
 }): BidirectionalMergeResult {
-  const { webState, sheetTabs, baselineTabs, disciplineFilter, deletedIds } = params;
+  const { webState, sheetTabs, disciplineFilter, deletedIds, ignoreBaseline } = params;
+  const baselineTabs = ignoreBaseline ? undefined : params.baselineTabs;
   const allowedSet = disciplineFilter ? new Set<DisciplineId>(disciplineFilter) : null;
   const inScope = (d: DisciplineId) => !allowedSet || allowedSet.has(d);
 
@@ -603,6 +693,14 @@ export function mergeTournamentWithSheets(params: {
     pushedToSheet: 0,
     preservedExtraColumns: 0,
     preservedUnparsedSheetRows: 0,
+    skippedPlayersCount: 0,
+    skippedRows: [],
+  };
+
+  const recordSkippedRow = (entry: SheetSkippedRowDiagnostic) => {
+    if (stats.skippedRows.length < 120) {
+      stats.skippedRows.push(entry);
+    }
   };
 
   const defaultCareer = UFRO_CAREERS[0];
@@ -681,20 +779,70 @@ export function mergeTournamentWithSheets(params: {
     }
     const direct = allTeamsEffective.get(trimmed);
     if (direct && (!preferredDisc || direct.disciplineId === preferredDisc)) return direct;
+
     const norm = normalizeText(trimmed);
+    const lookupKey = normalizeTeamLookupKey(trimmed);
+    const strippedKey = normalizeTeamLookupKey(stripParenthetical(trimmed));
     const list = Array.from(allTeamsEffective.values());
-    if (preferredDisc) {
-      const exactDisc = list.find(
-        (t) =>
-          t.disciplineId === preferredDisc &&
-          (normalizeText(t.nombre) === norm || normalizeText(t.sigla) === norm)
+
+    const matchInPool = (pool: Team[]): Team | undefined => {
+      // 1. Case-insensitive ID match
+      const idMatch = pool.find((t) => normalizeText(t.id) === norm);
+      if (idMatch) return idMatch;
+      // 2. Exact normalized name or sigla
+      const exact = pool.find(
+        (t) => normalizeText(t.nombre) === norm || normalizeText(t.sigla) === norm
       );
-      if (exactDisc) return exactDisc;
+      if (exact) return exact;
+      // 3. Punctuation-stripped key (handles "F.C." vs "FC", dashes, dots, extra spaces)
+      if (lookupKey.length >= 2) {
+        const keyMatch = pool.find(
+          (t) =>
+            normalizeTeamLookupKey(t.nombre) === lookupKey ||
+            normalizeTeamLookupKey(t.sigla) === lookupKey
+        );
+        if (keyMatch) return keyMatch;
+      }
+      // 4. Parenthetical-stripped match (handles "Equipo (Sigla)" vs "Equipo")
+      if (strippedKey.length >= 3) {
+        const parenMatch = pool.find(
+          (t) => normalizeTeamLookupKey(stripParenthetical(t.nombre)) === strippedKey
+        );
+        if (parenMatch) return parenMatch;
+      }
+      // 5. Unambiguous substring match (only if exactly 1 team matches to avoid false positives)
+      if (lookupKey.length >= 4) {
+        const fuzzyMatches = pool.filter((t) => {
+          const tk = normalizeTeamLookupKey(t.nombre);
+          return tk.length >= 4 && (tk.includes(lookupKey) || lookupKey.includes(tk));
+        });
+        if (fuzzyMatches.length === 1) return fuzzyMatches[0];
+      }
+      return undefined;
+    };
+
+    // Priority A: Preferred discipline (from row's Disciplina column)
+    if (preferredDisc) {
+      const inPreferred = matchInPool(list.filter((t) => t.disciplineId === preferredDisc));
+      if (inPreferred) return inPreferred;
     }
+
+    // Priority B: Any discipline within the current Master Sheet scope (critical for Fútbol 7 Hombres 1ª/2ª/3ª!)
+    if (allowedSet) {
+      if (remappedId) {
+        const remappedInScope = allTeamsEffective.get(remappedId);
+        if (remappedInScope && allowedSet.has(remappedInScope.disciplineId)) {
+          return remappedInScope;
+        }
+      }
+      if (direct && allowedSet.has(direct.disciplineId)) return direct;
+      const inMasterScope = matchInPool(list.filter((t) => allowedSet.has(t.disciplineId)));
+      if (inMasterScope) return inMasterScope;
+    }
+
+    // Priority C: Direct ID or global match
     if (direct) return direct;
-    return list.find(
-      (t) => normalizeText(t.nombre) === norm || normalizeText(t.sigla) === norm
-    );
+    return matchInPool(list);
   };
 
   eqSheet.rows.forEach((sRow, idx) => {
@@ -1159,12 +1307,18 @@ export function mergeTournamentWithSheets(params: {
       return;
     }
 
-    const nombre = cleanCell(sRow.standardCells[5]);
-    const apellidoPaterno = cleanCell(sRow.standardCells[6]);
+    const splitName = splitFullNameIfNeeded(
+      sRow.standardCells[5],
+      sRow.standardCells[6],
+      sRow.standardCells[7]
+    );
+    const nombre = splitName.nombre;
+    const apellidoPaterno = splitName.apellidoPaterno;
     const discId = resolveDisciplineId(sRow.standardCells[1], disciplineFilter);
-    const matchedTeam = findTeamByNameOrId(sRow.standardCells[2], discId);
+    const teamRefRaw = cleanCell(sRow.standardCells[2]);
+    const matchedTeam = findTeamByNameOrId(teamRefRaw, discId);
 
-    if (nombre.length >= 1 && apellidoPaterno.length >= 1 && matchedTeam) {
+    if (nombre.length >= 1 && matchedTeam) {
       const id = allocateUniqueScopedId(
         rawId || `pl-${matchedTeam.disciplineId}-${nombre}-${apellidoPaterno}`,
         matchedTeam.disciplineId,
@@ -1173,7 +1327,7 @@ export function mergeTournamentWithSheets(params: {
         globalPlayerIds,
         seenPlayerIds
       );
-      const apellidoMaterno = cleanCell(sRow.standardCells[7]) || '-';
+      const apellidoMaterno = splitName.apellidoMaterno || '-';
       const carreraRaw = cleanCell(sRow.standardCells[8]);
       const matchedCareer = UFRO_CAREERS.find(
         (c) => normalizeText(c.carrera) === normalizeText(carreraRaw)
@@ -1249,8 +1403,24 @@ export function mergeTournamentWithSheets(params: {
         ...sRow.extraCells,
       ]);
     } else {
-      // Preserve incomplete/draft Sheet row intact
+      // Preserve incomplete/draft Sheet row intact and record exact diagnostic reason
       stats.preservedUnparsedSheetRows++;
+      stats.skippedPlayersCount++;
+      const label = [nombre, apellidoPaterno !== '-' ? apellidoPaterno : '']
+        .filter(Boolean)
+        .join(' ') || rawId || '(sin nombre)';
+      const reason = !nombre
+        ? 'Falta el nombre del jugador en la columna Nombre.'
+        : !teamRefRaw
+        ? 'Falta el equipo en la columna Equipo.'
+        : `Equipo "${teamRefRaw}" no coincide con ningún equipo registrado en Web_Equipos ni en la web.`;
+      recordSkippedRow({
+        tab: 'Web_Jugadores',
+        rowNumber: sRow.rawRowIndex + 1,
+        entityLabel: label,
+        teamRef: teamRefRaw || undefined,
+        reason,
+      });
       mergedPlayersRows.push([...sRow.standardCells, ...sRow.extraCells]);
     }
   });

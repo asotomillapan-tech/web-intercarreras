@@ -1327,6 +1327,72 @@ export function createTursoRouter({
     }
   });
 
+  router.post('/teams/batch', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administración puede importar equipos por lote.' });
+        return;
+      }
+      const incomingTeams = Array.isArray(req.body?.teams) ? (req.body.teams as Team[]) : [];
+      if (incomingTeams.length === 0) {
+        res.json({ ok: true, savedCount: 0, skippedCount: 0 });
+        return;
+      }
+      if (incomingTeams.length > 150) {
+        res.status(400).json({ error: 'Máximo 150 equipos por lote.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const stmts: Array<{ sql: string; args: InValue[] }> = [];
+      let skippedCount = 0;
+
+      for (const team of incomingTeams) {
+        const teamId = String(team?.id || '').trim();
+        if (!isValidEntityId(teamId) || !isValidDisciplineId(team?.disciplineId)) {
+          skippedCount++;
+          continue;
+        }
+        const sanitizedTeam: Team = {
+          ...team,
+          id: teamId,
+          nombre: String(team.nombre || '').trim().slice(0, 120),
+          sigla: String(team.sigla || '').trim().toUpperCase().slice(0, 8),
+          createdByUid: team.createdByUid || actor.uid,
+        };
+        stmts.push({
+          sql: `INSERT INTO teams (id, discipline_id, nombre, data_json, created_by_uid, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  discipline_id = excluded.discipline_id,
+                  nombre = excluded.nombre,
+                  data_json = excluded.data_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            sanitizedTeam.id,
+            sanitizedTeam.disciplineId,
+            sanitizedTeam.nombre,
+            JSON.stringify(sanitizedTeam),
+            sanitizedTeam.createdByUid || actor.uid,
+            now,
+          ],
+        });
+      }
+
+      for (let i = 0; i < stmts.length; i += 80) {
+        await client.batch(stmts.slice(i, i + 80), 'write');
+      }
+
+      res.json({ ok: true, savedCount: stmts.length, skippedCount });
+    } catch (err) {
+      console.error('[Turso] POST /teams/batch failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar el lote de equipos.' });
+    }
+  });
+
   router.post('/teams/bulk', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
     const client = await getDbOrRespond(res);
     if (!client) return;
@@ -1426,6 +1492,117 @@ export function createTursoRouter({
   // -------------------------------------------------------------------------
   // 7. Players CRUD, Stats Update & Isolated PII Storage
   // -------------------------------------------------------------------------
+  router.post('/players/batch', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administración puede importar jugadores por lote.' });
+        return;
+      }
+      const incomingPlayers = Array.isArray(req.body?.players)
+        ? (req.body.players as Player[])
+        : [];
+      if (incomingPlayers.length === 0) {
+        res.json({ ok: true, savedCount: 0, skippedCount: 0 });
+        return;
+      }
+      if (incomingPlayers.length > 150) {
+        res.status(400).json({ error: 'Máximo 150 jugadores por lote.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const stmts: Array<{ sql: string; args: InValue[] }> = [];
+      let savedCount = 0;
+      let skippedCount = 0;
+
+      for (const incoming of incomingPlayers) {
+        const playerId = String(incoming?.id || '').trim();
+        const teamId = String(incoming?.teamId || '').trim();
+        if (
+          !isValidEntityId(playerId) ||
+          !isValidEntityId(teamId) ||
+          !isValidDisciplineId(incoming?.disciplineId)
+        ) {
+          skippedCount++;
+          continue;
+        }
+
+        const publicPlayer: Player = stripPlayerPii({
+          ...incoming,
+          id: playerId,
+          teamId,
+        });
+        const searchText = buildPlayerSearchText(publicPlayer);
+
+        stmts.push({
+          sql: `INSERT INTO players (id, team_id, discipline_id, dorsal, nombre, apellido_paterno, search_text, data_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  team_id = excluded.team_id,
+                  discipline_id = excluded.discipline_id,
+                  dorsal = excluded.dorsal,
+                  nombre = excluded.nombre,
+                  apellido_paterno = excluded.apellido_paterno,
+                  search_text = excluded.search_text,
+                  data_json = excluded.data_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            publicPlayer.id,
+            publicPlayer.teamId,
+            publicPlayer.disciplineId,
+            Number(publicPlayer.dorsal) || 0,
+            publicPlayer.nombre || '',
+            publicPlayer.apellidoPaterno || '',
+            searchText,
+            JSON.stringify(publicPlayer),
+            now,
+          ],
+        });
+
+        const rut = (incoming.rut || '').trim();
+        const matricula = (incoming.numeroMatricula || '').trim();
+        const correo = (incoming.correoInstitucional || '').trim();
+        const fechaNac = (incoming.fechaNacimiento || '').trim();
+
+        if (rut || matricula || correo || fechaNac) {
+          stmts.push({
+            sql: `INSERT INTO player_private (player_id, team_id, rut, numero_matricula, correo_institucional, fecha_nacimiento, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(player_id) DO UPDATE SET
+                    team_id = excluded.team_id,
+                    rut = CASE WHEN excluded.rut != '' THEN excluded.rut ELSE player_private.rut END,
+                    numero_matricula = CASE WHEN excluded.numero_matricula != '' THEN excluded.numero_matricula ELSE player_private.numero_matricula END,
+                    correo_institucional = CASE WHEN excluded.correo_institucional != '' THEN excluded.correo_institucional ELSE player_private.correo_institucional END,
+                    fecha_nacimiento = CASE WHEN excluded.fecha_nacimiento != '' THEN excluded.fecha_nacimiento ELSE player_private.fecha_nacimiento END,
+                    updated_at = excluded.updated_at`,
+            args: [
+              publicPlayer.id,
+              publicPlayer.teamId,
+              rut.slice(0, 20),
+              matricula.slice(0, 30),
+              correo.slice(0, 160),
+              fechaNac.slice(0, 20),
+              now,
+            ],
+          });
+        }
+        savedCount++;
+      }
+
+      for (let i = 0; i < stmts.length; i += 80) {
+        await client.batch(stmts.slice(i, i + 80), 'write');
+      }
+
+      res.json({ ok: true, savedCount, skippedCount });
+    } catch (err) {
+      console.error('[Turso] POST /players/batch failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar el lote de jugadores.' });
+    }
+  });
+
   router.put('/players/:playerId', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
     const client = await getDbOrRespond(res);
     if (!client) return;
@@ -1616,6 +1793,78 @@ export function createTursoRouter({
   // -------------------------------------------------------------------------
   // 8. Matches CRUD
   // -------------------------------------------------------------------------
+  router.post('/matches/batch', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administración puede importar partidos por lote.' });
+        return;
+      }
+      const incomingMatches = Array.isArray(req.body?.matches)
+        ? (req.body.matches as Match[])
+        : [];
+      if (incomingMatches.length === 0) {
+        res.json({ ok: true, savedCount: 0, skippedCount: 0 });
+        return;
+      }
+      if (incomingMatches.length > 150) {
+        res.status(400).json({ error: 'Máximo 150 partidos por lote.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const stmts: Array<{ sql: string; args: InValue[] }> = [];
+      let skippedCount = 0;
+
+      for (const match of incomingMatches) {
+        const matchId = String(match?.id || '').trim();
+        const homeTeamId = String(match?.homeTeamId || '').trim();
+        const awayTeamId = String(match?.awayTeamId || '').trim();
+        if (
+          !isValidEntityId(matchId) ||
+          !isValidDisciplineId(match?.disciplineId) ||
+          !isValidEntityId(homeTeamId) ||
+          !isValidEntityId(awayTeamId)
+        ) {
+          skippedCount++;
+          continue;
+        }
+        const sanitized: Match = { ...match, id: matchId, homeTeamId, awayTeamId };
+        stmts.push({
+          sql: `INSERT INTO matches (id, discipline_id, home_team_id, away_team_id, status, data_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  discipline_id = excluded.discipline_id,
+                  home_team_id = excluded.home_team_id,
+                  away_team_id = excluded.away_team_id,
+                  status = excluded.status,
+                  data_json = excluded.data_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            sanitized.id,
+            sanitized.disciplineId,
+            sanitized.homeTeamId,
+            sanitized.awayTeamId,
+            sanitized.status,
+            JSON.stringify(sanitized),
+            now,
+          ],
+        });
+      }
+
+      for (let i = 0; i < stmts.length; i += 80) {
+        await client.batch(stmts.slice(i, i + 80), 'write');
+      }
+
+      res.json({ ok: true, savedCount: stmts.length, skippedCount });
+    } catch (err) {
+      console.error('[Turso] POST /matches/batch failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar el lote de partidos.' });
+    }
+  });
+
   router.put('/matches/:matchId', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
     const client = await getDbOrRespond(res);
     if (!client) return;

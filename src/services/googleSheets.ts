@@ -28,6 +28,7 @@ export interface SheetSyncSummary {
   mode: 'bidirectional' | 'pull';
   imports: SheetImportDelta;
   mergeStats: SheetMergeStats;
+  pendingBaselineTabs?: SheetTabRows;
 }
 
 export interface MasterSheetInspection {
@@ -143,6 +144,28 @@ function saveSyncBaseline(spreadsheetId: string, mergedTabs: SheetTabRows): void
     );
   } catch {
     // Non-fatal if storage quota is full
+  }
+}
+
+/**
+ * Commits the 3-way sync baseline ONLY after database persistence has succeeded.
+ */
+export function commitSyncBaseline(spreadsheetId: string, mergedTabs?: SheetTabRows): void {
+  if (!spreadsheetId || !mergedTabs) return;
+  saveSyncBaseline(extractSpreadsheetId(spreadsheetId), mergedTabs);
+}
+
+/**
+ * Clears any locally cached 3-way sync baseline so the next pull/sync performs a clean full import.
+ */
+export function clearSyncBaseline(spreadsheetId: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const cleanId = extractSpreadsheetId(spreadsheetId);
+    if (!cleanId) return;
+    window.localStorage.removeItem(`${BASELINE_STORAGE_PREFIX}${cleanId}`);
+  } catch {
+    // Non-fatal if storage is unavailable
   }
 }
 
@@ -340,7 +363,8 @@ export async function pullChangesFromMasterSheet(
   accessToken: string,
   masterKey: MasterSheetKey,
   spreadsheetId: string,
-  state: TournamentState
+  state: TournamentState,
+  options?: { ignoreBaseline?: boolean }
 ): Promise<SheetSyncSummary> {
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const metaGroup = MASTER_SHEET_GROUP_MAP[masterKey];
@@ -348,17 +372,18 @@ export async function pullChangesFromMasterSheet(
   const existingTitles = new Set(info.existingTabs);
 
   const sheetTabs = await readManagedTabsFromSpreadsheet(accessToken, cleanId, existingTitles);
-  const baselineTabs = loadSyncBaseline(cleanId);
+  if (options?.ignoreBaseline) {
+    clearSyncBaseline(cleanId);
+  }
+  const baselineTabs = options?.ignoreBaseline ? undefined : loadSyncBaseline(cleanId);
 
   const merged = mergeTournamentWithSheets({
     webState: state,
     sheetTabs,
     baselineTabs,
     disciplineFilter: metaGroup.disciplineIds,
+    ignoreBaseline: options?.ignoreBaseline,
   });
-
-  // Update baseline to reflect the merged snapshot after pull
-  saveSyncBaseline(cleanId, merged.mergedTabs);
 
   return {
     masterKey,
@@ -372,6 +397,7 @@ export async function pullChangesFromMasterSheet(
     mode: 'pull',
     imports: merged.imports,
     mergeStats: merged.stats,
+    pendingBaselineTabs: merged.mergedTabs,
   };
 }
 
@@ -382,7 +408,7 @@ export async function pullChangesFromMasterSheet(
  *    rows added directly in Google Sheets, and any extra custom user columns.
  * 3. Writes the merged table back to Sheets (clearing ONLY trailing excess rows
  *    strictly below the merged row count, never wiping the whole tab).
- * 4. Returns all Sheet-side changes (`imports`) so the app immediately persists them to Firestore.
+ * 4. Returns all Sheet-side changes (`imports`) so the app immediately persists them to DB.
  */
 export async function syncMasterSheet(
   accessToken: string,
@@ -390,7 +416,8 @@ export async function syncMasterSheet(
   spreadsheetId: string,
   state: TournamentState,
   knownUrl?: string,
-  deletedIds?: DeletedEntityIds
+  deletedIds?: DeletedEntityIds,
+  options?: { ignoreBaseline?: boolean }
 ): Promise<SheetSyncSummary> {
   const meta = MASTER_SHEET_GROUP_MAP[masterKey];
   return syncStateToExistingSpreadsheet(accessToken, spreadsheetId, state, {
@@ -399,6 +426,7 @@ export async function syncMasterSheet(
     masterLabel: meta.label,
     disciplineFilter: meta.disciplineIds,
     deletedIds,
+    ignoreBaseline: options?.ignoreBaseline,
   });
 }
 
@@ -412,6 +440,7 @@ export async function syncStateToExistingSpreadsheet(
     masterLabel?: string;
     disciplineFilter?: DisciplineId[];
     deletedIds?: DeletedEntityIds;
+    ignoreBaseline?: boolean;
   }
 ): Promise<SheetSyncSummary> {
   const cleanId = extractSpreadsheetId(spreadsheetId);
@@ -470,13 +499,14 @@ export async function syncStateToExistingSpreadsheet(
   }
 
   // 3. Perform 3-way bidirectional non-destructive merge
-  const baselineTabs = loadSyncBaseline(cleanId);
+  const baselineTabs = options?.ignoreBaseline ? undefined : loadSyncBaseline(cleanId);
   const merged = mergeTournamentWithSheets({
     webState: state,
     sheetTabs: currentSheetTabs,
     baselineTabs,
     disciplineFilter: options?.disciplineFilter,
     deletedIds: options?.deletedIds,
+    ignoreBaseline: options?.ignoreBaseline,
   });
 
   // 4. Write merged payloads starting at A1 (preserving extra user columns!)
@@ -541,9 +571,6 @@ export async function syncStateToExistingSpreadsheet(
     }
   }
 
-  // 6. Persist merged baseline for future 3-way merges
-  saveSyncBaseline(cleanId, merged.mergedTabs);
-
   const totalRowsWritten = TEMPLATE_TABS.reduce(
     (sum, tab) => sum + merged.mergedTabs[tab].length,
     0
@@ -564,6 +591,7 @@ export async function syncStateToExistingSpreadsheet(
     mode: 'bidirectional',
     imports: merged.imports,
     mergeStats: merged.stats,
+    pendingBaselineTabs: merged.mergedTabs,
   };
 }
 
