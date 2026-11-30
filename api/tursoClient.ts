@@ -179,6 +179,16 @@ const SCHEMA_STATEMENTS: string[] = [
     created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_leyendas_score ON leyendas_leaderboard(score DESC)`,
+  `CREATE TABLE IF NOT EXISTS dt_career_leaderboard (
+    id TEXT PRIMARY KEY,
+    discipline_key TEXT NOT NULL,
+    week_key TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    uid TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dt_career_week_score ON dt_career_leaderboard(week_key, score DESC)`,
 ];
 
 /**

@@ -1,0 +1,328 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Match, Player, Team } from '../../types/tournament';
+import {
+  applyDivisionSwap,
+  buildDisciplineUniverse,
+  estimateClubExpectations,
+  validateSquadAddition,
+} from './clubValuation';
+import {
+  advanceToNextEvent,
+  applyMatchResultToState,
+  createNewCareerState,
+  formatCareerDateSpanish,
+  generateTieredLeagueFixtures,
+  prepareFarewellMatch,
+  registerTransferDeal,
+  simulateUntilDate,
+  startNextSeason,
+} from './seasonEngine';
+import {
+  applyChatReplyToState,
+  buildSigningOfferLetter,
+  evaluateClubTransferOffer,
+  evaluatePlayerContractOffer,
+} from './narrativeEngine';
+import {
+  createLiveMatchSim,
+  finishLiveMatchInstantly,
+  quickSimMatch,
+  resumeNextPeriod,
+  stepLiveMatchSim,
+} from './matchSimEngine';
+
+function makeMockTeams(): Team[] {
+  const careers = [
+    { c: 'Pedagogía en Educación Física, Deportes y Recreación', f: 'Facultad de Educación, Ciencias Sociales y Humanidades' },
+    { c: 'Ingeniería Comercial', f: 'Facultad de Ciencias Jurídicas y Empresariales' },
+    { c: 'Ingeniería Civil Informática', f: 'Facultad de Ingeniería y Ciencias' },
+    { c: 'Derecho', f: 'Facultad de Ciencias Jurídicas y Empresariales' },
+    { c: 'Medicina', f: 'Facultad de Medicina' },
+    { c: 'Kinesiología', f: 'Facultad de Medicina' },
+    { c: 'Agronomía', f: 'Facultad de Ciencias Agropecuarias y Medioambiente' },
+    { c: 'Psicología', f: 'Facultad de Educación, Ciencias Sociales y Humanidades' },
+    { c: 'Enfermería', f: 'Facultad de Medicina' },
+    { c: 'Odontología', f: 'Facultad de Odontología' },
+    { c: 'Ingeniería Civil Industrial', f: 'Facultad de Ingeniería y Ciencias' },
+    { c: 'Ingeniería en Construcción', f: 'Facultad de Ingeniería y Ciencias' },
+  ];
+
+  const teams: Team[] = [];
+  for (let i = 0; i < 12; i += 1) {
+    teams.push({
+      id: `t-d1-${i}`,
+      nombre: `Club Div1 ${i + 1}`,
+      sigla: `D1${i}`,
+      disciplineId: 'f7-h-1',
+      carrera: careers[i].c,
+      facultad: careers[i].f,
+      groupName: 'Grupo A',
+    });
+  }
+  for (let i = 0; i < 6; i += 1) {
+    teams.push({
+      id: `t-d2-${i}`,
+      nombre: `Club Div2 ${i + 1}`,
+      sigla: `D2${i}`,
+      disciplineId: 'f7-h-2',
+      carrera: careers[i].c,
+      facultad: careers[i].f,
+      groupName: 'Grupo A',
+    });
+  }
+  for (let i = 0; i < 6; i += 1) {
+    teams.push({
+      id: `t-d3-${i}`,
+      nombre: `Club Div3 ${i + 1}`,
+      sigla: `D3${i}`,
+      disciplineId: 'f7-h-3',
+      carrera: careers[i].c,
+      facultad: careers[i].f,
+      groupName: 'Grupo A',
+    });
+  }
+  return teams;
+}
+
+describe('DT Career Domain Engine', () => {
+  it('computes career-sensitive expectations (Educación Física sporting vs Comercial financial)', () => {
+    const teams = makeMockTeams();
+    const edFis = estimateClubExpectations(teams[0], 72, 1);
+    const ingCom = estimateClubExpectations(teams[1], 65, 1);
+    assert.ok(edFis.sporting >= 3, 'Educación Física should have high sporting expectations');
+    assert.ok(ingCom.financial >= 3, 'Ingeniería Comercial should have high financial expectations');
+  });
+
+  it('builds playable squads with realistic fallback players and Free Agents', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    assert.equal(clubs.length, 24);
+    for (const c of clubs) {
+      const squad = players.filter((p) => p.teamId === c.id);
+      assert.ok(squad.length >= 11, `Club ${c.nombre} should have >=11 players`);
+      assert.ok(squad.length <= 16, `Club ${c.nombre} should respect max 16 players`);
+    }
+    const freeAgents = players.filter((p) => p.teamId === 'FREE_AGENT');
+    assert.ok(freeAgents.length >= 12, 'Should seed free agents');
+  });
+
+  it('swaps a 1st division club into 3rd division and unsettles high-OVR players', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    // Boost a star on t-d1-0 to guarantee ovr >= 68
+    const boosted = players.map((p) =>
+      p.teamId === 't-d1-0' ? { ...p, ovr: 76, morale: 80 } : p
+    );
+    const swapped = applyDivisionSwap(clubs, boosted, 't-d1-0', 't-d3-0');
+    const c1 = swapped.clubs.find((c) => c.id === 't-d1-0')!;
+    const c3 = swapped.clubs.find((c) => c.id === 't-d3-0')!;
+    assert.equal(c1.divisionLevel, 3);
+    assert.equal(c3.divisionLevel, 1);
+
+    const unsettled = swapped.players.filter((p) => p.teamId === 't-d1-0' && p.wantToLeave);
+    assert.ok(unsettled.length > 0, 'High-OVR players should want to leave after demotion to 3rd division');
+  });
+
+  it('schedules 6 tiered league matches for the user club and formats 2027 dates in Spanish', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const fixtures = generateTieredLeagueFixtures({
+      clubs,
+      seasonYear: 2027,
+      disciplineGroup: 'f7-h',
+      userClubId: 't-d1-0',
+    });
+    const userLeagueMatches = fixtures.filter(
+      (m) => m.competition === 'LIGA' && (m.homeClubId === 't-d1-0' || m.awayClubId === 't-d1-0')
+    );
+    assert.equal(userLeagueMatches.length, 6);
+    assert.equal(formatCareerDateSpanish('2027-08-08'), 'DOMINGO, 8 DE AGOSTO');
+
+    const career = createNewCareerState({
+      managerName: 'Alex Rivera',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+    const letter = buildSigningOfferLetter(career.manager.name, career.clubs[0]);
+    assert.ok(letter.greeting.includes('Alex Rivera'));
+    assert.ok(career.threads.length >= 2);
+  });
+
+  it('enforces squad limits (max 16, max 4 externals, max 4 UFRO selected) and queues mid-season transfers', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const career = createNewCareerState({
+      managerName: 'Camila Soto',
+      gender: 'Femenino',
+      career: 'Derecho',
+      facultad: 'Facultad de Ciencias Jurídicas y Empresariales',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+      customBudget: 1_000_000,
+    });
+    const userClub = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const userSquad = career.players.filter((p) => p.teamId === userClub.id);
+
+    // Build 4 externals and test 5th external rejection
+    const fourExternals = userSquad.slice(0, 4).map((p) => ({
+      ...p,
+      career: 'Otra Carrera Distinta',
+      isExternal: true,
+    }));
+    const fifthExt = { ...userSquad[4], id: 'ext-5', career: 'Otra Carrera 2', isExternal: true };
+    const extCheck = validateSquadAddition('f7-h', userClub, fourExternals, fifthExt);
+    assert.equal(extCheck.valid, false);
+    assert.ok(extCheck.reason?.includes('externos'));
+
+    // Negotiate a mid-season club transfer -> should queue for July transfer window
+    const targetPlayer = career.players.find(
+      (p) => p.teamId === 't-d1-1' && p.career === userClub.carrera
+    ) ?? career.players.find((p) => p.teamId === 't-d1-1')!;
+    const deal = registerTransferDeal({
+      state: career,
+      playerId: targetPlayer.id,
+      fee: 80_000,
+      salary: 35_000,
+      role: 'Titular',
+    });
+    assert.equal(deal.error, undefined);
+    assert.equal(deal.immediate, false);
+    assert.equal(deal.state.pendingTransfers.length, 1);
+    assert.equal(deal.state.pendingTransfers[0].joinsOnDateISO, career.transferWindowStartISO);
+  });
+
+  it('evaluates club & player negotiations including higher-division resistance and release clause', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const div1Club = clubs.find((c) => c.divisionLevel === 1)!;
+    const div3Club = clubs.find((c) => c.divisionLevel === 3)!;
+    const star = {
+      ...players.find((p) => p.teamId === div1Club.id)!,
+      ovr: 80,
+      salary: 40_000,
+      releaseClause: 250_000,
+    };
+
+    const clauseResp = evaluateClubTransferOffer({
+      player: star,
+      sellingClub: div1Club,
+      buyingClub: div3Club,
+      offeredFee: 250_000,
+      round: 1,
+    });
+    assert.equal(clauseResp.accepted, true);
+
+    const dropResp = evaluatePlayerContractOffer({
+      player: star,
+      fromClubDivision: 1,
+      targetClub: div3Club,
+      offeredSalary: 42_000,
+      offeredRole: 'Titular',
+      round: 1,
+      isRenewal: false,
+    });
+    assert.equal(dropResp.accepted, false);
+    assert.ok((dropResp.counterSalary ?? 0) > star.salary);
+  });
+
+  it('simulates live 2D match periods with halftime break, full season progression, chat reply, and Farewell Match', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Diego Morales',
+      gender: 'Masculino',
+      career: 'Bachillerato en Ciencias Sociales',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // Advance to first match
+    career = advanceToNextEvent(career);
+    const match = career.matches.find(
+      (m) => m.isUserMatch && !m.played && m.dateISO === career.currentDateISO
+    );
+    assert.ok(match, 'Should stop on first matchday');
+
+    const home = career.clubs.find((c) => c.id === match!.homeClubId)!;
+    const away = career.clubs.find((c) => c.id === match!.awayClubId)!;
+    const homeStarters = career.players.filter((p) => p.teamId === home.id).slice(0, 7);
+    const awayStarters = career.players.filter((p) => p.teamId === away.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: match!,
+      sportType: 'futbol7',
+      homeClub: home,
+      awayClub: away,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 10,
+    });
+    // Step through half 1 to trigger PERIOD_BREAK
+    for (let i = 0; i < 12 && sim.status === 'PLAYING'; i += 1) {
+      sim = stepLiveMatchSim(sim, 1, home, away);
+    }
+    assert.equal(sim.status, 'PERIOD_BREAK');
+    sim = resumeNextPeriod(sim);
+    assert.equal(sim.period, 2);
+    sim = finishLiveMatchInstantly(sim, home, away);
+    assert.equal(sim.status, 'FINISHED');
+
+    career = applyMatchResultToState(career, match!.id, sim);
+    assert.equal(
+      career.manager.totalWins + career.manager.totalDraws + career.manager.totalLosses,
+      1
+    );
+
+    // Test interactive reply if a replyable thread exists
+    const replyable = {
+      id: 'thr-test-reply',
+      senderRole: 'JUGADOR' as const,
+      senderName: homeStarters[0].name,
+      subject: 'Minutos',
+      relatedPlayerId: homeStarters[0].id,
+      unread: true,
+      resolved: false,
+      messages: [{ id: 'm1', sender: 'THEM' as const, text: 'Quiero jugar', dateISO: career.currentDateISO }],
+      replyOptions: [
+        { id: 'calm', label: 'Tranquilizar', tone: 'friendly' as const, previewText: 'Jugarás pronto' },
+      ],
+    };
+    career = applyChatReplyToState({ ...career, threads: [replyable, ...career.threads] }, 'thr-test-reply', 'calm');
+    assert.equal(career.threads[0].resolved, true);
+
+    // Simulate rest of season to Nov 26
+    career = simulateUntilDate(career, '2027-11-28');
+    assert.equal(career.seasonStage, 'FIN_TEMPORADA');
+    assert.ok(career.seasonSummary);
+
+    // Start next season (2028) & prepare farewell match
+    const nextSeason = startNextSeason(career, career.userClubId, false);
+    assert.equal(nextSeason.seasonYear, 2028);
+
+    const farewell = prepareFarewellMatch(career);
+    assert.equal(farewell.phase, 'farewell');
+    assert.ok(farewell.clubs.some((c) => c.nombre === 'Diego Morales FC'));
+    const fwMatch = farewell.matches.find((m) => m.id === farewell.farewellMatchId)!;
+    const fwSim = quickSimMatch({
+      match: fwMatch,
+      sportType: 'futbol7',
+      homeClub: farewell.clubs.find((c) => c.id === fwMatch.homeClubId)!,
+      awayClub: farewell.clubs.find((c) => c.id === fwMatch.awayClubId)!,
+      homeStarters: farewell.players.filter((p) => p.teamId === fwMatch.homeClubId).slice(0, 7),
+      awayStarters: farewell.players.filter((p) => p.teamId === fwMatch.awayClubId).slice(0, 7),
+      allowDraw: true,
+    });
+    assert.equal(fwSim.status, 'FINISHED');
+  });
+});

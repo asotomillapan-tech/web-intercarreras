@@ -1,0 +1,734 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Bell,
+  Briefcase,
+  Calendar,
+  ClipboardList,
+  Home,
+  Settings,
+  Users,
+} from 'lucide-react';
+import type { AppUserProfile, TournamentState } from '../../types/tournament';
+import {
+  fetchWeeklyDtCareerLeaderboard,
+  saveDtCareerLeaderboardEntry,
+  type DtCareerLeaderboardRecord,
+} from '../../services/repositories/votingRepository';
+import {
+  DT_DISCIPLINE_GROUP_MAP,
+  type ClubExpectations,
+  type DtCareerState,
+  type DtClub,
+  type DtDisciplineGroup,
+  type DtHubTab,
+  type DtPlayer,
+  type DtPlayerRole,
+  type DtSettings,
+  type DtTactics,
+  type DtTrainingFocus,
+  type ManagerGender,
+} from '../../domain/dtCareer/types';
+import {
+  advanceToNextEvent,
+  applyMatchResultToState,
+  assignPlayerTraining,
+  createNewCareerState,
+  formatCareerDateSpanish,
+  prepareFarewellMatch,
+  registerTransferDeal,
+  simulateUntilDate,
+  startNextSeason,
+} from '../../domain/dtCareer/seasonEngine';
+import {
+  applyChatReplyToState,
+  calculateCareerLeaderboardScore,
+  getIsoWeekKey,
+} from '../../domain/dtCareer/narrativeEngine';
+import { formatClp } from '../../domain/dtCareer/clubValuation';
+import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
+import { TeamCrest } from '../TeamCrest';
+import { DtSetupView } from './DtSetupView';
+import { DtTeamSelectView } from './DtTeamSelectView';
+import { DtSigningLetterView } from './DtSigningLetterView';
+import { DtCentralTab } from './DtCentralTab';
+import { DtNotificationsTab } from './DtNotificationsTab';
+import { DtSquadTab } from './DtSquadTab';
+import { DtTacticsTab } from './DtTacticsTab';
+import { DtTransfersTab } from './DtTransfersTab';
+import { DtManagementTab } from './DtManagementTab';
+import { DtCalendarTab } from './DtCalendarTab';
+import { DtSettingsTab } from './DtSettingsTab';
+import { DtMatchdayView } from './DtMatchdayView';
+import { DtFarewellView } from './DtFarewellView';
+
+const STORAGE_KEY = 'ufro_dt_career_save_v1';
+
+interface DtCareerGameProps {
+  state: TournamentState;
+  currentUser: AppUserProfile | null;
+  onOpenAuth: () => void;
+  onBackToHub: () => void;
+}
+
+function loadSavedCareer(): DtCareerState | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DtCareerState;
+    if (!parsed || !parsed.id || !parsed.userClubId || !Array.isArray(parsed.clubs)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function persistCareer(career: DtCareerState | null): void {
+  try {
+    if (!career) {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(career));
+    }
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function DtCareerGame({
+  state,
+  currentUser,
+  onOpenAuth,
+  onBackToHub,
+}: DtCareerGameProps) {
+  const [savedCareer, setSavedCareer] = useState<DtCareerState | null>(() =>
+    loadSavedCareer()
+  );
+  const [career, setCareer] = useState<DtCareerState | null>(null);
+  const [setupDraft, setSetupDraft] = useState<{
+    name: string;
+    gender: ManagerGender;
+    career: string;
+    facultad: string;
+  } | null>(null);
+  const [screen, setScreen] = useState<'setup' | 'team-select' | 'active'>('setup');
+
+  // Weekly global leaderboard state
+  const weekKey = useMemo(() => getIsoWeekKey(new Date()), []);
+  const [leaderboard, setLeaderboard] = useState<DtCareerLeaderboardRecord[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLeaderboardLoading(true);
+    fetchWeeklyDtCareerLeaderboard(weekKey, 50)
+      .then((rows) => {
+        if (!active) return;
+        if (rows.length > 0) {
+          setLeaderboard(rows);
+        } else {
+          // Fallback to all-time top if current week has no entries yet
+          return fetchWeeklyDtCareerLeaderboard(undefined, 50).then((allRows) => {
+            if (active) setLeaderboard(allRows);
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setLeaderboard([]);
+      })
+      .finally(() => {
+        if (active) setLeaderboardLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [weekKey]);
+
+  // Snap viewport cleanly to top whenever moving between screens, phases, or tabs
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [screen, career?.phase, career?.activeTab]);
+
+  const updateCareer = (updater: (prev: DtCareerState) => DtCareerState) => {
+    setCareer((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      persistCareer(next);
+      setSavedCareer(next);
+      return next;
+    });
+  };
+
+  const handleResumeSaved = () => {
+    if (!savedCareer) return;
+    setCareer(savedCareer);
+    setScreen('active');
+  };
+
+  const handleDeleteSaved = () => {
+    persistCareer(null);
+    setSavedCareer(null);
+  };
+
+  const handleContinueToTeamSelect = (draft: {
+    name: string;
+    gender: ManagerGender;
+    career: string;
+    facultad: string;
+  }) => {
+    setSetupDraft(draft);
+    setScreen('team-select');
+  };
+
+  const handleSignClub = (payload: {
+    disciplineGroup: DtDisciplineGroup;
+    clubs: DtClub[];
+    players: DtPlayer[];
+    selectedClubId: string;
+    customBudget: number;
+    customExpectations: ClubExpectations;
+  }) => {
+    if (!setupDraft) return;
+    const newCareer = createNewCareerState({
+      managerName: setupDraft.name,
+      gender: setupDraft.gender,
+      career: setupDraft.career,
+      facultad: setupDraft.facultad,
+      disciplineGroup: payload.disciplineGroup,
+      clubs: payload.clubs,
+      players: payload.players,
+      selectedClubId: payload.selectedClubId,
+      customBudget: payload.customBudget,
+      customExpectations: payload.customExpectations,
+    });
+    setCareer(newCareer);
+    persistCareer(newCareer);
+    setSavedCareer(newCareer);
+    setScreen('active');
+  };
+
+  const handleQuickSimUserMatch = (matchId: string) => {
+    updateCareer((prev) => {
+      const m = prev.matches.find((item) => item.id === matchId);
+      if (!m) return prev;
+      const home = prev.clubs.find((c) => c.id === m.homeClubId);
+      const away = prev.clubs.find((c) => c.id === m.awayClubId);
+      if (!home || !away) return prev;
+      const meta = DT_DISCIPLINE_GROUP_MAP[prev.disciplineGroup];
+      const pickStarters = (club: DtClub) => {
+        const squad = prev.players.filter((p) => p.teamId === club.id);
+        const list: DtPlayer[] = [];
+        for (const id of club.tactics.starterIds) {
+          const found = squad.find((p) => p.id === id);
+          if (found && list.length < meta.startersCount) list.push(found);
+        }
+        for (const p of squad) {
+          if (list.length >= meta.startersCount) break;
+          if (!list.some((x) => x.id === p.id)) list.push(p);
+        }
+        return list;
+      };
+      const sim = quickSimMatch({
+        match: m,
+        sportType: meta.sportType,
+        homeClub: home,
+        awayClub: away,
+        homeStarters: pickStarters(home),
+        awayStarters: pickStarters(away),
+        allowDraw: m.competition === 'LIGA' || m.competition === 'LIGUILLA' || m.competition === 'DESPEDIDA',
+      });
+      return applyMatchResultToState(prev, matchId, sim);
+    });
+  };
+
+  const handleFinishLiveMatch = (matchId: string, finalSim: LiveMatchSimState) => {
+    updateCareer((prev) => {
+      const updated = applyMatchResultToState(prev, matchId, finalSim);
+      const wasFarewell = prev.farewellMatchId === matchId;
+      return {
+        ...updated,
+        phase: wasFarewell ? 'farewell' : 'hub',
+        activeMatchId: null,
+      };
+    });
+  };
+
+  const handleSaveToLeaderboard = async () => {
+    if (!career || !currentUser) return;
+    const userClub = career.clubs.find((c) => c.id === career.userClubId);
+    const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+    const totalM =
+      career.manager.totalWins + career.manager.totalDraws + career.manager.totalLosses;
+    const record: DtCareerLeaderboardRecord = {
+      id: career.id,
+      uid: currentUser.uid,
+      managerName: career.manager.name,
+      gender: career.manager.gender,
+      career: career.manager.career,
+      disciplineKey: career.disciplineGroup,
+      disciplineLabel: meta.label,
+      clubName: userClub?.nombre ?? 'Club UFRO',
+      clubSigla: userClub?.sigla ?? 'UFRO',
+      clubEscudo: userClub?.escudo ?? '',
+      seasonsCompleted: Math.max(1, career.manager.seasonsCompleted),
+      titlesCount: career.manager.titles.length,
+      wins: career.manager.totalWins,
+      draws: career.manager.totalDraws,
+      losses: career.manager.totalLosses,
+      winRate: totalM > 0 ? Math.round((career.manager.totalWins / totalM) * 100) : 0,
+      reputation: career.manager.reputation,
+      score: calculateCareerLeaderboardScore(career),
+      weekKey,
+      createdAt: new Date().toISOString(),
+    };
+    await saveDtCareerLeaderboardEntry(record);
+    updateCareer((prev) => ({ ...prev, savedToLeaderboard: true }));
+    const refreshed = await fetchWeeklyDtCareerLeaderboard(weekKey, 50).catch(() => []);
+    if (refreshed.length > 0) setLeaderboard(refreshed);
+  };
+
+  // SCREEN 1: SETUP
+  if (screen === 'setup' || !career) {
+    if (screen === 'team-select' && setupDraft) {
+      return (
+        <DtTeamSelectView
+          managerName={setupDraft.name}
+          allTeams={state.teams}
+          allPlayers={state.players}
+          allMatches={state.matches}
+          onBack={() => setScreen('setup')}
+          onSignClub={handleSignClub}
+        />
+      );
+    }
+
+    const savedClub = savedCareer
+      ? savedCareer.clubs.find((c) => c.id === savedCareer.userClubId)
+      : null;
+
+    return (
+      <DtSetupView
+        initialName={currentUser?.displayName || ''}
+        initialCareer={currentUser?.carrera || ''}
+        hasSavedCareer={Boolean(savedCareer && savedClub)}
+        savedCareerSummary={
+          savedCareer && savedClub
+            ? {
+                managerName: savedCareer.manager.name,
+                clubName: savedClub.nombre,
+                seasonYear: savedCareer.seasonYear,
+                dateLabel: formatCareerDateSpanish(savedCareer.currentDateISO),
+              }
+            : null
+        }
+        leaderboard={leaderboard}
+        leaderboardLoading={leaderboardLoading}
+        weekKey={weekKey}
+        onResumeSaved={handleResumeSaved}
+        onDeleteSaved={handleDeleteSaved}
+        onContinueToTeamSelect={handleContinueToTeamSelect}
+        onBackToHub={onBackToHub}
+      />
+    );
+  }
+
+  const userClub = career.clubs.find((c) => c.id === career.userClubId) ?? career.clubs[0];
+
+  // SCREEN 3: FORMAL SIGNING LETTER
+  if (career.phase === 'signing' && userClub) {
+    return (
+      <DtSigningLetterView
+        managerName={career.manager.name}
+        club={userClub}
+        onBack={() => setScreen('team-select')}
+        onCompleteSigning={() =>
+          updateCareer((prev) => ({ ...prev, phase: 'hub', activeTab: 'central' }))
+        }
+      />
+    );
+  }
+
+  // SCREEN 4: MATCHDAY PRE-MATCH & LIVE 2D SIMULATOR
+  if (career.phase === 'matchday' && career.activeMatchId) {
+    const activeMatch = career.matches.find((m) => m.id === career.activeMatchId);
+    if (activeMatch) {
+      return (
+        <DtMatchdayView
+          state={career}
+          match={activeMatch}
+          onFinishMatch={handleFinishLiveMatch}
+          onCancelBack={() =>
+            updateCareer((prev) => ({
+              ...prev,
+              phase: prev.farewellMatchId === activeMatch.id ? 'farewell' : 'hub',
+              activeMatchId: null,
+            }))
+          }
+        />
+      );
+    }
+  }
+
+  // SCREEN 5: FAREWELL MATCH & LETTER
+  if (career.phase === 'farewell') {
+    return (
+      <DtFarewellView
+        state={career}
+        isAuthenticated={Boolean(currentUser && currentUser.authSource === 'google')}
+        onOpenAuth={onOpenAuth}
+        onPlayFarewellMatch={(matchId) =>
+          updateCareer((prev) => ({
+            ...prev,
+            phase: 'matchday',
+            activeMatchId: matchId,
+          }))
+        }
+        onQuickSimFarewellMatch={handleQuickSimUserMatch}
+        onSaveCareerToLeaderboard={handleSaveToLeaderboard}
+        onStartNewCareer={() => {
+          persistCareer(null);
+          setSavedCareer(null);
+          setCareer(null);
+          setScreen('setup');
+        }}
+      />
+    );
+  }
+
+  // SCREEN 6: MAIN 8-TAB CAREER HUB
+  const unreadCount = career.threads.filter((t) => t.unread).length;
+  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+
+  const TABS: Array<{ id: DtHubTab; label: string; icon: typeof Home; badge?: number }> = [
+    { id: 'central', label: 'Central', icon: Home },
+    { id: 'notificaciones', label: 'Notificaciones', icon: Bell, badge: unreadCount },
+    { id: 'plantilla', label: 'Plantilla', icon: Users },
+    { id: 'tactica', label: 'Táctica', icon: ClipboardList },
+    { id: 'traspasos', label: 'Traspasos', icon: ArrowLeftRight },
+    { id: 'gestion', label: 'Gestión', icon: Briefcase },
+    { id: 'calendario', label: 'Calendario', icon: Calendar },
+    { id: 'ajustes', label: 'Ajustes', icon: Settings },
+  ];
+
+  return (
+    <div className="min-h-[85vh] bg-[#050507] text-zinc-100 pb-16">
+      {/* Top Club & Manager Header */}
+      <header className="border-b border-white/[0.08] bg-[#08080c]">
+        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className="w-9 h-9 rounded-xl bg-[#111117] border border-white/[0.1] hover:border-white/25 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
+              title="Salir a Minijuegos (progreso guardado)"
+              aria-label="Salir a Minijuegos"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            {userClub && (
+              <TeamCrest
+                escudo={userClub.escudo}
+                sigla={userClub.sigla}
+                nombre={userClub.nombre}
+                size="sm"
+              />
+            )}
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-medium text-white truncate">
+                {userClub?.nombre}
+              </h1>
+              <p className="text-[11px] text-zinc-400 truncate">
+                DT {career.manager.name} · {meta.shortLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+            <div className="text-right">
+              <p className="text-[10px] text-zinc-500 uppercase">Presupuesto</p>
+              <p className="text-emerald-400 font-semibold">
+                {formatClp(userClub?.budget ?? 0)}
+              </p>
+            </div>
+            <div className="h-7 w-px bg-white/[0.08]" />
+            <div className="text-right">
+              <p className="text-[10px] text-zinc-500 uppercase">Récord</p>
+              <p className="text-zinc-200">
+                {career.manager.totalWins}G-{career.manager.totalDraws}E-{career.manager.totalLosses}P
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 8-Tab Navigation Bar */}
+        <nav
+          aria-label="Navegación Modo Carrera DT"
+          className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 border-t border-white/[0.06]"
+        >
+          <div className="flex items-center gap-1 overflow-x-auto py-2">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = career.activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`dt-tab-${tab.id}`}
+                  onClick={() => updateCareer((prev) => ({ ...prev, activeTab: tab.id }))}
+                  className={`shrink-0 whitespace-nowrap min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#050507]'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  {tab.badge && tab.badge > 0 ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
+                        active
+                          ? 'bg-[#050507] text-white'
+                          : 'bg-[#707ef9] text-white'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </header>
+
+      {/* Active Tab Content */}
+      <main className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+        {career.activeTab === 'central' && (
+          <DtCentralTab
+            state={career}
+            onContinue={() => updateCareer((prev) => advanceToNextEvent(prev))}
+            onPlayMatch={(matchId) =>
+              updateCareer((prev) => ({
+                ...prev,
+                phase: 'matchday',
+                activeMatchId: matchId,
+              }))
+            }
+            onQuickSimMatch={handleQuickSimUserMatch}
+            onOpenSeasonSummary={() =>
+              updateCareer((prev) => ({ ...prev, activeTab: 'gestion' }))
+            }
+          />
+        )}
+
+        {career.activeTab === 'notificaciones' && (
+          <DtNotificationsTab
+            state={career}
+            onMarkRead={(threadId) =>
+              updateCareer((prev) => ({
+                ...prev,
+                threads: prev.threads.map((t) =>
+                  t.id === threadId ? { ...t, unread: false } : t
+                ),
+              }))
+            }
+            onReply={(threadId, optionId) =>
+              updateCareer((prev) => applyChatReplyToState(prev, threadId, optionId))
+            }
+          />
+        )}
+
+        {career.activeTab === 'plantilla' && (
+          <DtSquadTab
+            state={career}
+            onAssignTraining={(playerId, focus: DtTrainingFocus, targetPos?: string) =>
+              updateCareer((prev) =>
+                assignPlayerTraining(prev, playerId, focus, targetPos)
+              )
+            }
+            onToggleTransferList={(playerId) =>
+              updateCareer((prev) => ({
+                ...prev,
+                players: prev.players.map((p) =>
+                  p.id === playerId ? { ...p, transferListed: !p.transferListed } : p
+                ),
+              }))
+            }
+            onChangeDorsal={(playerId, newDorsal) =>
+              updateCareer((prev) => ({
+                ...prev,
+                players: prev.players.map((p) =>
+                  p.id === playerId ? { ...p, dorsal: newDorsal } : p
+                ),
+              }))
+            }
+            onRenewContract={(playerId, salary: number, role: DtPlayerRole) =>
+              updateCareer((prev) => ({
+                ...prev,
+                players: prev.players.map((p) =>
+                  p.id === playerId
+                    ? {
+                        ...p,
+                        salary,
+                        role,
+                        contractYearsLeft: Math.min(4, p.contractYearsLeft + 2),
+                        morale: Math.min(98, p.morale + 14),
+                        wantToLeave: false,
+                      }
+                    : p
+                ),
+              }))
+            }
+            onReleasePlayer={(playerId) =>
+              updateCareer((prev) => ({
+                ...prev,
+                players: prev.players.map((p) =>
+                  p.id === playerId
+                    ? { ...p, teamId: 'FREE_AGENT', contractYearsLeft: 0 }
+                    : p
+                ),
+                clubs: prev.clubs.map((c) =>
+                  c.id === prev.userClubId
+                    ? {
+                        ...c,
+                        tactics: {
+                          ...c.tactics,
+                          starterIds: c.tactics.starterIds.filter((id) => id !== playerId),
+                          benchIds: c.tactics.benchIds.filter((id) => id !== playerId),
+                        },
+                      }
+                    : c
+                ),
+              }))
+            }
+          />
+        )}
+
+        {career.activeTab === 'tactica' && (
+          <DtTacticsTab
+            state={career}
+            onUpdateTactics={(nextTactics: DtTactics) =>
+              updateCareer((prev) => ({
+                ...prev,
+                clubs: prev.clubs.map((c) =>
+                  c.id === prev.userClubId ? { ...c, tactics: nextTactics } : c
+                ),
+              }))
+            }
+          />
+        )}
+
+        {career.activeTab === 'traspasos' && (
+          <DtTransfersTab
+            state={career}
+            onCompleteTransfer={(payload) => {
+              let out: { error?: string; immediate: boolean } = { immediate: false };
+              updateCareer((prev) => {
+                const res = registerTransferDeal({
+                  state: prev,
+                  playerId: payload.playerId,
+                  fee: payload.fee,
+                  salary: payload.salary,
+                  role: payload.role,
+                });
+                out = { error: res.error, immediate: res.immediate };
+                return res.state;
+              });
+              return out;
+            }}
+          />
+        )}
+
+        {career.activeTab === 'gestion' && (
+          <DtManagementTab
+            state={career}
+            onApplyToClub={(targetClubId) => {
+              const target = career.clubs.find((c) => c.id === targetClubId);
+              if (!target) {
+                return { accepted: false, message: 'Club no disponible.' };
+              }
+              const requiredRep = target.divisionLevel === 1 ? 58 : target.divisionLevel === 2 ? 48 : 35;
+              if (career.manager.reputation < requiredRep) {
+                return {
+                  accepted: false,
+                  message: `La directiva de ${target.nombre} agradece tu postulación, pero exige al menos reputación ${requiredRep} (actual: ${career.manager.reputation}).`,
+                };
+              }
+              updateCareer((prev) => ({
+                ...prev,
+                userClubId: target.id,
+                settings: {
+                  ...prev.settings,
+                  primaryColor: target.primaryColor,
+                  fanClubName: target.fanClubName,
+                },
+                manager: {
+                  ...prev.manager,
+                  clubsManaged: prev.manager.clubsManaged.includes(target.nombre)
+                    ? prev.manager.clubsManaged
+                    : [...prev.manager.clubsManaged, target.nombre],
+                },
+                matches: prev.matches.map((m) => ({
+                  ...m,
+                  isUserMatch:
+                    m.homeClubId === target.id || m.awayClubId === target.id,
+                })),
+              }));
+              return {
+                accepted: true,
+                message: `¡Aceptado! Ahora eres el nuevo Director Técnico de ${target.nombre}.`,
+              };
+            }}
+            onStartNextSeason={(targetClubId, enrollPostgrado) =>
+              updateCareer((prev) =>
+                startNextSeason(prev, targetClubId, enrollPostgrado)
+              )
+            }
+            onTriggerFarewell={() =>
+              updateCareer((prev) => prepareFarewellMatch(prev))
+            }
+          />
+        )}
+
+        {career.activeTab === 'calendario' && (
+          <DtCalendarTab
+            state={career}
+            onSimulateUntilDate={(targetDateISO) =>
+              updateCareer((prev) => simulateUntilDate(prev, targetDateISO))
+            }
+          />
+        )}
+
+        {career.activeTab === 'ajustes' && (
+          <DtSettingsTab
+            state={career}
+            onUpdateSettings={(nextSettings: DtSettings) =>
+              updateCareer((prev) => ({
+                ...prev,
+                settings: nextSettings,
+                clubs: prev.clubs.map((c) =>
+                  c.id === prev.userClubId
+                    ? {
+                        ...c,
+                        primaryColor: nextSettings.primaryColor,
+                        fanClubName: nextSettings.fanClubName,
+                      }
+                    : c
+                ),
+              }))
+            }
+            onResetCareer={() => {
+              persistCareer(null);
+              setSavedCareer(null);
+              setCareer(null);
+              setScreen('setup');
+            }}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

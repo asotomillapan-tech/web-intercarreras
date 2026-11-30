@@ -1,0 +1,653 @@
+import { useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Handshake,
+  Minus,
+  Plus,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  DT_DISCIPLINE_GROUP_MAP,
+  type DtCareerState,
+  type DtPlayer,
+  type DtPlayerRole,
+} from '../../domain/dtCareer/types';
+import {
+  formatClp,
+  getSportPositions,
+  validateSquadAddition,
+} from '../../domain/dtCareer/clubValuation';
+import {
+  evaluateClubTransferOffer,
+  evaluatePlayerContractOffer,
+} from '../../domain/dtCareer/narrativeEngine';
+import { isInTransferWindow } from '../../domain/dtCareer/seasonEngine';
+
+interface DtTransfersTabProps {
+  state: DtCareerState;
+  onCompleteTransfer: (payload: {
+    playerId: string;
+    fee: number;
+    salary: number;
+    role: DtPlayerRole;
+  }) => { error?: string; immediate: boolean };
+}
+
+export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProps) {
+  const [expandSuggestions, setExpandSuggestions] = useState(false);
+  const [expandSearch, setExpandSearch] = useState(true);
+  const [query, setQuery] = useState('');
+  const [posFilter, setPosFilter] = useState('ALL');
+  const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
+
+  // Negotiation modal state
+  const [targetPlayer, setTargetPlayer] = useState<DtPlayer | null>(null);
+  const [negStep, setNegStep] = useState<'club' | 'player' | 'done'>('club');
+  const [clubRound, setClubRound] = useState(1);
+  const [playerRound, setPlayerRound] = useState(1);
+  const [offerFee, setOfferFee] = useState(50_000);
+  const [agreedFee, setAgreedFee] = useState(0);
+  const [offerSalary, setOfferSalary] = useState(25_000);
+  const [offerRole, setOfferRole] = useState<DtPlayerRole>('Titular');
+  const [chatLog, setChatLog] = useState<Array<{ from: 'DT' | 'THEM'; text: string }>>([]);
+  const [negStatus, setNegStatus] = useState<'active' | 'accepted' | 'rejected'>('active');
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const clubMap = useMemo(() => new Map(state.clubs.map((c) => [c.id, c])), [state.clubs]);
+  const userSquad = useMemo(
+    () => state.players.filter((p) => p.teamId === state.userClubId),
+    [state.players, state.userClubId]
+  );
+
+  const pendingIds = useMemo(
+    () => new Set(state.pendingTransfers.filter((t) => !t.completed).map((t) => t.playerId)),
+    [state.pendingTransfers]
+  );
+
+  const marketPool = useMemo(
+    () =>
+      state.players.filter(
+        (p) => p.teamId !== state.userClubId && !pendingIds.has(p.id)
+      ),
+    [state.players, state.userClubId, pendingIds]
+  );
+
+  // Curated smart suggestions: affordable + fits career or high value
+  const suggestions = useMemo(() => {
+    if (!userClub) return [];
+    return [...marketPool]
+      .filter((p) => p.marketValue <= Math.max(userClub.budget * 1.4, 220_000))
+      .sort((a, b) => {
+        const aScore =
+          a.ovr +
+          (a.career === userClub.carrera ? 8 : 0) +
+          (a.teamId === 'FREE_AGENT' ? 5 : 0);
+        const bScore =
+          b.ovr +
+          (b.career === userClub.carrera ? 8 : 0) +
+          (b.teamId === 'FREE_AGENT' ? 5 : 0);
+        return bScore - aScore;
+      })
+      .slice(0, 14);
+  }, [marketPool, userClub]);
+
+  const searchResults = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return marketPool
+      .filter((p) => {
+        if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
+        if (posFilter !== 'ALL' && p.position !== posFilter) return false;
+        if (!q) return true;
+        const clubName = clubMap.get(p.teamId)?.nombre ?? 'Agente Libre';
+        return (
+          p.name.toLowerCase().includes(q) ||
+          clubName.toLowerCase().includes(q) ||
+          p.career.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.ovr - a.ovr)
+      .slice(0, 24);
+  }, [marketPool, query, posFilter, onlyFreeAgents, clubMap]);
+
+  const positions = getSportPositions(meta.sportType);
+  const inWindow = isInTransferWindow(state);
+
+  const openNegotiation = (p: DtPlayer) => {
+    if (!userClub) return;
+    setErrorBanner(null);
+    const check = validateSquadAddition(state.disciplineGroup, userClub, userSquad, p);
+    if (!check.valid) {
+      setErrorBanner(check.reason ?? 'No cumple los límites del reglamento.');
+      return;
+    }
+
+    setTargetPlayer(p);
+    setNegStatus('active');
+    setClubRound(1);
+    setPlayerRound(1);
+    setOfferSalary(Math.max(20_000, p.salary));
+    setOfferRole(p.ovr >= 72 ? 'Estrella' : 'Titular');
+
+    if (p.teamId === 'FREE_AGENT') {
+      setNegStep('player');
+      setAgreedFee(0);
+      setChatLog([
+        {
+          from: 'THEM',
+          text: `Hola profe, soy agente libre y escucho propuestas. Busco un salario cercano a ${formatClp(p.salary)} para sumarme de inmediato a ${userClub.nombre}.`,
+        },
+      ]);
+    } else {
+      const sellingClub = clubMap.get(p.teamId);
+      setNegStep('club');
+      setOfferFee(p.marketValue);
+      setAgreedFee(0);
+      setChatLog([
+        {
+          from: 'THEM',
+          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). ¿Cuál es tu oferta de traspaso?`,
+        },
+      ]);
+    }
+  };
+
+  const handleClubOffer = (feeToOffer: number) => {
+    if (!targetPlayer || !userClub || negStatus !== 'active') return;
+    const sellingClub = clubMap.get(targetPlayer.teamId);
+    if (!sellingClub) return;
+    if (feeToOffer > userClub.budget) {
+      setErrorBanner('La oferta supera tu presupuesto disponible.');
+      return;
+    }
+    setErrorBanner(null);
+
+    const res = evaluateClubTransferOffer({
+      player: targetPlayer,
+      sellingClub,
+      buyingClub: userClub,
+      offeredFee: feeToOffer,
+      round: clubRound,
+    });
+
+    const nextLog = [
+      ...chatLog,
+      { from: 'DT' as const, text: `Ofrecemos ${formatClp(feeToOffer)} por el pase de ${targetPlayer.name}.` },
+      { from: 'THEM' as const, text: res.message },
+    ];
+
+    if (res.accepted) {
+      setAgreedFee(feeToOffer);
+      setNegStep('player');
+      setChatLog([
+        ...nextLog,
+        {
+          from: 'THEM',
+          text: `${targetPlayer.name}: Ya tenemos el visto bueno del club. Hablemos de mi salario y rol en ${userClub.nombre}.`,
+        },
+      ]);
+    } else if (res.rejectedForever) {
+      setChatLog(nextLog);
+      setNegStatus('rejected');
+    } else {
+      setChatLog(nextLog);
+      if (res.counterFee) setOfferFee(res.counterFee);
+      setClubRound((r) => r + 1);
+    }
+  };
+
+  const handlePlayerOffer = () => {
+    if (!targetPlayer || !userClub || negStatus !== 'active') return;
+    const fromClub = clubMap.get(targetPlayer.teamId);
+    const res = evaluatePlayerContractOffer({
+      player: targetPlayer,
+      fromClubDivision: fromClub?.divisionLevel ?? null,
+      targetClub: userClub,
+      offeredSalary: offerSalary,
+      offeredRole: offerRole,
+      round: playerRound,
+      isRenewal: false,
+    });
+
+    const nextLog = [
+      ...chatLog,
+      {
+        from: 'DT' as const,
+        text: `Te proponemos rol de ${offerRole} y salario de ${formatClp(offerSalary)}.`,
+      },
+      { from: 'THEM' as const, text: res.message },
+    ];
+
+    if (res.accepted) {
+      const result = onCompleteTransfer({
+        playerId: targetPlayer.id,
+        fee: agreedFee,
+        salary: offerSalary,
+        role: offerRole,
+      });
+      if (result.error) {
+        setErrorBanner(result.error);
+        setChatLog(nextLog);
+        return;
+      }
+      setChatLog([
+        ...nextLog,
+        {
+          from: 'THEM',
+          text: result.immediate
+            ? `¡Fichaje oficial! ${targetPlayer.name} ya está disponible en tu plantel.`
+            : `Preacuerdo firmado. ${targetPlayer.name} se unirá automáticamente al abrir la ventana de traspasos (${state.transferWindowStartISO}).`,
+        },
+      ]);
+      setNegStatus('accepted');
+      setNegStep('done');
+    } else if (res.rejectedForever) {
+      setChatLog(nextLog);
+      setNegStatus('rejected');
+    } else {
+      setChatLog(nextLog);
+      if (res.counterSalary) setOfferSalary(res.counterSalary);
+      if (res.desiredRole) setOfferRole(res.desiredRole);
+      setPlayerRound((r) => r + 1);
+    }
+  };
+
+  const renderPlayerCard = (p: DtPlayer) => {
+    const club = clubMap.get(p.teamId);
+    const isFree = p.teamId === 'FREE_AGENT';
+    return (
+      <div
+        key={p.id}
+        className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-mono text-[#c8ceff]">{p.position}</span>
+            <p className="text-xs font-medium text-white truncate">{p.name}</p>
+            {p.isSeleccionadoUfro && (
+              <span className="text-[10px] font-mono text-sky-300">UFRO</span>
+            )}
+          </div>
+          <p className="text-[11px] text-zinc-500 truncate mt-0.5">
+            {isFree ? 'Agente Libre' : `${club?.nombre ?? 'Club'} (Div. ${club?.divisionLevel ?? 1})`} · {p.age} años
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-right">
+            <p className="text-xs font-mono font-semibold text-white tabular-nums">
+              OVR {p.ovr}
+            </p>
+            <p className="text-[11px] font-mono text-emerald-400 tabular-nums">
+              {isFree ? 'Libre' : formatClp(p.marketValue)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openNegotiation(p)}
+            className="min-h-[38px] px-3 rounded-lg bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+          >
+            Negociar
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Budget & Window Status Strip */}
+      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-500">
+            Caja de Traspasos
+          </p>
+          <p className="text-xl font-mono font-semibold text-emerald-400 tabular-nums">
+            {formatClp(userClub?.budget ?? 0)}
+          </p>
+        </div>
+        <div className="text-xs text-zinc-400">
+          {inWindow ? (
+            <span className="text-emerald-400 font-medium">
+              Ventana abierta: los fichajes llegan de inmediato
+            </span>
+          ) : (
+            <span>
+              Negociaciones abiertas · Los fichajes de clubes se incorporan el{' '}
+              <span className="font-mono text-zinc-200">{state.transferWindowStartISO}</span> (Agentes Libres al instante)
+            </span>
+          )}
+        </div>
+      </div>
+
+      {errorBanner && (
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200 flex items-center justify-between">
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            className="text-rose-300 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Pending Transfers Queue */}
+      {state.pendingTransfers.some((t) => !t.completed) && (
+        <div className="rounded-2xl bg-[#0c0c10] border border-[#707ef9]/35 p-4 space-y-2">
+          <p className="text-xs font-medium text-[#c8ceff]">
+            Traspasos acordados pendientes de ventana
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {state.pendingTransfers
+              .filter((t) => !t.completed)
+              .map((tr) => (
+                <div
+                  key={tr.id}
+                  className="rounded-xl bg-[#111117] px-3.5 py-2.5 flex items-center justify-between text-xs"
+                >
+                  <span className="text-white font-medium">{tr.playerName}</span>
+                  <span className="font-mono text-zinc-400 tabular-nums">
+                    Llega {tr.joinsOnDateISO}
+                  </span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Main Split: Left Sugerencias (3 -> Expand) | Right Busca a un jugador */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT: Sugerencias */}
+        <div className="lg:col-span-5 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setExpandSuggestions((v) => !v)}
+            className="w-full px-5 py-4 border-b border-white/[0.08] flex items-center justify-between text-left cursor-pointer hover:bg-white/[0.02]"
+          >
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#a5b0ff]" />
+              <div>
+                <h3 className="text-sm font-medium text-white">Sugerencias</h3>
+                <p className="text-[11px] text-zinc-500">
+                  Ojeo recomendado para tu presupuesto y carrera
+                </p>
+              </div>
+            </div>
+            {expandSuggestions ? (
+              <ChevronUp className="w-4 h-4 text-zinc-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-400" />
+            )}
+          </button>
+
+          <div className="p-4 space-y-2.5">
+            {(expandSuggestions ? suggestions : suggestions.slice(0, 3)).map(
+              renderPlayerCard
+            )}
+            {suggestions.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setExpandSuggestions((v) => !v)}
+                className="w-full min-h-[38px] rounded-xl border border-white/[0.08] text-xs text-zinc-300 hover:text-white cursor-pointer"
+              >
+                {expandSuggestions
+                  ? 'Ver solo 3 destacadas'
+                  : `Ver todas las sugerencias (${suggestions.length})`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT: Busca a un jugador */}
+        <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setExpandSearch((v) => !v)}
+            className="w-full px-5 py-4 border-b border-white/[0.08] flex items-center justify-between text-left cursor-pointer hover:bg-white/[0.02]"
+          >
+            <div className="flex items-center gap-2">
+              <Search className="w-4 h-4 text-[#a5b0ff]" />
+              <div>
+                <h3 className="text-sm font-medium text-white">Busca a un jugador</h3>
+                <p className="text-[11px] text-zinc-500">
+                  Filtra por nombre, club, posición o Agentes Libres
+                </p>
+              </div>
+            </div>
+            {expandSearch ? (
+              <ChevronUp className="w-4 h-4 text-zinc-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-400" />
+            )}
+          </button>
+
+          {expandSearch && (
+            <div className="p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Nombre, club o carrera..."
+                  className="sm:col-span-6 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs text-white placeholder:text-zinc-500"
+                />
+                <select
+                  value={posFilter}
+                  onChange={(e) => setPosFilter(e.target.value)}
+                  className="sm:col-span-3 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3 text-xs text-white"
+                >
+                  <option value="ALL" className="bg-[#111117]">
+                    Todas las pos.
+                  </option>
+                  {positions.map((pos) => (
+                    <option key={pos} value={pos} className="bg-[#111117]">
+                      {pos}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setOnlyFreeAgents((v) => !v)}
+                  className={`sm:col-span-3 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
+                    onlyFreeAgents
+                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-300'
+                  }`}
+                >
+                  Agentes Libres
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                {searchResults.length === 0 ? (
+                  <p className="text-center py-8 text-xs text-zinc-500">
+                    No se encontraron jugadores con esos filtros.
+                  </p>
+                ) : (
+                  searchResults.map(renderPlayerCard)
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Interactive 2-Step Negotiation Modal */}
+      {targetPlayer && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden">
+            <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Handshake className="w-4 h-4 text-[#a5b0ff]" />
+                <div>
+                  <p className="text-xs font-medium text-white">
+                    {negStep === 'club'
+                      ? 'Paso 1: Negociar con el club'
+                      : negStep === 'player'
+                        ? 'Paso 2: Negociar con el jugador'
+                        : 'Negociación finalizada'}
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {targetPlayer.name} ({targetPlayer.position} · OVR {targetPlayer.ovr})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTargetPlayer(null)}
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="max-h-52 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
+                {chatLog.map((entry, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex ${entry.from === 'DT' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
+                        entry.from === 'DT'
+                          ? 'bg-[#707ef9] text-white'
+                          : 'bg-[#14141c] text-zinc-200 border border-white/[0.08]'
+                      }`}
+                    >
+                      {entry.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {negStep === 'club' && negStatus === 'active' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-4 py-3">
+                    <div>
+                      <p className="text-[11px] text-zinc-400">Oferta de traspaso</p>
+                      <p className="text-base font-mono font-semibold text-white tabular-nums">
+                        {formatClp(offerFee)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOfferFee((f) => Math.max(10_000, f - 15_000))}
+                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOfferFee((f) => f + 15_000)}
+                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {targetPlayer.releaseClause && (
+                      <button
+                        type="button"
+                        onClick={() => handleClubOffer(targetPlayer.releaseClause!)}
+                        className="min-h-[40px] px-3.5 rounded-xl border border-amber-400/40 bg-amber-500/10 text-amber-200 text-xs font-medium cursor-pointer"
+                      >
+                        Pagar cláusula ({formatClp(targetPlayer.releaseClause)})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleClubOffer(offerFee)}
+                      className="ml-auto min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                    >
+                      Enviar oferta al club
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {negStep === 'player' && negStatus === 'active' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-4 py-3">
+                    <div>
+                      <p className="text-[11px] text-zinc-400">Salario semestral</p>
+                      <p className="text-base font-mono font-semibold text-emerald-400 tabular-nums">
+                        {formatClp(offerSalary)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
+                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOfferSalary((s) => s + 5_000)}
+                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
+                      (r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setOfferRole(r)}
+                          className={`min-h-[38px] rounded-lg text-xs border cursor-pointer ${
+                            offerRole === r
+                              ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                              : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handlePlayerOffer}
+                      className="min-h-[42px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                    >
+                      Proponer contrato
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(negStatus === 'accepted' || negStatus === 'rejected') && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setTargetPlayer(null)}
+                    className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

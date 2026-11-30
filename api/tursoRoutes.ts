@@ -769,6 +769,33 @@ export function createTursoRouter({
     }
   });
 
+  router.get('/dt-career/leaderboard', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    const rawLimit = Number(req.query.limit ?? 50);
+    const safeLimit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 50;
+    const rawWeek = typeof req.query.weekKey === 'string' ? req.query.weekKey.trim() : '';
+    const hasValidWeek = /^[0-9]{4}-W[0-9]{2}$/.test(rawWeek);
+    try {
+      const rs = hasValidWeek
+        ? await client.execute({
+            sql: 'SELECT data_json FROM dt_career_leaderboard WHERE week_key = ? ORDER BY score DESC LIMIT ?',
+            args: [rawWeek, safeLimit],
+          })
+        : await client.execute({
+            sql: 'SELECT data_json FROM dt_career_leaderboard ORDER BY score DESC LIMIT ?',
+            args: [safeLimit],
+          });
+      const entries = rs.rows
+        .map((r) => safeParseJson<Record<string, unknown> | null>(r.data_json, null))
+        .filter((e): e is Record<string, unknown> => Boolean(e));
+      res.json({ entries });
+    } catch (err) {
+      console.error('[Turso] GET /dt-career/leaderboard failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar el ranking global de Modo Carrera DT.' });
+    }
+  });
+
   router.get('/voting/:disciplineId', async (req: Request, res: Response) => {
     const client = await getDbOrRespond(res);
     if (!client) return;
@@ -2811,6 +2838,82 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] POST /leyendas failed:', err);
       res.status(500).json({ error: 'No se pudo registrar tu puntaje en Leyendas UFRO.' });
+    }
+  });
+
+  router.post('/dt-career/leaderboard', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const rawEntry = req.body?.entry as Record<string, unknown> | undefined;
+    const entryId = typeof rawEntry?.id === 'string' ? rawEntry.id.trim() : '';
+    if (!rawEntry || !isValidEntityId(entryId)) {
+      res.status(400).json({ error: 'Datos de carrera DT inválidos.' });
+      return;
+    }
+    try {
+      const uid = req.firebaseUser.uid;
+      const existingRs = await client.execute({
+        sql: 'SELECT uid FROM dt_career_leaderboard WHERE id = ? LIMIT 1',
+        args: [entryId],
+      });
+      if (existingRs.rows.length > 0 && String(existingRs.rows[0].uid || '') !== uid) {
+        res.status(403).json({ error: 'No puedes sobrescribir el puntaje de otro usuario.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const safeStr = (v: unknown, max: number, fallback = '') =>
+        typeof v === 'string' ? v.trim().slice(0, max) : fallback;
+      const safeNum = (v: unknown, min: number, max: number) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return min;
+        return Math.max(min, Math.min(max, Math.round(n)));
+      };
+      const weekRaw = safeStr(rawEntry.weekKey, 16, '2027-W01');
+      const weekKey = /^[0-9]{4}-W[0-9]{2}$/.test(weekRaw) ? weekRaw : '2027-W01';
+      const score = safeNum(rawEntry.score, 0, 1_000_000);
+      const disciplineKey = safeStr(rawEntry.disciplineKey, 32, 'f7-h');
+      const record = {
+        id: entryId,
+        uid,
+        managerName: safeStr(rawEntry.managerName, 60, 'DT UFRO'),
+        gender: safeStr(rawEntry.gender, 24, 'Otro'),
+        career: safeStr(rawEntry.career, 90, 'UFRO'),
+        disciplineKey,
+        disciplineLabel: safeStr(rawEntry.disciplineLabel, 60, 'Fútbol 7 Varones'),
+        clubName: safeStr(rawEntry.clubName, 80, 'Club UFRO'),
+        clubSigla: safeStr(rawEntry.clubSigla, 8, 'UFRO'),
+        clubEscudo: safeStr(rawEntry.clubEscudo, 500, ''),
+        seasonsCompleted: safeNum(rawEntry.seasonsCompleted, 0, 20),
+        titlesCount: safeNum(rawEntry.titlesCount, 0, 100),
+        wins: safeNum(rawEntry.wins, 0, 2000),
+        draws: safeNum(rawEntry.draws, 0, 2000),
+        losses: safeNum(rawEntry.losses, 0, 2000),
+        winRate: safeNum(rawEntry.winRate, 0, 100),
+        reputation: safeNum(rawEntry.reputation, 0, 100),
+        score,
+        weekKey,
+        createdAt: safeStr(rawEntry.createdAt, 40, now) || now,
+      };
+      await client.execute({
+        sql: `INSERT INTO dt_career_leaderboard (id, discipline_key, week_key, score, uid, data_json, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                score = excluded.score,
+                data_json = excluded.data_json`,
+        args: [
+          record.id,
+          record.disciplineKey,
+          record.weekKey,
+          record.score,
+          uid,
+          JSON.stringify(record),
+          record.createdAt,
+        ],
+      });
+      res.json({ ok: true, entry: record });
+    } catch (err) {
+      console.error('[Turso] POST /dt-career/leaderboard failed:', err);
+      res.status(500).json({ error: 'No se pudo registrar tu carrera DT en el ranking global.' });
     }
   });
 

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Briefcase,
   CalendarClock,
+  ClipboardList,
   Crown,
   Gamepad2,
   GraduationCap,
@@ -18,6 +20,7 @@ import type {
   TournamentState,
 } from '../types/tournament';
 import { LeyendasGame } from './LeyendasGame';
+import { DtCareerGame } from './dtCareer/DtCareerGame';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 
 interface MinigamesViewProps {
@@ -33,7 +36,7 @@ export function MinigamesView({
   onOpenAuth,
   onSaveLeyendasEntry,
 }: MinigamesViewProps) {
-  const [activeGame, setActiveGame] = useState<'hub' | 'leyendas'>('hub');
+  const [activeGame, setActiveGame] = useState<'hub' | 'leyendas' | 'dt-career'>('hub');
 
   if (activeGame === 'leyendas') {
     return (
@@ -42,6 +45,17 @@ export function MinigamesView({
         currentUser={currentUser}
         onOpenAuth={onOpenAuth}
         onSaveLeyendasEntry={onSaveLeyendasEntry}
+        onBackToHub={() => setActiveGame('hub')}
+      />
+    );
+  }
+
+  if (activeGame === 'dt-career') {
+    return (
+      <DtCareerGame
+        state={state}
+        currentUser={currentUser}
+        onOpenAuth={onOpenAuth}
         onBackToHub={() => setActiveGame('hub')}
       />
     );
@@ -65,19 +79,101 @@ export function MinigamesView({
       </section>
 
       {/* Featured Games Grid */}
-      <RevealSection className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-10">
+      <RevealSection className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-          {/* Card 1: LEYENDAS (Playable Now) */}
+          {/* Card 1: Director Técnico — Modo Carrera (NEW Playable Now) */}
+          <article className="rounded-3xl bg-[#0c0c10] border border-[#707ef9]/45 overflow-hidden flex flex-col justify-between transition-colors hover:border-[#707ef9]/75">
+            <div>
+              <div className="p-7 border-b border-white/[0.08] bg-gradient-to-br from-[#707ef9]/[0.16] via-[#0c0c10] to-[#0c0c10]">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#a5b0ff] font-medium">
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Gestión &amp; Simulación 2027</span>
+                  </span>
+                  <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-emerald-400">
+                    Nuevo · Disponible
+                  </span>
+                </div>
+                <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white mt-4">
+                  Director <span className="font-editorial text-[#c8ceff]">Técnico</span>
+                </h2>
+                <p className="text-sm text-zinc-400 mt-2 leading-relaxed">
+                  Asume el banquillo de cualquier club UFRO: táctica, mercado de pases, plantel,
+                  mensajes de la barra y partidos 2D en vivo rumbo al título 2027.
+                </p>
+              </div>
+
+              <div className="p-7 space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {[
+                    {
+                      icon: ClipboardList,
+                      title: 'Táctica y 2D en vivo',
+                      desc: 'Formaciones por deporte, cambios en cancha y simulación visual.',
+                    },
+                    {
+                      icon: Users,
+                      title: 'Plantel y Traspasos',
+                      desc: 'Negocia con clubes y jugadores, entrenamientos y cupos UFRO.',
+                    },
+                    {
+                      icon: Trophy,
+                      title: 'Calendario 2027 real',
+                      desc: 'Fase Liga por niveles, Copa de Facultad, Playoffs y Liguilla.',
+                    },
+                    {
+                      icon: Crown,
+                      title: 'Ranking global DT',
+                      desc: 'Partido de despedida y ranking semanal entre entrenadores.',
+                    },
+                  ].map((feat) => {
+                    const Icon = feat.icon;
+                    return (
+                      <div
+                        key={feat.title}
+                        className="rounded-2xl border border-white/[0.08] bg-[#111117] p-4 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-medium text-white">
+                          <Icon className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                          <span>{feat.title}</span>
+                        </div>
+                        <p className="text-xs text-zinc-500 leading-relaxed">{feat.desc}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-launch-dt-career"
+                  onClick={() => setActiveGame('dt-career')}
+                  className="w-full rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium py-3.5 px-6 transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Jugar Modo Carrera DT</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-7 py-4 border-t border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+              <span>6 disciplinas · 3 divisiones F7</span>
+              <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
+                {state.teams.length} equipos · Temporada 2027
+              </span>
+            </div>
+          </article>
+
+          {/* Card 2: LEYENDAS (Playable Now) */}
           <article className="rounded-3xl bg-[#0c0c10] border border-[#707ef9]/35 overflow-hidden flex flex-col justify-between transition-colors hover:border-[#707ef9]/60">
             <div>
               <div className="p-7 border-b border-white/[0.08] bg-gradient-to-br from-[#707ef9]/[0.12] via-[#0c0c10] to-[#0c0c10]">
                 <div className="flex items-center justify-between gap-3">
                   <span className="inline-flex items-center gap-1.5 text-xs text-[#a5b0ff] font-medium">
                     <Gamepad2 className="w-3.5 h-3.5" />
-                    <span>Simulador de carrera</span>
+                    <span>Simulador de jugador</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-emerald-300 font-medium">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-emerald-400">
                     Disponible
                   </span>
                 </div>
@@ -150,18 +246,19 @@ export function MinigamesView({
               </span>
             </div>
           </article>
+        </div>
 
-          {/* Card 2: Fantasy Intercarreras 2027 (Upcoming) */}
-          <article className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden flex flex-col justify-between">
-            <div>
-              <div className="p-7 border-b border-white/[0.08]">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-zinc-500 font-medium">Temporada 2027</span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-300 font-medium">
-                    <CalendarClock className="w-3 h-3" />
-                    Próximamente
-                  </span>
-                </div>
+        {/* Card 3: Fantasy Intercarreras 2027 (Upcoming) */}
+        <article className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden flex flex-col justify-between">
+          <div>
+            <div className="p-7 border-b border-white/[0.08]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-zinc-500 font-medium">Temporada 2027</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.08em] text-amber-300">
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  Próximamente
+                </span>
+              </div>
                 <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white mt-4">
                   Fantasy <span className="font-editorial text-zinc-400">2027</span>
                 </h2>
@@ -220,7 +317,6 @@ export function MinigamesView({
               </span>
             </div>
           </article>
-        </div>
       </RevealSection>
     </div>
   );

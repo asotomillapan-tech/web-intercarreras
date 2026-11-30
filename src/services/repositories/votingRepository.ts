@@ -225,3 +225,48 @@ export async function saveFirestoreLeyendasEntry(
     body: { entry },
   });
 }
+
+export interface DtCareerLeaderboardRecord {
+  id: string;
+  uid: string;
+  managerName: string;
+  gender: string;
+  career: string;
+  disciplineKey: string;
+  disciplineLabel: string;
+  clubName: string;
+  clubSigla: string;
+  clubEscudo?: string;
+  seasonsCompleted: number;
+  titlesCount: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  winRate: number;
+  reputation: number;
+  score: number;
+  weekKey: string;
+  createdAt: string;
+}
+
+export async function fetchWeeklyDtCareerLeaderboard(
+  weekKey?: string,
+  maxDocs: number = 50
+): Promise<DtCareerLeaderboardRecord[]> {
+  const qs = new URLSearchParams({ limit: String(maxDocs) });
+  if (weekKey) qs.set('weekKey', weekKey);
+  const res = await tursoRequest<{ entries: DtCareerLeaderboardRecord[] }>(
+    `/dt-career/leaderboard?${qs.toString()}`
+  );
+  return res.entries ?? [];
+}
+
+export async function saveDtCareerLeaderboardEntry(
+  entry: DtCareerLeaderboardRecord
+): Promise<void> {
+  await tursoRequest('/dt-career/leaderboard', {
+    method: 'POST',
+    requiresAuth: true,
+    body: { entry },
+  });
+}

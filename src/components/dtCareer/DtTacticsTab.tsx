@@ -1,0 +1,329 @@
+import { useState } from 'react';
+import { ArrowLeftRight, Sparkles } from 'lucide-react';
+import {
+  DT_DISCIPLINE_GROUP_MAP,
+  type DtCareerState,
+  type DtTactics,
+} from '../../domain/dtCareer/types';
+import { getSportFormations } from '../../domain/dtCareer/clubValuation';
+import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
+
+interface DtTacticsTabProps {
+  state: DtCareerState;
+  onUpdateTactics: (nextTactics: DtTactics) => void;
+}
+
+const SPECIAL_TASK_OPTIONS = [
+  'Sin tarea especial',
+  'Capitán y voz de mando',
+  'Tiros libres / Penales',
+  'Presión alta constante',
+  'Marca personal a la figura rival',
+  'Referente ofensivo',
+];
+
+export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return null;
+
+  const squad = state.players.filter((p) => p.teamId === userClub.id);
+  const playerMap = new Map(squad.map((p) => [p.id, p]));
+
+  const starters = userClub.tactics.starterIds
+    .map((id) => playerMap.get(id))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  const bench = squad.filter(
+    (p) => !userClub.tactics.starterIds.includes(p.id)
+  );
+
+  const formations = getSportFormations(meta.sportType);
+  const pitchCoords = getTacticalPitchLayout(
+    meta.sportType,
+    userClub.tactics.formation,
+    starters.length
+  );
+
+  const handleSelectOrSwap = (clickedId: string) => {
+    if (!selectedId) {
+      setSelectedId(clickedId);
+      return;
+    }
+    if (selectedId === clickedId) {
+      setSelectedId(null);
+      return;
+    }
+
+    const sIds = [...userClub.tactics.starterIds];
+    const bIds = bench.map((p) => p.id);
+    const idxAStart = sIds.indexOf(selectedId);
+    const idxBStart = sIds.indexOf(clickedId);
+
+    if (idxAStart >= 0 && idxBStart >= 0) {
+      // Swap two starters' positions on pitch
+      [sIds[idxAStart], sIds[idxBStart]] = [sIds[idxBStart], sIds[idxAStart]];
+    } else if (idxAStart >= 0 && bIds.includes(clickedId)) {
+      sIds[idxAStart] = clickedId;
+    } else if (idxBStart >= 0 && bIds.includes(selectedId)) {
+      sIds[idxBStart] = selectedId;
+    }
+
+    const nextBench = squad
+      .filter((p) => !sIds.includes(p.id))
+      .map((p) => p.id);
+
+    onUpdateTactics({
+      ...userClub.tactics,
+      starterIds: sIds,
+      benchIds: nextBench,
+    });
+    setSelectedId(null);
+  };
+
+  const handleTaskChange = (playerId: string, task: string) => {
+    const filtered = userClub.tactics.specialTasks.filter(
+      (t) => t.playerId !== playerId
+    );
+    const nextTasks =
+      task === 'Sin tarea especial' ? filtered : [...filtered, { playerId, task }];
+    onUpdateTactics({
+      ...userClub.tactics,
+      specialTasks: nextTasks,
+    });
+  };
+
+  const getTaskFor = (playerId: string) =>
+    userClub.tactics.specialTasks.find((t) => t.playerId === playerId)?.task ??
+    'Sin tarea especial';
+
+  const pitchBg =
+    meta.sportType === 'futbol7'
+      ? '#0f3f2a'
+      : meta.sportType === 'voleibol'
+        ? '#1a2b44'
+        : '#3d2817';
+
+  return (
+    <div className="space-y-5">
+      {/* Controls Bar */}
+      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <label className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
+              Formación
+            </label>
+            <select
+              value={userClub.tactics.formation}
+              onChange={(e) =>
+                onUpdateTactics({ ...userClub.tactics, formation: e.target.value })
+              }
+              className="min-h-[40px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs font-medium text-white"
+            >
+              {formations.map((f) => (
+                <option key={f} value={f} className="bg-[#111117]">
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <span className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
+              Mentalidad
+            </span>
+            <div className="flex items-center gap-1.5">
+              {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onUpdateTactics({ ...userClub.tactics, mentality: m })}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-medium border cursor-pointer ${
+                    userClub.tactics.mentality === m
+                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-zinc-400 flex items-center gap-2">
+          <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
+          <span>
+            {selectedId
+              ? 'Ahora toca otro jugador para intercambiar posiciones'
+              : 'Toca un titular y luego un suplente para cambiar la alineación'}
+          </span>
+        </p>
+      </div>
+
+      {/* Pitch + Bench Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT: Interactive 2D Pitch / Court */}
+        <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 sm:p-6">
+          <div
+            className="relative w-full aspect-[4/5] sm:aspect-[5/4] rounded-xl overflow-hidden border border-white/[0.12]"
+            style={{ backgroundColor: pitchBg }}
+          >
+            {/* Sport Lines SVG */}
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              className="absolute inset-0 w-full h-full opacity-35 pointer-events-none"
+            >
+              <rect
+                x="4"
+                y="4"
+                width="92"
+                height="92"
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="0.7"
+              />
+              <line x1="4" y1="50" x2="96" y2="50" stroke="#ffffff" strokeWidth="0.6" />
+              {meta.sportType === 'futbol7' && (
+                <>
+                  <circle cx="50" cy="50" r="10" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <rect x="26" y="4" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <rect x="26" y="82" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                </>
+              )}
+              {(meta.sportType === 'basquetbol' || meta.sportType === 'basquetbol3x3') && (
+                <>
+                  <circle cx="50" cy="50" r="9" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <rect x="34" y="4" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <rect x="34" y="78" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                </>
+              )}
+              {meta.sportType === 'voleibol' && (
+                <>
+                  <line x1="4" y1="34" x2="96" y2="34" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
+                  <line x1="4" y1="66" x2="96" y2="66" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
+                </>
+              )}
+            </svg>
+
+            {/* Starter Tokens */}
+            {starters.map((p, idx) => {
+              const coord = pitchCoords[idx] ?? { x: 50, y: 50 };
+              const isSelected = selectedId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleSelectOrSwap(p.id)}
+                  style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 group cursor-pointer"
+                >
+                  <div
+                    style={{
+                      backgroundColor: isSelected ? '#ffffff' : state.settings.primaryColor,
+                      color: isSelected ? '#050507' : '#ffffff',
+                    }}
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-md transition-transform ${
+                      isSelected
+                        ? 'border-[#c8ceff] scale-110'
+                        : 'border-white/80 group-hover:scale-105'
+                    }`}
+                  >
+                    <span className="text-xs font-mono font-bold leading-none">
+                      {p.dorsal}
+                    </span>
+                    <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5">
+                      {p.ovr}
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white max-w-[92px] truncate">
+                    {p.name.split(' ')[0]} · {p.position}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* RIGHT: Bench & Special Tasks */}
+        <div className="lg:col-span-5 space-y-4">
+          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
+              <h3 className="text-sm font-medium text-white">Banca de Suplentes</h3>
+              <span className="text-xs font-mono text-zinc-500 tabular-nums">
+                {bench.length} jugadores
+              </span>
+            </div>
+            <div className="divide-y divide-white/[0.06] max-h-[290px] overflow-y-auto">
+              {bench.length === 0 ? (
+                <p className="p-5 text-xs text-zinc-500">Sin suplentes disponibles.</p>
+              ) : (
+                bench.map((p) => {
+                  const isSel = selectedId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleSelectOrSwap(p.id)}
+                      className={`w-full px-5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        isSel ? 'bg-[#707ef9]/25' : 'hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-7 text-xs font-mono text-zinc-400">
+                          #{p.dorsal}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-white truncate">{p.name}</p>
+                          <p className="text-[11px] text-zinc-500">
+                            {p.position} · Físico {p.fitness}%
+                            {p.injuredDaysRemaining > 0 ? ` · Lesión ${p.injuredDaysRemaining}d` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-mono font-semibold text-[#c8ceff] tabular-nums">
+                        {p.ovr}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Special Player Tasks */}
+          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-white">
+              <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Tareas Especiales (Titulares)</span>
+            </div>
+            <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
+              {starters.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="text-zinc-300 truncate max-w-[140px]">
+                    #{p.dorsal} {p.name.split(' ')[0]}
+                  </span>
+                  <select
+                    value={getTaskFor(p.id)}
+                    onChange={(e) => handleTaskChange(p.id, e.target.value)}
+                    className="rounded-lg bg-[#111117] border border-white/[0.08] px-2.5 py-1.5 text-[11px] text-zinc-200 max-w-[190px]"
+                  >
+                    {SPECIAL_TASK_OPTIONS.map((t) => (
+                      <option key={t} value={t} className="bg-[#111117]">
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
