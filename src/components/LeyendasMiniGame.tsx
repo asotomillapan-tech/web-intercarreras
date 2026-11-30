@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Flame, Volume2, VolumeX, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  CloudRain,
+  Flame,
+  Moon,
+  Sparkles,
+  Sun,
+  Users,
+  Volume2,
+  VolumeX,
+  Wind,
+  Zap,
+} from 'lucide-react';
 import {
   evaluateVisualMiniGameOutcome,
   type LeyendasMiniGameOutcome,
@@ -179,8 +191,11 @@ export function LeyendasMiniGame({
     }
 
     const res = evaluateVisualMiniGameOutcome(scenario, tier);
+    const weatherXp = res.success && scenario.weather ? scenario.weather.bonusXp : 0;
+    const finalRes: LeyendasMiniGameOutcome =
+      weatherXp > 0 ? { ...res, ovrXpDelta: res.ovrXpDelta + weatherXp } : res;
     playSynthFeedback(tier, muted);
-    setOutcome(res);
+    setOutcome(finalRes);
     setPhase('RESOLVED');
   }, [phase, perfectHalf, goodHalf, aimZone, scenario, muted]);
 
@@ -228,13 +243,35 @@ export function LeyendasMiniGame({
       : outcome.ovrXpDelta
     : 0;
 
+  const atmosphereClass =
+    scenario.weather?.visualAtmosphere === 'rain'
+      ? 'border-sky-400/30 bg-gradient-to-b from-[#0b1524] via-[#0c0c10] to-[#0c0c10]'
+      : scenario.weather?.visualAtmosphere === 'night'
+      ? 'border-indigo-400/30 bg-gradient-to-b from-[#0d1026] via-[#0c0c10] to-[#0c0c10]'
+      : scenario.weather?.visualAtmosphere === 'crowd'
+      ? 'border-amber-400/30 bg-gradient-to-b from-[#17120c] via-[#0c0c10] to-[#0c0c10]'
+      : scenario.weather?.visualAtmosphere === 'wind'
+      ? 'border-teal-400/25 bg-gradient-to-b from-[#0b1719] via-[#0c0c10] to-[#0c0c10]'
+      : 'border-white/[0.08] bg-[#0c0c10]';
+
+  const WeatherIcon =
+    scenario.weather?.visualAtmosphere === 'rain'
+      ? CloudRain
+      : scenario.weather?.visualAtmosphere === 'night'
+      ? Moon
+      : scenario.weather?.visualAtmosphere === 'wind'
+      ? Wind
+      : scenario.weather?.visualAtmosphere === 'crowd'
+      ? Users
+      : Sun;
+
   return (
     <div className="space-y-5 leyendas-card-deal" data-minigame-kind={scenario.kind}>
       <div
         className={
           embedded
             ? 'text-white space-y-5'
-            : 'rounded-3xl bg-[#0c0c10] text-white p-5 sm:p-7 border border-white/[0.08] space-y-5'
+            : `rounded-3xl text-white p-5 sm:p-7 border space-y-5 ${atmosphereClass}`
         }
       >
         <div className="flex items-start justify-between gap-4">
@@ -259,6 +296,39 @@ export function LeyendasMiniGame({
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
         </div>
+
+        {/* Temuco Weather / UFRO Venue & Active Trait Modifiers Strip */}
+        {(scenario.weather || (scenario.activeTraitNames && scenario.activeTraitNames.length > 0)) && (
+          <div
+            data-testid="leyendas-weather-bar"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 text-xs"
+          >
+            {scenario.weather && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <WeatherIcon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                <div className="min-w-0">
+                  <span className="font-medium text-white">{scenario.weather.label}</span>
+                  <span className="text-white/50"> · {scenario.weather.venue}</span>
+                  <p className="text-[11px] text-[#c8ceff]/85">{scenario.weather.effectLabel}</p>
+                </div>
+              </div>
+            )}
+
+            {scenario.activeTraitNames && scenario.activeTraitNames.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {scenario.activeTraitNames.map((tName) => (
+                  <span
+                    key={tName}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-[11px] font-medium text-amber-200"
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    {tName}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Visual Interactive SVG Stage */}
         <div

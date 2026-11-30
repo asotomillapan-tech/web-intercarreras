@@ -28,6 +28,8 @@ import type {
   Player,
   TournamentState,
 } from '../types/tournament';
+import { getChileWeekInfo, loadLeyendasAlbum } from '../domain/leyendasEngine';
+import { LeyendasAlbumPanel } from './leyendas/LeyendasAlbumPanel';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 
@@ -78,6 +80,12 @@ export function AccountView({
   const [userCareer, setUserCareer] = useState(currentUser?.carrera ?? '');
   const [userFaculty, setUserFaculty] = useState(currentUser?.facultad ?? '');
   const [userProfileSaving, setUserProfileSaving] = useState(false);
+
+  const leyendasWeekInfo = useMemo(() => getChileWeekInfo(new Date()), []);
+  const leyendasAlbum = useMemo(
+    () => loadLeyendasAlbum(currentUser?.uid ?? 'guest', state.leyendasLeaderboard),
+    [currentUser?.uid, state.leyendasLeaderboard]
+  );
   const [userProfileSavedMsg, setUserProfileSavedMsg] = useState<string | null>(null);
   const [userProfileError, setUserProfileError] = useState<string | null>(null);
 
@@ -1142,6 +1150,16 @@ export function AccountView({
             </RevealSection>
           </div>
         </div>
+
+        {/* Álbum Leyendas UFRO y Desafíos Semanales */}
+        <RevealSection>
+          <LeyendasAlbumPanel
+            album={leyendasAlbum}
+            weekKey={leyendasWeekInfo.weekKey}
+            weekRangeLabel={leyendasWeekInfo.label}
+            mode="inline"
+          />
+        </RevealSection>
       </div>
     </div>
   );

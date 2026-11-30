@@ -25,17 +25,20 @@ import {
 } from 'lucide-react';
 import { UFRO_CAREERS } from '../data/ufroSeed';
 import {
+  ALL_WEEKLY_CHALLENGES,
   applyOvrXpDelta,
   buildCareerTryoutList,
   buildLeaderboardEntryFromCareer,
   buildLeyendasTeamsFromTournament,
   buildPlayoffGauntlet,
+  buildTotyAnnualLineup,
   buildWeeklyLeaderboardViews,
   calculateCareerLeaderboardScore,
   computeCreativeLegacyBanner,
   countTotyAwards,
   createInitialCareerState,
   drawSemesterFocusCards,
+  evaluateWeeklyChallengesForCareer,
   formatWeeklyCountdown,
   generateMidSemesterDilemma,
   generateRivalInterview,
@@ -52,9 +55,14 @@ import {
   inferCareerYears,
   isTotyAwardTitle,
   legacyOvrDeltaToXp,
+  LEYENDAS_TRAIT_CATALOG,
+  loadLeyendasAlbum,
+  pickRealTeammates,
   pickSemesterEvent,
+  pickSquadOrFanbaseEvent,
   RANDOM_NAMES_FEMALE,
   RANDOM_NAMES_MALE,
+  recordCareerProgressIntoAlbum,
   resolveMidSemesterOption,
   resolveRivalInterview,
   shouldTriggerMidSemesterDilemma,
@@ -81,6 +89,7 @@ import {
   type LeyendasRankingCategory,
   type LeyendasRivalInterview,
   type LeyendasSportKey,
+  type LeyendasUserAlbum,
 } from '../domain/leyendasEngine';
 import type {
   AppUserProfile,
@@ -93,9 +102,12 @@ import { LeyendasPosterModal } from './LeyendasPosterModal';
 import { LeyendasTrophyIcon } from './LeyendasTrophyIcon';
 import { TeamCrest } from './TeamCrest';
 import { TotyCrestBadge } from './TotyVisuals';
+import { LeyendasAlbumPanel } from './leyendas/LeyendasAlbumPanel';
 import { LeyendasCreateScreen, type LocalHofEntry } from './leyendas/LeyendasCreateScreen';
 import { LeyendasPressInterviewCard } from './leyendas/LeyendasPressInterviewCard';
+import { LeyendasSeasonBoard } from './leyendas/LeyendasSeasonBoard';
 import { LeyendasTotyAwardCard } from './leyendas/LeyendasTotyAwardCard';
+import { LeyendasTotyLineupModal } from './leyendas/LeyendasTotyLineupModal';
 import { LeyendasTryoutsScreen } from './leyendas/LeyendasTryoutsScreen';
 import { LeyendasWeeklyRankingSection } from './leyendas/LeyendasWeeklyRankingSection';
 
@@ -233,7 +245,14 @@ export function LeyendasGame({
   const [momentNarrative, setMomentNarrative] = useState<string | null>(null);
   const [confirmRestart, setConfirmRestart] = useState(false);
 
-  // Poster, Ranking & Detail Modal State
+  // Poster, Ranking, Album & Detail Modal State
+  const albumUserKey = currentUser?.uid ?? 'guest';
+  const [userAlbum, setUserAlbum] = useState<LeyendasUserAlbum>(() =>
+    loadLeyendasAlbum(albumUserKey, state.leyendasLeaderboard)
+  );
+  const [showAlbumModal, setShowAlbumModal] = useState(false);
+  const [showTotyLineupModal, setShowTotyLineupModal] = useState(false);
+  const [newlyCompletedChallenges, setNewlyCompletedChallenges] = useState<string[]>([]);
   const [showPoster, setShowPoster] = useState(false);
   const [submittingGlobal, setSubmittingGlobal] = useState(false);
   const [submittedGlobal, setSubmittedGlobal] = useState(false);
@@ -243,6 +262,40 @@ export function LeyendasGame({
   const [inspectedEntry, setInspectedEntry] = useState<LeyendasLeaderboardEntry | null>(null);
   const [localHof, setLocalHof] = useState<LocalHofEntry[]>(() => loadLocalHof());
   const [weekInfo, setWeekInfo] = useState(() => getChileWeekInfo(new Date()));
+
+  useEffect(() => {
+    setUserAlbum(loadLeyendasAlbum(albumUserKey, state.leyendasLeaderboard));
+  }, [albumUserKey, state.leyendasLeaderboard]);
+
+  const realTeammates = useMemo(
+    () =>
+      career
+        ? pickRealTeammates({
+            team: career.team,
+            players: state.players,
+            playerName: career.playerName,
+            count: 3,
+          })
+        : [],
+    [career, state.players]
+  );
+
+  const activeCareerCompletedChallenges = useMemo(
+    () => (career ? evaluateWeeklyChallengesForCareer(career, weekInfo.weekKey) : []),
+    [career, weekInfo.weekKey]
+  );
+
+  const totyFullLineup = useMemo(() => {
+    const sel = career?.lastSemesterCelebration?.totySelection;
+    if (!career || !sel) return [];
+    return buildTotyAnnualLineup({
+      selection: sel,
+      playerName: career.playerName,
+      branch: career.branch,
+      allClubs,
+      realPlayers: state.players,
+    });
+  }, [career, allClubs, state.players]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -474,6 +527,13 @@ export function LeyendasGame({
       momentum: currentCareer.momentum ?? 0,
     });
 
+    const currentTeammates = pickRealTeammates({
+      team: currentCareer.team,
+      players: state.players,
+      playerName: currentCareer.playerName,
+      count: 3,
+    });
+
     if (triggerGauntlet) {
       const gauntlet = buildPlayoffGauntlet({
         year: currentCareer.year,
@@ -487,6 +547,7 @@ export function LeyendasGame({
           getVisualMiniGameScenario(currentCareer, Math.random, prevKind, {
             rivalName,
             speedBump: speedBump + (resolvedInterview?.speedDelta ?? 0),
+            teammates: currentTeammates,
           }),
       });
       setActiveGauntlet(gauntlet);
@@ -499,6 +560,7 @@ export function LeyendasGame({
     const baseMiniGame = getVisualMiniGameScenario(currentCareer, Math.random, lastMiniGameKind, {
       rivalName: resolvedInterview ? currentCareer.rival?.clubName : undefined,
       speedBump: resolvedInterview?.speedDelta ?? 0,
+      teammates: currentTeammates,
     });
     const nextMiniGame: LeyendasMiniGameScenario = resolvedInterview
       ? {
@@ -528,9 +590,19 @@ export function LeyendasGame({
     if (!career) return;
     const focusXp = card.ovrXpDelta ?? legacyOvrDeltaToXp(card.ovrDelta);
     const updated = applyIncrementalOvrXp(career, focusXp);
+    const teammates = pickRealTeammates({
+      team: updated.team,
+      players: state.players,
+      playerName: updated.playerName,
+      count: 3,
+    });
+    const squadOrFanbaseEvent = pickSquadOrFanbaseEvent({
+      career: updated,
+      teammates,
+    });
     setCareer(updated);
     setChosenFocus(card);
-    setActiveEvent(pickSemesterEvent(updated));
+    setActiveEvent(squadOrFanbaseEvent ?? pickSemesterEvent(updated));
     setEventResult(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
@@ -655,11 +727,26 @@ export function LeyendasGame({
       },
       midSemesterImpact: midResolution,
       interviewOutcome,
+      weatherFatigueDelta: activeMiniGame?.weather?.fatigueDelta ?? 0,
+      momentPerfect: outcome.tier === 'PERFECT',
+      wonInterviewMindGame:
+        interviewOutcome?.rivalConfidence === 'INTIMIDADO' ||
+        interviewOutcome?.rivalConfidence === 'EXCESO_CONFIANZA',
       incrementalOvrAlreadyApplied: true,
     });
     if (nextCareer.ovr !== afterMomentOvr.ovr) {
       triggerOvrFeedback(nextCareer.ovr - afterMomentOvr.ovr, 0);
     }
+    const albumRes = recordCareerProgressIntoAlbum({
+      album: userAlbum,
+      career: nextCareer,
+      weekKey: weekInfo.weekKey,
+      score: nextCareer.finished ? calculateCareerLeaderboardScore(nextCareer) : undefined,
+      countAsCompleted: nextCareer.finished,
+    });
+    setUserAlbum(albumRes.nextAlbum);
+    setNewlyCompletedChallenges(albumRes.newlyCompletedChallengeIds);
+    setShowTotyLineupModal(false);
     setCareer(nextCareer);
     setSemPhase('CELEBRATION');
   };
@@ -683,11 +770,25 @@ export function LeyendasGame({
       midSemesterImpact: midResolution,
       gauntletResult: result,
       interviewOutcome,
+      momentPerfect: result.wonChampionship,
+      wonInterviewMindGame:
+        interviewOutcome?.rivalConfidence === 'INTIMIDADO' ||
+        interviewOutcome?.rivalConfidence === 'EXCESO_CONFIANZA',
       incrementalOvrAlreadyApplied: true,
     });
     if (nextCareer.ovr !== afterGauntletOvr.ovr) {
       triggerOvrFeedback(nextCareer.ovr - afterGauntletOvr.ovr, 0);
     }
+    const albumRes = recordCareerProgressIntoAlbum({
+      album: userAlbum,
+      career: nextCareer,
+      weekKey: weekInfo.weekKey,
+      score: nextCareer.finished ? calculateCareerLeaderboardScore(nextCareer) : undefined,
+      countAsCompleted: nextCareer.finished,
+    });
+    setUserAlbum(albumRes.nextAlbum);
+    setNewlyCompletedChallenges(albumRes.newlyCompletedChallengeIds);
+    setShowTotyLineupModal(false);
     setCareer(nextCareer);
     setActiveGauntlet(null);
     setSemPhase('CELEBRATION');
@@ -761,6 +862,12 @@ export function LeyendasGame({
   const handleTransferDecision = (newClub: LeyendasClub | null) => {
     if (!career) return;
     if (newClub) {
+      const matchedOffer = career.pendingTransferOffers.find((o) => o.club.id === newClub.id);
+      const leftOwnCareerClub =
+        career.team.carrera.toLowerCase().trim() === career.career.toLowerCase().trim() &&
+        newClub.carrera.toLowerCase().trim() !== career.career.toLowerCase().trim();
+      const isBetrayal = matchedOffer?.tag === 'TRAICIÓN' || leftOwnCareerClub;
+
       const nextStints = [
         ...career.stints,
         {
@@ -777,6 +884,7 @@ export function LeyendasGame({
         ...career,
         team: newClub,
         stints: nextStints,
+        betrayedOwnCareer: career.betrayedOwnCareer || isBetrayal,
         pendingTransferOffers: [],
         pendingReleaseNotice: null,
         timeline: [
@@ -784,12 +892,16 @@ export function LeyendasGame({
             id: `tl-tr-${career.year}`,
             year: career.year,
             semester: 1,
-            badge: wasReleased ? 'NUEVO COMIENZO' : 'FICHAJE',
-            title: `Nuevo refuerzo de ${newClub.name} (${newClub.div})`,
-            detail: wasReleased
+            badge: isBetrayal ? 'TRAICIÓN' : wasReleased ? 'NUEVO COMIENZO' : 'FICHAJE',
+            title: isBetrayal
+              ? `Traspaso polémico a ${newClub.name} (${newClub.div})`
+              : `Nuevo refuerzo de ${newClub.name} (${newClub.div})`,
+            detail: isBetrayal
+              ? `Dejaste el club de tu carrera para fichar por un rival directo. La barra de ${career.career} no lo olvidará.`
+              : wasReleased
               ? `Firmaste como agente libre para relanzar tu carrera universitaria.`
               : `Cambiaste de camiseta para el nuevo año universitario.`,
-            tone: 'accent',
+            tone: isBetrayal ? 'danger' : 'accent',
           },
           ...career.timeline,
         ],
@@ -803,11 +915,20 @@ export function LeyendasGame({
   const handlePostgradDecision = (accept: boolean) => {
     if (!career || !career.pendingPostgradOption) return;
     if (!accept) {
-      setCareer({
+      const finishedCareer: LeyendasCareerState = {
         ...career,
         pendingPostgradOption: null,
         finished: true,
+      };
+      const albumRes = recordCareerProgressIntoAlbum({
+        album: userAlbum,
+        career: finishedCareer,
+        weekKey: weekInfo.weekKey,
+        score: calculateCareerLeaderboardScore(finishedCareer),
+        countAsCompleted: true,
       });
+      setUserAlbum(albumRes.nextAlbum);
+      setCareer(finishedCareer);
       return;
     }
     const nextStage = career.pendingPostgradOption;
@@ -974,13 +1095,29 @@ export function LeyendasGame({
               </h1>
             </div>
 
-            <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-4 py-3 flex items-center gap-3 self-start lg:self-auto">
-              <Clock className="w-4 h-4 text-[#a5b0ff] shrink-0" />
-              <div className="text-xs">
-                <p className="text-white/45">Top global · {weekInfo.label}</p>
-                <p className="font-medium text-white tabular-nums mt-0.5">
-                  Cierre semanal: {formatWeeklyCountdown(weekInfo.msRemaining)}
-                </p>
+            <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+              <button
+                type="button"
+                onClick={() => setShowAlbumModal(true)}
+                className="rounded-2xl bg-[#111328] hover:bg-[#191d3b] border border-[#707ef9]/35 px-4 py-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+              >
+                <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
+                <div className="text-xs">
+                  <p className="font-medium text-white">Desafíos y Álbum</p>
+                  <p className="text-white/55 tabular-nums mt-0.5">
+                    {userAlbum.totyCards.length} TOTY · {userAlbum.unlockedTraits.length} rasgos
+                  </p>
+                </div>
+              </button>
+
+              <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-4 py-3 flex items-center gap-3">
+                <Clock className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                <div className="text-xs">
+                  <p className="text-white/45">Top global · {weekInfo.label}</p>
+                  <p className="font-medium text-white tabular-nums mt-0.5">
+                    Cierre semanal: {formatWeeklyCountdown(weekInfo.msRemaining)}
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -1270,6 +1407,29 @@ export function LeyendasGame({
                   </div>
                 )}
               </div>
+
+              {/* Active Unlockable Gameplay Traits Strip */}
+              {career.traits && career.traits.length > 0 && (
+                <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-white/45 mr-1">
+                    Rasgos activos:
+                  </span>
+                  {career.traits.map((traitId) => {
+                    const meta = LEYENDAS_TRAIT_CATALOG[traitId];
+                    if (!meta) return null;
+                    return (
+                      <span
+                        key={traitId}
+                        title={`${meta.name}: ${meta.effectSummary}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400/10 border border-amber-400/30 text-[11px] font-medium text-amber-200"
+                      >
+                        <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                        {meta.shortLabel}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* MAIN CAREER STAGE OR FINAL LEGACY SUMMARY */}
@@ -1868,8 +2028,67 @@ export function LeyendasGame({
                         <LeyendasTotyAwardCard
                           selection={career.lastSemesterCelebration.totySelection}
                           playerName={career.playerName}
+                          onOpenFullLineup={() => setShowTotyLineupModal(true)}
                         />
                       )}
+
+                      {/* Newly Unlocked Gameplay Traits Callout */}
+                      {career.lastSemesterCelebration.newlyUnlockedTraits &&
+                        career.lastSemesterCelebration.newlyUnlockedTraits.length > 0 && (
+                          <div className="rounded-2xl border border-amber-400/35 bg-amber-500/[0.08] p-4 space-y-2">
+                            <p className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                              <Sparkles className="w-4 h-4 shrink-0" />
+                              <span>¡Nuevo rasgo de jugador desbloqueado!</span>
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {career.lastSemesterCelebration.newlyUnlockedTraits.map((traitId) => {
+                                const meta = LEYENDAS_TRAIT_CATALOG[traitId];
+                                if (!meta) return null;
+                                return (
+                                  <div
+                                    key={traitId}
+                                    className="rounded-xl bg-black/35 border border-amber-400/20 px-3 py-2"
+                                  >
+                                    <p className="text-xs font-semibold text-white">{meta.name}</p>
+                                    <p className="text-[11px] text-amber-100/80 mt-0.5">
+                                      {meta.effectSummary}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Newly Completed Weekly Challenges Callout */}
+                      {newlyCompletedChallenges.length > 0 && (
+                        <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <p className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>¡Desafío semanal completado!</span>
+                            </p>
+                            <p className="text-xs text-white/80">
+                              {newlyCompletedChallenges
+                                .map((id) => ALL_WEEKLY_CHALLENGES.find((c) => c.id === id)?.title ?? id)
+                                .join(' · ')}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowAlbumModal(true)}
+                            className="px-3.5 py-1.5 rounded-xl bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/35 text-xs font-medium text-emerald-100 cursor-pointer"
+                          >
+                            Ver álbum
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Visual S1 Group Table OR S2 Playoff Knockout Bracket */}
+                      <LeyendasSeasonBoard
+                        groupTable={career.lastSemesterCelebration.groupTable}
+                        playoffBracket={career.lastSemesterCelebration.playoffBracket}
+                      />
 
                       {(career.lastSemesterCelebration.trophiesWon.length > 0 ||
                         career.lastSemesterCelebration.awardsWon.some(
@@ -2231,6 +2450,42 @@ export function LeyendasGame({
                     </div>
                   </div>
 
+                  {/* Socios en cancha (Real Registered Teammates) */}
+                  {realTeammates.length > 0 && (
+                    <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-5 sm:p-6 space-y-3.5">
+                      <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+                        <h4 className="text-base font-medium text-white flex items-center gap-2">
+                          <Users className="w-4 h-4 text-[#a5b0ff]" />
+                          <span>Socios en cancha</span>
+                        </h4>
+                        <span className="text-[11px] text-white/45">{career.team.sigla}</span>
+                      </div>
+                      <div className="space-y-2">
+                        {realTeammates.map((mate) => (
+                          <div
+                            key={mate.name}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-[#111117] border border-white/[0.06] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-white truncate">
+                                {mate.dorsal ? `#${mate.dorsal} ` : ''}
+                                {mate.name}
+                              </p>
+                              <p className="text-[11px] text-white/45 truncate">{mate.posicion}</p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono uppercase tracking-wider shrink-0 ${
+                                mate.isRealPlayer ? 'text-emerald-300' : 'text-white/40'
+                              }`}
+                            >
+                              {mate.isRealPlayer ? 'Plantel UFRO' : 'Compañero'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Bitácora Cronológica */}
                   <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-5 sm:p-6 space-y-4">
                     <h4 className="text-base font-medium text-white border-b border-white/[0.08] pb-3">
@@ -2284,6 +2539,28 @@ export function LeyendasGame({
       {/* Poster PNG Modal */}
       {showPoster && career && (
         <LeyendasPosterModal career={career} onClose={() => setShowPoster(false)} />
+      )}
+
+      {/* Official Gala TOTY Full Formation Modal */}
+      {showTotyLineupModal && career?.lastSemesterCelebration?.totySelection && (
+        <LeyendasTotyLineupModal
+          selection={career.lastSemesterCelebration.totySelection}
+          lineup={totyFullLineup}
+          playerName={career.playerName}
+          onClose={() => setShowTotyLineupModal(false)}
+        />
+      )}
+
+      {/* Weekly Challenges & Account Achievement Album Modal */}
+      {showAlbumModal && (
+        <LeyendasAlbumPanel
+          album={userAlbum}
+          weekKey={weekInfo.weekKey}
+          weekRangeLabel={weekInfo.label}
+          activeCareerCompletedIds={activeCareerCompletedChallenges}
+          mode="modal"
+          onClose={() => setShowAlbumModal(false)}
+        />
       )}
     </div>
   );

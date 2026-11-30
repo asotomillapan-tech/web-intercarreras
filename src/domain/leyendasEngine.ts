@@ -25,12 +25,37 @@ import {
   evaluateTotySelection,
   type LeyendasTotySelection,
 } from './leyendasToty';
+import {
+  evaluateUnlockedTraits,
+  getTraitMiniGameModifiers,
+  LEYENDAS_TRAIT_CATALOG,
+  type LeyendasTraitId,
+} from './leyendasTraits';
+import {
+  pickTemucoMatchCondition,
+  type LeyendasMatchCondition,
+} from './leyendasWeather';
+import {
+  buildSemesterGroupStandings,
+  buildSemesterPlayoffBracket,
+  type LeyendasGroupTableSnapshot,
+  type LeyendasPlayoffBracketSnapshot,
+} from './leyendasBracket';
+import {
+  enrichScenarioContextWithTeammate,
+  type LeyendasTeammateProfile,
+} from './leyendasSquadNarratives';
 
 export * from './leyendasSpecialModes';
 export * from './leyendasFocusCards';
 export * from './leyendasCareerEvents';
 export * from './leyendasInterview';
 export * from './leyendasToty';
+export * from './leyendasTraits';
+export * from './leyendasWeather';
+export * from './leyendasBracket';
+export * from './leyendasSquadNarratives';
+export * from './leyendasChallenges';
 
 export type LeyendasSportKey = 'futbol' | 'basquet' | 'voley';
 export type LeyendasBranch = 'hombre' | 'mujer';
@@ -198,6 +223,8 @@ export interface LeyendasMiniGameScenario {
   sweetSpotWidth: number; // percentage width of PERFECT zone (higher OVR = slightly wider)
   goodZoneWidth: number; // percentage width of GOOD zone
   speedMultiplier: number;
+  weather?: LeyendasMatchCondition;
+  activeTraitNames?: string[];
 }
 
 export interface LeyendasMiniGameOutcome {
@@ -255,6 +282,9 @@ export interface LeyendasCareerState {
   qualifiedForCnuYear?: number | null;
   lastInterviewYear?: number | null;
   currentYearS1IndividualScore?: number | null;
+  traits?: LeyendasTraitId[];
+  perfectMomentsCount?: number;
+  betrayedOwnCareer?: boolean;
   lastEventSummary: string | null;
   lastMomentSummary: string | null;
   lastSemesterCelebration: {
@@ -263,6 +293,9 @@ export interface LeyendasCareerState {
     trophiesWon: LeyendasTrophyRecord[];
     awardsWon: LeyendasAwardRecord[];
     totySelection?: LeyendasTotySelection | null;
+    groupTable?: LeyendasGroupTableSnapshot | null;
+    playoffBracket?: LeyendasPlayoffBracketSnapshot | null;
+    newlyUnlockedTraits?: LeyendasTraitId[];
     promoted?: string;
     relegated?: string;
     seleccionUfro?: string;
@@ -1245,16 +1278,16 @@ export function getVisualMiniGameScenario(
   career: LeyendasCareerState,
   rng: () => number = Math.random,
   lastKind?: LeyendasMiniGameKind | null,
-  overrides?: { rivalName?: string; speedBump?: number }
+  overrides?: {
+    rivalName?: string;
+    speedBump?: number;
+    teammates?: LeyendasTeammateProfile[];
+    isRivalClash?: boolean;
+  }
 ): LeyendasMiniGameScenario {
   const rivalName = overrides?.rivalName ?? career.rival?.clubName ?? 'Clásico Rival UFRO';
   const ovrBonusWidth = Math.max(-3, Math.min(8, Math.round((career.ovr - 70) * 0.3)));
   const injuredPenalty = career.activeInjury ? -3 : 0;
-  const sweetSpotWidth = Math.max(10, Math.min(22, 14 + Math.round(ovrBonusWidth * 0.5) + injuredPenalty));
-  const goodZoneWidth = Math.max(26, Math.min(44, 34 + ovrBonusWidth + injuredPenalty));
-  const speedMultiplier = Number(
-    ((career.semester === 2 ? 1.12 : 1.0) + (overrides?.speedBump ?? 0)).toFixed(2)
-  );
 
   let pool: LeyendasMiniGameKind[];
   if (career.sportKey === 'futbol') {
@@ -1281,6 +1314,58 @@ export function getVisualMiniGameScenario(
   const kind = filteredPool[Math.floor(rng() * filteredPool.length)] ?? pool[0];
   const baseId = `mg-${kind}-${career.year}-${career.semester}-${Math.floor(rng() * 999)}`;
 
+  const weather = pickTemucoMatchCondition({
+    sportKey: career.sportKey,
+    semester: career.semester,
+    traits: career.traits ?? [],
+    rng,
+  });
+  const traitMods = getTraitMiniGameModifiers({
+    traits: career.traits ?? [],
+    kind,
+    semester: career.semester,
+    isRivalClash: overrides?.isRivalClash,
+  });
+
+  const sweetSpotWidth = Math.max(
+    8,
+    Math.min(
+      26,
+      Math.round(
+        14 +
+          ovrBonusWidth * 0.5 +
+          injuredPenalty +
+          weather.sweetSpotDelta +
+          traitMods.sweetSpotBonus
+      )
+    )
+  );
+  const goodZoneWidth = Math.max(
+    22,
+    Math.min(
+      48,
+      Math.round(
+        34 +
+          ovrBonusWidth +
+          injuredPenalty +
+          weather.sweetSpotDelta * 1.2 +
+          traitMods.sweetSpotBonus * 1.4
+      )
+    )
+  );
+  const speedMultiplier = Number(
+    Math.max(
+      0.82,
+      Math.min(
+        1.48,
+        (career.semester === 2 ? 1.12 : 1.0) +
+          (overrides?.speedBump ?? 0) +
+          weather.speedDelta +
+          traitMods.speedDelta
+      )
+    ).toFixed(2)
+  );
+
   const baseMeta = {
     id: baseId,
     kind,
@@ -1290,7 +1375,14 @@ export function getVisualMiniGameScenario(
     sweetSpotWidth,
     goodZoneWidth,
     speedMultiplier,
+    weather,
+    activeTraitNames: traitMods.activeTraitNames,
   };
+
+  const withMate = (ctx: string) =>
+    overrides?.teammates && overrides.teammates.length > 0
+      ? enrichScenarioContextWithTeammate(ctx, overrides.teammates, career.sportKey)
+      : ctx;
 
   switch (kind) {
     case 'penalty_save':
@@ -1299,7 +1391,7 @@ export function getVisualMiniGameScenario(
         title: "Minuto 50' · Atajada de Penal Decisivo",
         subtitle: 'Elige el palo y frena el reflejo en la zona verde para tapar el disparo',
         context: `${career.team.name} defiende la ventaja ante ${rivalName}. Todo el Complejo UFRO contiene la respiración.`,
-        venue: 'Cancha 1 · Complejo Deportivo UFRO',
+        venue: weather.venue,
         actionButtonLabel: 'Lanzarse a Atajar',
         actionChoices: [
           { id: 'LEFT', label: 'Volar Izquierda' },
@@ -1314,7 +1406,7 @@ export function getVisualMiniGameScenario(
         title: 'Achique Mano a Mano · Reflejo Puro',
         subtitle: 'Lee el perfil del delantero rival y sal a achicar justo en el instante perfecto',
         context: `Contragolpe letal de ${rivalName} en el cierre del partido. Solo quedas tú bajo los tres palos de ${career.team.name}.`,
-        venue: 'Cancha 1 · Complejo Deportivo UFRO',
+        venue: weather.venue,
         actionButtonLabel: 'Salir a Achicar',
         actionChoices: [
           { id: 'LEFT', label: 'Cerrar Primer Palo' },
@@ -1328,8 +1420,10 @@ export function getVisualMiniGameScenario(
         ...baseMeta,
         title: 'Tiro Libre al Borde del Área · Barrera Armada',
         subtitle: 'Elige el efecto sobre la barrera y frena el medidor en el punto exacto',
-        context: `Falta peligrosa a 18 metros del arco de ${rivalName}. La barrera de tres jugadores cubre el primer palo.`,
-        venue: 'Cancha 1 · Complejo Deportivo UFRO',
+        context: withMate(
+          `Falta peligrosa a 18 metros del arco de ${rivalName}. La barrera de tres jugadores cubre el primer palo.`
+        ),
+        venue: weather.venue,
         actionButtonLabel: 'Ejecutar Tiro Libre',
         actionChoices: [
           { id: 'LEFT', label: 'Comba Izquierda' },
@@ -2238,6 +2332,9 @@ export function simulateSemesterFull(params: {
   midSemesterImpact?: LeyendasMidSemesterResolution | null;
   gauntletResult?: LeyendasGauntletResult | null;
   interviewOutcome?: LeyendasInterviewOutcome | null;
+  weatherFatigueDelta?: number;
+  momentPerfect?: boolean;
+  wonInterviewMindGame?: boolean;
   incrementalOvrAlreadyApplied?: boolean;
   rng?: () => number;
 }): LeyendasCareerState {
@@ -2246,10 +2343,14 @@ export function simulateSemesterFull(params: {
   const mid = params.midSemesterImpact ?? null;
   const gauntlet = params.gauntletResult ?? null;
   const interview = params.interviewOutcome ?? null;
+  const activeTraits = new Set<LeyendasTraitId>(prev.traits ?? []);
 
-  // Update physical load / injury risk (0..100)
+  // Update physical load / injury risk (0..100), factoring Temuco weather & IRON_LUNGS
   const riskShift =
-    Math.round(params.focusCard.injuryRiskDelta * 100) + (mid?.injuryRiskDelta ?? 0);
+    Math.round(params.focusCard.injuryRiskDelta * 100) +
+    (mid?.injuryRiskDelta ?? 0) +
+    (params.weatherFatigueDelta ?? 0) -
+    (activeTraits.has('IRON_LUNGS') ? 6 : 0);
   const nextInjuryRisk = Math.max(0, Math.min(90, prev.injuryRisk + riskShift));
 
   // Determine injury status for this semester and next
@@ -2304,14 +2405,16 @@ export function simulateSemesterFull(params: {
 
   const scholarshipXp = prev.hasScholarship ? 14 : 0;
   const injuryXp = sufferedInjuryThisSemester && !prev.activeInjury ? -46 : 0;
+  const pressDarlingXp = activeTraits.has('PRESS_DARLING') && interview ? 15 : 0;
+  const captainXpMult = activeTraits.has('LOCKER_ROOM_CAPTAIN') ? 1.08 : 1;
 
   let nextOvr = prev.ovr;
   let nextOvrProgress = prev.ovrProgress ?? 0;
   let appliedDelta = 0;
 
   if (params.incrementalOvrAlreadyApplied) {
-    // Only apply end-of-semester subtle adjustment (scholarship / injury setback)
-    const endXp = scholarshipXp + injuryXp;
+    // Only apply end-of-semester subtle adjustment (scholarship / injury setback / trait bonuses)
+    const endXp = Math.round((scholarshipXp + injuryXp + pressDarlingXp) * captainXpMult);
     const res = applyOvrXpDelta({
       currentOvr: prev.ovr,
       currentProgress: prev.ovrProgress ?? 0,
@@ -2332,7 +2435,8 @@ export function simulateSemesterFull(params: {
     const momentXp = gauntlet
       ? gauntlet.totalXpEarned
       : params.momentDelta.ovrXpDelta ?? legacyOvrDeltaToXp(params.momentDelta.ovrDelta);
-    const totalXp = focusXp + eventXp + midXp + interviewXp + momentXp + scholarshipXp + injuryXp;
+    const rawPositiveXp = focusXp + eventXp + midXp + interviewXp + momentXp + scholarshipXp + pressDarlingXp;
+    const totalXp = Math.round(rawPositiveXp * captainXpMult) + injuryXp;
     const res = applyOvrXpDelta({
       currentOvr: prev.ovr,
       currentProgress: prev.ovrProgress ?? 0,
@@ -2355,6 +2459,7 @@ export function simulateSemesterFull(params: {
   );
   const nextScholarship = evaluateSportsScholarship(nextOvr, nextGpa);
 
+  const captainTeamSynergy = activeTraits.has('LOCKER_ROOM_CAPTAIN') ? 1 : 0;
   const boostedTeam: LeyendasClub = {
     ...prev.team,
     ovr: Math.min(
@@ -2362,7 +2467,8 @@ export function simulateSemesterFull(params: {
       prev.team.ovr +
         (params.focusCard.teamOvrBoost ?? 0) +
         (params.eventDelta.teamOvrBoost ?? 0) +
-        (mid?.teamOvrBoost ?? 0)
+        (mid?.teamOvrBoost ?? 0) +
+        captainTeamSynergy
     ),
   };
 
@@ -2417,6 +2523,9 @@ export function simulateSemesterFull(params: {
   let nextQualifiedForCnuYear = prev.qualifiedForCnuYear ?? null;
   let nextS1IndividualScore = prev.currentYearS1IndividualScore ?? null;
   let totySelection: LeyendasTotySelection | null = null;
+  let groupTable: LeyendasGroupTableSnapshot | null = null;
+  let playoffBracket: LeyendasPlayoffBracketSnapshot | null = null;
+  let wonTitleInLowerDiv = false;
   const nextLastInterviewYear = interview ? prev.year : (prev.lastInterviewYear ?? null);
   let headline = '';
   let subheadline = '';
@@ -2498,11 +2607,16 @@ export function simulateSemesterFull(params: {
     });
   }
 
+  const traitPerfBonus =
+    (prev.semester === 2 && activeTraits.has('PLAYOFF_WALL') ? 2 : 0) +
+    (prev.semester === 2 && activeTraits.has('GIANT_SLAYER') ? 2.5 : 0);
+
   const perfRoll =
     teamStrength +
     (rng() * 20 - 10) +
     (mid?.qualificationBonus ?? 0) +
-    (interview?.perfRollBonus ?? 0) -
+    (interview?.perfRollBonus ?? 0) +
+    traitPerfBonus -
     (sufferedInjuryThisSemester ? 3 : 0);
 
   // Update Momentum streak (-2..+3)
@@ -2541,6 +2655,14 @@ export function simulateSemesterFull(params: {
 
     // S1: Fase de Grupos + Copa por Facultad (ganarla clasifica al Interfacultad S2) + Clasificatorio Zonal CNU
     const qualified = perfRoll >= 74;
+    groupTable = buildSemesterGroupStandings({
+      team: boostedTeam,
+      allClubs: params.allClubs,
+      qualified,
+      perfRoll,
+      year: prev.year,
+      rng,
+    });
     const facLabel = shortFacultadLabel(boostedTeam.facultad || prev.facultad);
     const wonCopaFacultad =
       !sufferedInjuryThisSemester && perfRoll >= 80 && rng() < 0.62;
@@ -2656,6 +2778,29 @@ export function simulateSemesterFull(params: {
         prev.branch === 'hombre' &&
         (boostedTeam.div === '1ª Div' || boostedTeam.div === '2ª Div') &&
         perfRoll < 65;
+
+    const playerStage: 'CAMPEÓN' | 'FINAL' | 'SEMIFINAL' | 'CUARTOS' | 'DESCENSO' =
+      wonIntercarreras
+        ? 'CAMPEÓN'
+        : finalist
+        ? 'FINAL'
+        : thirdPlace
+        ? 'SEMIFINAL'
+        : relegated
+        ? 'DESCENSO'
+        : 'CUARTOS';
+
+    playoffBracket = buildSemesterPlayoffBracket({
+      team: boostedTeam,
+      allClubs: params.allClubs,
+      playerStage,
+      year: prev.year,
+      rng,
+    });
+
+    if (wonIntercarreras && (boostedTeam.div === '2ª Div' || boostedTeam.div === '3ª Div')) {
+      wonTitleInLowerDiv = true;
+    }
 
     if (gauntlet) {
       gauntletBadge = gauntlet.wonChampionship
@@ -2880,6 +3025,10 @@ export function simulateSemesterFull(params: {
 
     // Official Team of the Year (TOTY): purely based on individual performance in ANY position,
     // completely independent of winning the championship or other awards.
+    const totyTraitBonus =
+      (activeTraits.has('PLAYOFF_WALL') ? 3.5 : 0) +
+      (activeTraits.has('TOTY_MAGNET') ? 3 : 0);
+
     const totyResult = evaluateTotySelection({
       year: prev.year,
       sportKey: prev.sportKey,
@@ -2901,6 +3050,7 @@ export function simulateSemesterFull(params: {
       sufferedInjury: sufferedInjuryThisSemester,
       matchesPlayed,
       wonChampionship: wonIntercarreras,
+      traitBonus: totyTraitBonus,
       rng,
     });
 
@@ -2979,7 +3129,16 @@ export function simulateSemesterFull(params: {
   const reachedGraduation = nextSemestersPlayed >= nextTotalSemesters;
   const nextRole = computeRoleFromOvr(nextOvr, finalTeamForNext.ovr, nextSemestersPlayed);
 
-  const updatedBase: LeyendasCareerState = {
+  const nextPerfectMomentsCount =
+    (prev.perfectMomentsCount ?? 0) +
+    (params.momentPerfect || Boolean(gauntlet?.wonChampionship) ? 1 : 0);
+
+  const wonMindGame =
+    Boolean(params.wonInterviewMindGame) ||
+    interview?.rivalConfidence === 'INTIMIDADO' ||
+    interview?.rivalConfidence === 'EXCESO_CONFIANZA';
+
+  const provisionalCareer: LeyendasCareerState = {
     ...prev,
     year: reachedGraduation ? prev.year : nextYear,
     semester: reachedGraduation ? prev.semester : nextSemester,
@@ -3016,12 +3175,51 @@ export function simulateSemesterFull(params: {
     qualifiedForCnuYear: nextQualifiedForCnuYear,
     lastInterviewYear: nextLastInterviewYear,
     currentYearS1IndividualScore: nextS1IndividualScore,
+    perfectMomentsCount: nextPerfectMomentsCount,
+    traits: prev.traits ?? [],
+    pendingLoanOffers,
+    pendingTransferOffers: [],
+    pendingReleaseNotice: null,
+    pendingPostgradOption: null,
+    finished: false,
+  };
+
+  const traitEval = evaluateUnlockedTraits({
+    career: provisionalCareer,
+    perfectMomentsCount: nextPerfectMomentsCount,
+    wonInterviewMindGame: wonMindGame,
+    wonTotyNow: Boolean(totySelection),
+    wonTitleInLowerDiv,
+  });
+
+  if (traitEval.newlyUnlocked.length > 0) {
+    for (const traitId of traitEval.newlyUnlocked) {
+      const meta = LEYENDAS_TRAIT_CATALOG[traitId];
+      newTimeline.unshift({
+        id: `tl-trait-${traitId}-${prev.year}-${prev.semester}`,
+        year: prev.year,
+        semester: prev.semester,
+        badge: 'RASGO',
+        title: `Nuevo Rasgo: ${meta.name}`,
+        detail: `${meta.description} (${meta.effectSummary}).`,
+        tone: 'gold',
+      });
+    }
+  }
+
+  const updatedBase: LeyendasCareerState = {
+    ...provisionalCareer,
+    traits: traitEval.allTraits,
+    timeline: [...newTimeline, ...prev.timeline].slice(0, 45),
     lastSemesterCelebration: {
       headline,
       subheadline,
       trophiesWon,
       awardsWon,
       totySelection,
+      groupTable,
+      playoffBracket,
+      newlyUnlockedTraits: traitEval.newlyUnlocked,
       promoted: promotedLabel,
       relegated: relegatedLabel,
       seleccionUfro: seleccionLabel,
@@ -3031,11 +3229,6 @@ export function simulateSemesterFull(params: {
       ovrChange: appliedDelta,
       gauntletBadge,
     },
-    pendingLoanOffers,
-    pendingTransferOffers: [],
-    pendingReleaseNotice: null,
-    pendingPostgradOption: null,
-    finished: false,
   };
 
   if (reachedGraduation) {

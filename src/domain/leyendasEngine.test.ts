@@ -5,17 +5,23 @@ import {
   buildCareerTryoutList,
   buildLeaderboardEntryFromCareer,
   buildLeyendasTeamsFromTournament,
+  buildSemesterGroupStandings,
+  buildSemesterPlayoffBracket,
+  buildTotyAnnualLineup,
   buildTryoutPool,
   buildWeeklyLeaderboardViews,
   calculateCareerLeaderboardScore,
   computeCreativeLegacyBanner,
   countTotyAwards,
+  createEmptyAlbum,
   createInitialCareerState,
   drawSemesterFocusCards,
   evaluateCoachRenewal,
   evaluateSportsScholarship,
   evaluateTotySelection,
+  evaluateUnlockedTraits,
   evaluateVisualMiniGameOutcome,
+  evaluateWeeklyChallengesForCareer,
   FOCUS_CARD_POOL,
   formatWeeklyCountdown,
   generateMidSemesterDilemma,
@@ -26,13 +32,19 @@ import {
   getChileWeekInfo,
   getMostRelevantClub,
   getPostgradEligibility,
+  getTraitMiniGameModifiers,
   getTrialAcceptanceChance,
   getVisualMiniGameScenario,
+  getWeeklyChallenges,
   inferCareerYears,
   isTotyAwardTitle,
   pickContextualKeyMoment,
+  pickRealTeammates,
   pickSeleccionTournamentForSemester,
   pickSemesterEvent,
+  pickSquadOrFanbaseEvent,
+  pickTemucoMatchCondition,
+  recordCareerProgressIntoAlbum,
   resolveKeyMomentChoice,
   resolveRivalInterview,
   rollSportInjury,
@@ -40,7 +52,7 @@ import {
   simulateSemesterFull,
 } from './leyendasEngine.ts';
 import { UFRO_CAREERS } from '../data/ufroSeed.ts';
-import type { Match, Team } from '../types/tournament.ts';
+import type { Match, Player, Team } from '../types/tournament.ts';
 
 const SAMPLE_TEAMS: Team[] = [
   {
@@ -966,6 +978,339 @@ describe('leyendasEngine', () => {
     const banner = computeCreativeLegacyBanner(careerWith3Toty);
     assert.ok(banner.title.includes('TOTY'), `Expected TOTY legacy banner, got "${banner.title}"`);
   });
+
+  it('builds complete TOTY annual lineups across all 3 sports incorporating real platform players', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const realPlayers = [
+      { id: 'p1', teamId: 'eq-ind-1', nombre: 'Bastián', apellido: 'Mendoza', posicion: 'DEL' },
+      { id: 'p2', teamId: 'eq-ind-1', nombre: 'Felipe', apellido: 'Rojas', posicion: 'MED' },
+      { id: 'p3', teamId: 'eq-ind-2', nombre: 'Diego', apellido: 'Salas', posicion: 'DEF' },
+    ];
+
+    const expectations: Array<{ sportKey: 'futbol' | 'basquet' | 'voley'; pos: string; count: number }> = [
+      { sportKey: 'futbol', pos: 'ARQ', count: 7 },
+      { sportKey: 'basquet', pos: 'BASE', count: 5 },
+      { sportKey: 'voley', pos: 'LIB', count: 7 },
+    ];
+
+    for (const exp of expectations) {
+      const semStats = generateSemesterStats({
+        sportKey: exp.sportKey,
+        pos: exp.pos,
+        ovr: 86,
+        statMult: 1.2,
+        extraBonus: 3,
+        matchesPlayed: 8,
+        rng: () => 0.7,
+      });
+      const sel = evaluateTotySelection({
+        year: 2027,
+        sportKey: exp.sportKey,
+        pos: exp.pos,
+        ovr: 86,
+        divisionLabel: '1ª Div',
+        clubName: 'Industrial FC Real',
+        clubSigla: 'IND',
+        semStats,
+        s1IndividualScore: 86,
+        momentSuccess: true,
+        momentum: 2,
+        focusTier: 'ORO',
+        sufferedInjury: false,
+        matchesPlayed: 8,
+        wonChampionship: true,
+        rng: () => 0.2,
+      });
+      assert.ok(sel);
+
+      const lineup = buildTotyAnnualLineup({
+        selection: sel!,
+        playerName: 'Ignacio Vera',
+        branch: 'hombre',
+        allClubs: clubs,
+        realPlayers,
+      });
+
+      assert.equal(lineup.length, exp.count, `Expected ${exp.count} slots for ${exp.sportKey}`);
+      const playerSlot = lineup.find((s) => s.isPlayer);
+      assert.ok(playerSlot, 'User player must appear in TOTY lineup');
+      assert.equal(playerSlot!.positionCode, exp.pos);
+      if (exp.sportKey === 'futbol') {
+        assert.ok(
+          lineup.some((s) => s.isRealPlatformPlayer && s.playerName === 'Bastián Mendoza'),
+          'Real platform players should populate TOTY lineup slots'
+        );
+      }
+    }
+  });
+
+  it('generates consistent S1 group standings and S2 8-team playoff brackets inside simulateSemesterFull', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const career = createInitialCareerState({
+      playerName: 'Lucas Morales',
+      careerName: 'Ingeniería Civil Industrial',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'DEL',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+    career.ovr = 84;
+
+    const afterS1 = simulateSemesterFull({
+      career,
+      allClubs: clubs,
+      focusCard: FOCUS_CARD_POOL[0],
+      eventDelta: { ovrDelta: 1, gpaDelta: 0.1, statBonus: 1 },
+      momentDelta: { ovrDelta: 1, statBoost: 2, success: true },
+      rng: () => 0.7,
+    });
+
+    const table = afterS1.lastSemesterCelebration?.groupTable;
+    assert.ok(table, 'S1 celebration must include group standings table');
+    assert.equal(table!.rows.length, 6);
+    const playerRow = table!.rows.find((r) => r.isPlayerTeam);
+    assert.ok(playerRow);
+    assert.ok(playerRow!.pos <= 2 && playerRow!.zone === 'PLAYOFFS');
+
+    const afterS2 = simulateSemesterFull({
+      career: { ...afterS1, semester: 2, ovr: 89 },
+      allClubs: clubs,
+      focusCard: FOCUS_CARD_POOL.find((c) => c.tier === 'ORO')!,
+      eventDelta: { ovrDelta: 1, gpaDelta: 0.1, statBonus: 2 },
+      momentDelta: { ovrDelta: 2, statBoost: 3, success: true },
+      momentPerfect: true,
+      rng: () => 0.85,
+    });
+
+    const bracket = afterS2.lastSemesterCelebration?.playoffBracket;
+    assert.ok(bracket, 'S2 celebration must include 8-team playoff bracket');
+    assert.equal(bracket!.quarterfinals.length, 4);
+    assert.equal(bracket!.semifinals.length, 2);
+    assert.ok(bracket!.finalMatch.id.startsWith('fin-'));
+
+    // Direct helper consistency checks
+    const elimTable = buildSemesterGroupStandings({
+      team,
+      allClubs: clubs,
+      qualified: false,
+      perfRoll: 67,
+      year: 2026,
+      rng: () => 0.5,
+    });
+    const elimRow = elimTable.rows.find((r) => r.isPlayerTeam)!;
+    assert.ok(elimRow.pos >= 3, 'Eliminated team must rank 3rd or lower');
+
+    const champBracket = buildSemesterPlayoffBracket({
+      team,
+      allClubs: clubs,
+      playerStage: 'CAMPEÓN',
+      year: 2026,
+      rng: () => 0.5,
+    });
+    assert.equal(champBracket.championName, team.name);
+  });
+
+  it('unlocks gameplay traits organically and applies mini-game & weather modifiers', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const career = createInitialCareerState({
+      playerName: 'Camila Paredes',
+      careerName: 'Medicina',
+      sportKey: 'futbol',
+      branch: 'mujer',
+      pos: 'DEF',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+    career.ovr = 82;
+    career.semestersPlayed = 4;
+    career.injuriesCount = 0;
+    career.clubSemesters = { [team.name]: 4 };
+
+    const traitRes = evaluateUnlockedTraits({
+      career,
+      perfectMomentsCount: 2,
+      wonInterviewMindGame: true,
+      wonTotyNow: true,
+      wonTitleInLowerDiv: false,
+    });
+    assert.ok(traitRes.allTraits.includes('SET_PIECE_SPECIALIST'));
+    assert.ok(traitRes.allTraits.includes('PLAYOFF_WALL'));
+    assert.ok(traitRes.allTraits.includes('LOCKER_ROOM_CAPTAIN'));
+    assert.ok(traitRes.allTraits.includes('TOTY_MAGNET'));
+    assert.ok(traitRes.allTraits.includes('IRON_LUNGS'));
+    assert.ok(traitRes.allTraits.includes('PRESS_DARLING'));
+
+    const mods = getTraitMiniGameModifiers({
+      traits: ['SET_PIECE_SPECIALIST', 'CLUTCH_FINISHER', 'PRESS_DARLING'],
+      kind: 'free_kick',
+      semester: 2,
+      isRivalClash: true,
+    });
+    assert.ok(mods.sweetSpotBonus >= 5.5);
+    assert.ok(mods.speedDelta < 0);
+    assert.equal(mods.activeTraitNames.length, 3);
+
+    // Temuco weather + IRON_LUNGS mitigation
+    const harshRain = pickTemucoMatchCondition({
+      sportKey: 'futbol',
+      semester: 1,
+      traits: [],
+      rng: () => 0.01,
+    });
+    const mitigatedRain = pickTemucoMatchCondition({
+      sportKey: 'futbol',
+      semester: 1,
+      traits: ['IRON_LUNGS'],
+      rng: () => 0.01,
+    });
+    assert.equal(harshRain.kind, 'LLUVIA_TEMUCO');
+    assert.ok(mitigatedRain.speedDelta < harshRain.speedDelta);
+    assert.ok(mitigatedRain.fatigueDelta < harshRain.fatigueDelta);
+
+    // Scenario attaches Temuco weather & active traits
+    const sc = getVisualMiniGameScenario(
+      { ...career, semester: 2, traits: ['CLUTCH_FINISHER', 'IRON_LUNGS'] },
+      () => 0.1
+    );
+    assert.ok(sc.weather && sc.weather.venue.length > 3);
+    assert.ok(sc.activeTraitNames?.includes('Clutch S2'));
+  });
+
+  it('picks real registered teammates and triggers career betrayal & squad synergy events', () => {
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const roster: Player[] = [
+      {
+        id: 'pl-1',
+        teamId: 'eq-ind-1',
+        disciplineId: 'f7-h-1',
+        dorsal: 10,
+        posicion: 'MED',
+        nombre: 'Matías',
+        apellidoPaterno: 'Riquelme',
+        apellidoMaterno: 'Soto',
+        carrera: 'Ingeniería Civil Industrial',
+        facultad: 'Facultad de Ingeniería y Ciencias',
+        rut: '20.111.222-3',
+        numeroMatricula: '202400112',
+        correoInstitucional: 'm.riquelme@ufromail.cl',
+        nivelAcademico: 'Pregrado',
+        fechaNacimiento: '2003-04-12',
+        fotografia: '',
+        esSeleccionadoUfro: false,
+        stats: {
+          partidosJugados: 6,
+          goles: 4,
+          asistencias: 5,
+          tarjetasAmarillas: 0,
+          tarjetasRojas: 0,
+          puntos: 0,
+          rebotes: 0,
+          triples: 0,
+          faltas: 0,
+          aces: 0,
+          bloqueos: 0,
+        },
+      },
+    ];
+
+    const mates = pickRealTeammates({
+      team,
+      players: roster,
+      playerName: 'Ignacio Vera',
+      count: 3,
+    });
+    assert.equal(mates.length, 3);
+    assert.equal(mates[0].name, 'Matías Riquelme');
+    assert.equal(mates[0].isRealPlayer, true);
+
+    const career = createInitialCareerState({
+      playerName: 'Ignacio Vera',
+      careerName: 'Ingeniería Civil Industrial',
+      sportKey: 'futbol',
+      branch: 'hombre',
+      pos: 'DEL',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+
+    const synergyEv = pickSquadOrFanbaseEvent({
+      career,
+      teammates: mates,
+      rng: () => 0.1,
+    });
+    assert.ok(synergyEv && synergyEv.title.includes('Matías Riquelme'));
+
+    const betrayalEv = pickSquadOrFanbaseEvent({
+      career: { ...career, betrayedOwnCareer: true },
+      teammates: mates,
+      rng: () => 0.1,
+    });
+    assert.ok(betrayalEv && betrayalEv.category === 'RIVAL');
+    assert.ok(betrayalEv!.title.toLowerCase().includes('carrera'));
+  });
+
+  it('rotates deterministic weekly challenges and persists TOTY cards, traits and trophies in User Album', () => {
+    const weekA = getWeeklyChallenges('2026-W20');
+    const weekA2 = getWeeklyChallenges('2026-W20');
+    assert.equal(weekA.length, 4);
+    assert.deepEqual(
+      weekA.map((c) => c.id),
+      weekA2.map((c) => c.id),
+      'Same weekKey must produce identical weekly challenges'
+    );
+
+    const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
+    const team = clubs.find((c) => c.realTeamId === 'eq-ind-1')!;
+    const career = createInitialCareerState({
+      playerName: 'Valentina Millapán',
+      careerName: 'Medicina',
+      sportKey: 'futbol',
+      branch: 'mujer',
+      pos: 'DEF',
+      team,
+      allClubs: clubs,
+      rng: () => 0.5,
+    });
+    career.totalSemesters = 14;
+    career.semestersPlayed = 10;
+    career.maxOvr = 89;
+    career.caps = 10;
+    career.climbedFromThirdToFirst = true;
+    career.traits = ['PLAYOFF_WALL', 'TOTY_MAGNET'];
+    career.trophies = [
+      { id: 't1', title: 'Copa Facultad · Medicina', year: 2027, team: team.name },
+      { id: 't2', title: 'Campeón Interfacultad UFRO', year: 2027, team: team.name },
+    ];
+    career.awards = [
+      { id: 'toty-2027', title: 'TOTY 2027 · Defensa', year: 2027 },
+      { id: 'toty-2028', title: 'TOTY 2028 · Defensa', year: 2028 },
+    ];
+
+    const completedIds = evaluateWeeklyChallengesForCareer(career, '2026-W20');
+    assert.ok(completedIds.length >= 2, 'Elite career should satisfy multiple weekly challenges');
+
+    const emptyAlbum = createEmptyAlbum('uid-user-1');
+    const { nextAlbum, newlyCompletedChallengeIds } = recordCareerProgressIntoAlbum({
+      album: emptyAlbum,
+      career,
+      weekKey: '2026-W20',
+      score: 3200,
+      countAsCompleted: true,
+    });
+    assert.equal(nextAlbum.careersCompleted, 1);
+    assert.equal(nextAlbum.bestOvr, 89);
+    assert.equal(nextAlbum.unlockedTraits.length, 2);
+    assert.equal(nextAlbum.unlockedTrophies.length, 2);
+    assert.equal(newlyCompletedChallengeIds.length, completedIds.length);
+  });
 });
+
 
 

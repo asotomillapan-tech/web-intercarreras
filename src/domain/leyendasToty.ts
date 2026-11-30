@@ -249,6 +249,7 @@ export function evaluateTotySelection(params: {
   sufferedInjury: boolean;
   matchesPlayed: number;
   wonChampionship: boolean;
+  traitBonus?: number;
   rng?: () => number;
 }): LeyendasTotySelection | null {
   const rng = params.rng ?? Math.random;
@@ -270,10 +271,11 @@ export function evaluateTotySelection(params: {
     sufferedInjury: params.sufferedInjury,
   });
 
-  const annualScore =
+  const baseAnnualScore =
     typeof params.s1IndividualScore === 'number' && Number.isFinite(params.s1IndividualScore)
       ? params.s1IndividualScore * 0.35 + s2Eval.score * 0.65
       : s2Eval.score;
+  const annualScore = Math.min(100, baseAnnualScore + (params.traitBonus ?? 0));
 
   // Minimum individual standard: standout level (OVR >= 73 and strong annual performance >= 66)
   if (params.ovr < 73 || annualScore < 66) {
@@ -332,4 +334,206 @@ export function evaluateTotySelection(params: {
     narrative,
     awardRecord,
   };
+}
+
+export interface LeyendasTotyLineupSlot {
+  slotId: string;
+  row: number; // 0 = front/attack, 1 = mid, 2 = back/defense, 3 = keeper/libero
+  positionCode: string;
+  positionLabel: string;
+  playerName: string;
+  clubName: string;
+  clubSigla: string;
+  clubEscudo?: string;
+  ovr: number;
+  rating: number;
+  isPlayer: boolean;
+  isRealPlatformPlayer: boolean;
+}
+
+const FORMATION_TEMPLATES: Record<
+  LeyendasSportKey,
+  Array<{ slotId: string; row: number; posCode: string; label: string }>
+> = {
+  futbol: [
+    { slotId: 'del-1', row: 0, posCode: 'DEL', label: 'Delantero' },
+    { slotId: 'del-2', row: 0, posCode: 'DEL', label: 'Delantero' },
+    { slotId: 'med-1', row: 1, posCode: 'MED', label: 'Mediocampista' },
+    { slotId: 'med-2', row: 1, posCode: 'MED', label: 'Mediocampista' },
+    { slotId: 'def-1', row: 2, posCode: 'DEF', label: 'Defensa' },
+    { slotId: 'def-2', row: 2, posCode: 'DEF', label: 'Defensa' },
+    { slotId: 'arq-1', row: 3, posCode: 'ARQ', label: 'Arquero' },
+  ],
+  basquet: [
+    { slotId: 'piv-1', row: 0, posCode: 'PIV', label: 'Pívot' },
+    { slotId: 'ala-1', row: 1, posCode: 'ALA', label: 'Ala-Pívot' },
+    { slotId: 'ala-2', row: 1, posCode: 'ALA', label: 'Alero' },
+    { slotId: 'esc-1', row: 2, posCode: 'ESC', label: 'Escolta' },
+    { slotId: 'base-1', row: 2, posCode: 'BASE', label: 'Base' },
+  ],
+  voley: [
+    { slotId: 'pun-1', row: 0, posCode: 'PUN', label: 'Punta' },
+    { slotId: 'cen-1', row: 0, posCode: 'CEN', label: 'Central' },
+    { slotId: 'pun-2', row: 0, posCode: 'PUN', label: 'Opuesto' },
+    { slotId: 'arm-1', row: 1, posCode: 'ARM', label: 'Armador' },
+    { slotId: 'cen-2', row: 1, posCode: 'CEN', label: 'Central' },
+    { slotId: 'pun-3', row: 1, posCode: 'PUN', label: 'Punta' },
+    { slotId: 'lib-1', row: 2, posCode: 'LIB', label: 'Líbero' },
+  ],
+};
+
+const FALLBACK_STARS_MALE = [
+  'Benjamín Paredes',
+  'Matías Valdivia',
+  'Lucas Morales',
+  'Nicolás Sepúlveda',
+  'Joaquín Fuentealba',
+  'Martín Huenchuleo',
+  'Ignacio Riffo',
+  'Gabriel Salgado',
+];
+
+const FALLBACK_STARS_FEMALE = [
+  'Valentina Millapán',
+  'Sofía Contreras',
+  'Antonia Figueroa',
+  'Camila Sepúlveda',
+  'Catalina Riquelme',
+  'Javiera Alarcón',
+  'Martina Sanhueza',
+  'Florencia Carrasco',
+];
+
+/**
+ * Builds the complete official Team of the Year (TOTY) starting lineup for the player's
+ * sport & year, placing the player in their exact position alongside real platform players.
+ */
+export function buildTotyAnnualLineup(params: {
+  selection: LeyendasTotySelection;
+  playerName: string;
+  branch: 'hombre' | 'mujer';
+  allClubs: Array<{
+    id: string;
+    realTeamId?: string;
+    name: string;
+    sigla: string;
+    escudo?: string;
+    sportKey: LeyendasSportKey;
+    branch: 'hombre' | 'mujer';
+    ovr: number;
+  }>;
+  realPlayers: Array<{
+    id: string;
+    teamId: string;
+    nombre: string;
+    apellidoPaterno?: string;
+    apellido?: string;
+    posicion?: string;
+  }>;
+}): LeyendasTotyLineupSlot[] {
+  const { selection, playerName, branch, allClubs, realPlayers } = params;
+  const template = FORMATION_TEMPLATES[selection.sportKey];
+
+  const matchingClubs = allClubs
+    .filter((c) => c.sportKey === selection.sportKey && c.branch === branch)
+    .sort((a, b) => b.ovr - a.ovr);
+  const clubByRealId = new Map(
+    matchingClubs.filter((c) => c.realTeamId).map((c) => [c.realTeamId!, c])
+  );
+
+  // Find which slot receives the user's player
+  let playerSlotIdx = template.findIndex((t) => t.posCode === selection.positionCode);
+  if (playerSlotIdx === -1) playerSlotIdx = 0;
+
+  const selfNorm = playerName.trim().toLowerCase();
+  const realCandidates = realPlayers
+    .filter((p) => {
+      const club = clubByRealId.get(p.teamId);
+      const surname = p.apellidoPaterno ?? p.apellido ?? '';
+      const full = `${p.nombre} ${surname}`.trim().toLowerCase();
+      return Boolean(club) && full.length > 2 && full !== selfNorm;
+    })
+    .map((p) => {
+      const surname = p.apellidoPaterno ?? p.apellido ?? '';
+      return {
+        name: `${p.nombre} ${surname}`.trim(),
+        club: clubByRealId.get(p.teamId)!,
+        pos: (p.posicion ?? '').toUpperCase(),
+      };
+    });
+
+  const usedNames = new Set<string>([selfNorm]);
+  const fallbackNames = branch === 'mujer' ? FALLBACK_STARS_FEMALE : FALLBACK_STARS_MALE;
+  let fallbackIdx = 0;
+  let clubCursor = 0;
+
+  return template.map((slot, idx) => {
+    if (idx === playerSlotIdx) {
+      return {
+        slotId: slot.slotId,
+        row: slot.row,
+        positionCode: selection.positionCode,
+        positionLabel: selection.positionLabel,
+        playerName,
+        clubName: selection.clubName,
+        clubSigla: selection.clubSigla,
+        clubEscudo: selection.clubEscudo,
+        ovr: selection.playerOvr,
+        rating: selection.individualRating,
+        isPlayer: true,
+        isRealPlatformPlayer: false,
+      };
+    }
+
+    // Prefer a real platform player who matches this position or any real club star
+    const realMatch =
+      realCandidates.find(
+        (c) => !usedNames.has(c.name.toLowerCase()) && c.pos.includes(slot.posCode)
+      ) ?? realCandidates.find((c) => !usedNames.has(c.name.toLowerCase()));
+
+    if (realMatch) {
+      usedNames.add(realMatch.name.toLowerCase());
+      const starOvr = Math.max(76, Math.min(93, realMatch.club.ovr + 4));
+      return {
+        slotId: slot.slotId,
+        row: slot.row,
+        positionCode: slot.posCode,
+        positionLabel: slot.label,
+        playerName: realMatch.name,
+        clubName: realMatch.club.name,
+        clubSigla: realMatch.club.sigla,
+        clubEscudo: realMatch.club.escudo,
+        ovr: starOvr,
+        rating: Number((8.1 + ((idx * 3) % 9) * 0.1).toFixed(1)),
+        isPlayer: false,
+        isRealPlatformPlayer: true,
+      };
+    }
+
+    // Fallback to top campus clubs with authentic UFRO student names
+    let name = fallbackNames[fallbackIdx % fallbackNames.length];
+    while (usedNames.has(name.toLowerCase()) && fallbackIdx < fallbackNames.length * 2) {
+      fallbackIdx += 1;
+      name = fallbackNames[fallbackIdx % fallbackNames.length];
+    }
+    fallbackIdx += 1;
+    usedNames.add(name.toLowerCase());
+
+    const club = matchingClubs[clubCursor % Math.max(1, matchingClubs.length)];
+    clubCursor += 1;
+    return {
+      slotId: slot.slotId,
+      row: slot.row,
+      positionCode: slot.posCode,
+      positionLabel: slot.label,
+      playerName: name,
+      clubName: club?.name ?? 'Selección Campus UFRO',
+      clubSigla: club?.sigla ?? 'UFRO',
+      clubEscudo: club?.escudo,
+      ovr: Math.max(78, Math.min(91, (club?.ovr ?? 78) + 4)),
+      rating: Number((8.2 + ((idx * 2) % 8) * 0.1).toFixed(1)),
+      isPlayer: false,
+      isRealPlatformPlayer: false,
+    };
+  });
 }

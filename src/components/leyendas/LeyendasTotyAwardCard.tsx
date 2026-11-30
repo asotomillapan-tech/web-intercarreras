@@ -10,6 +10,7 @@ import {
 interface LeyendasTotyAwardCardProps {
   selection: LeyendasTotySelection;
   playerName: string;
+  onOpenFullLineup?: () => void;
 }
 
 /**
@@ -19,6 +20,7 @@ interface LeyendasTotyAwardCardProps {
 export function LeyendasTotyAwardCard({
   selection,
   playerName,
+  onOpenFullLineup,
 }: LeyendasTotyAwardCardProps) {
   return (
     <div
@@ -80,6 +82,19 @@ export function LeyendasTotyAwardCard({
                 <TotyCrestBadge className="h-4 w-auto shrink-0" />
                 <span>Mérito individual puro · Elegido en los TOTYs sin necesidad de ganar el campeonato</span>
               </p>
+            )}
+
+            {onOpenFullLineup && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onOpenFullLineup}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-[#071130] hover:bg-[#e5f1ff] text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                >
+                  <TotyCrestBadge className="h-4 w-auto" />
+                  <span>Ver formación completa TOTY</span>
+                </button>
+              </div>
             )}
           </div>
 
