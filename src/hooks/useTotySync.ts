@@ -9,7 +9,10 @@ import {
 } from 'react';
 import type { NavSection } from '../domain/navigationRoutes';
 import { isAdminOrModerator } from '../domain/rbacEngine';
-import { mergeLazyPlayersPreservingPii } from '../domain/readOptimizationEngine';
+import {
+  mergeLazyPlayersPreservingPii,
+  reconcileAuthoritativePlayersPreservingPii,
+} from '../domain/readOptimizationEngine';
 import {
   enqueueTotyBallotItem,
   mergeTotyBallotsIntoState,
@@ -292,7 +295,7 @@ export function useTotySync({
           if (cancelled) return;
           setState((prev) => ({
             ...prev,
-            players: mergeLazyPlayersPreservingPii(prev.players, allPlayers),
+            players: reconcileAuthoritativePlayersPreservingPii(prev.players, allPlayers),
           }));
           onPlayersStreamHealthy();
         })

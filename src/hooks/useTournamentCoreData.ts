@@ -16,6 +16,7 @@ import {
   mergeLazyPlayersPreservingPii,
   PLAYERS_PREVIEW_LIMIT,
   PUBLIC_CORE_CACHE_TTL_MS,
+  reconcileAuthoritativePlayersPreservingPii,
   SECTION_CACHE_TTL_MS,
   TEAM_ROSTER_CACHE_TTL_MS,
 } from '../domain/readOptimizationEngine';
@@ -39,6 +40,7 @@ import {
 } from '../domain/syncHealthEngine';
 import { mergeTotyBallotsIntoState } from '../domain/totyBatchQueue';
 import {
+  fetchAllPublicPlayers,
   fetchApprovedTransfersBounded,
   fetchCorePublicTournamentSnapshot,
   fetchPlayersByTeam,
@@ -340,7 +342,8 @@ export function useTournamentCoreData({
     if (
       realtimeRetryNonce === 0 &&
       initialBoot.hasCachedSnapshot &&
-      isCacheTimestampFresh(initialBoot.cachedAtMs, Date.now(), PUBLIC_CORE_CACHE_TTL_MS)
+      isCacheTimestampFresh(initialBoot.cachedAtMs, Date.now(), PUBLIC_CORE_CACHE_TTL_MS) &&
+      (initialBoot.state.players?.length ?? 0) > 0
     ) {
       markAllCoreReady();
       return;
@@ -349,6 +352,21 @@ export function useTournamentCoreData({
     const timeoutId = window.setTimeout(() => {
       setInitialSyncTimedOut(true);
     }, 10_000);
+
+    const publicPlayersPromise = fetchAllPublicPlayers()
+      .then((publicPlayers) => {
+        if (cancelled) return;
+        setState((prev) => ({
+          ...prev,
+          players: reconcileAuthoritativePlayersPreservingPii(prev.players, publicPlayers),
+        }));
+        setSyncHealthState((prev) => markSyncStreamHealthy(prev, 'players'));
+        lazyFetchedAtRef.current['playersPreview'] = Date.now();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        reportCloudError('Cargando padrón público de jugadores', err, 'players');
+      });
 
     fetchCorePublicTournamentSnapshot()
       .then((core) => {
@@ -377,6 +395,7 @@ export function useTournamentCoreData({
           teams: core.teams ?? prev.teams,
           matches: core.matches ?? prev.matches,
         }));
+        void publicPlayersPromise;
 
         if (core.settledStreams.length > 0) {
           setSyncHealthState((prev) =>
@@ -468,7 +487,14 @@ export function useTournamentCoreData({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [realtimeRetryNonce, initialBoot.hasCachedSnapshot, initialBoot.cachedAtMs, setState]);
+  }, [
+    realtimeRetryNonce,
+    initialBoot.hasCachedSnapshot,
+    initialBoot.cachedAtMs,
+    initialBoot.state.players,
+    reportCloudError,
+    setState,
+  ]);
 
   // 2. Section-scoped lazy data loaders (+ direct /noticias/:id hydration)
   useEffect(() => {

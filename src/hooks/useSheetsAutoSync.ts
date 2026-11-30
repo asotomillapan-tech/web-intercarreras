@@ -30,6 +30,13 @@ import type {
   TournamentState,
 } from '../types/tournament';
 
+export interface SheetApplyReport {
+  teamsSaved: number;
+  playersSaved: number;
+  matchesSaved: number;
+  playersSkippedByServer: number;
+}
+
 function resolveMasterKeyForDiscipline(disciplineId: DisciplineId): MasterSheetKey {
   if (disciplineId.startsWith('f7-h')) return 'futbol_hombres';
   if (disciplineId === 'f7-m') return 'futbol_mujeres';
@@ -88,8 +95,13 @@ export function useSheetsAutoSync({
   }, []);
 
   const handleApplySheetImports = useCallback(
-    async (imports: SheetImportDelta, onProgress?: (label: string) => void) => {
-      if (!currentUser || !hasAnySheetImports(imports)) return;
+    async (
+      imports: SheetImportDelta,
+      onProgress?: (label: string) => void
+    ): Promise<SheetApplyReport> => {
+      if (!currentUser || !hasAnySheetImports(imports)) {
+        return { teamsSaved: 0, playersSaved: 0, matchesSaved: 0, playersSkippedByServer: 0 };
+      }
 
       const allTeams = [
         ...imports.teamsToCreate.map((t) => ({
@@ -101,26 +113,35 @@ export function useSheetsAutoSync({
       const allPlayers = [...imports.playersToCreate, ...imports.playersToUpdate];
       const allMatches = [...imports.matchesToCreate, ...imports.matchesToUpdate];
 
+      let teamsSaved = 0;
+      let playersSaved = 0;
+      let matchesSaved = 0;
+      let playersSkippedByServer = 0;
+
       try {
         if (allTeams.length > 0) {
-          onProgress?.(`Guardando equipos: 0/${allTeams.length}...`);
-          await saveFirestoreTeamsBatch(allTeams, (done, total) => {
-            onProgress?.(`Guardando equipos: ${done}/${total}...`);
+          onProgress?.(`Guardando equipos en BD: 0/${allTeams.length}...`);
+          const res = await saveFirestoreTeamsBatch(allTeams, (done, total) => {
+            onProgress?.(`Guardando equipos en BD: ${done}/${total}...`);
           });
+          teamsSaved = res.savedCount;
         }
 
         if (allPlayers.length > 0) {
-          onProgress?.(`Guardando jugadores: 0/${allPlayers.length}...`);
-          await saveFirestorePlayersBatch(allPlayers, (done, total) => {
-            onProgress?.(`Guardando jugadores: ${done}/${total}...`);
+          onProgress?.(`Guardando jugadores en BD: 0/${allPlayers.length}...`);
+          const res = await saveFirestorePlayersBatch(allPlayers, (done, total) => {
+            onProgress?.(`Guardando jugadores en BD: ${done}/${total}...`);
           });
+          playersSaved = res.savedCount;
+          playersSkippedByServer = res.skippedCount;
         }
 
         if (allMatches.length > 0) {
-          onProgress?.(`Guardando partidos: 0/${allMatches.length}...`);
-          await saveFirestoreMatchesBatch(allMatches, (done, total) => {
-            onProgress?.(`Guardando partidos: ${done}/${total}...`);
+          onProgress?.(`Guardando partidos en BD: 0/${allMatches.length}...`);
+          const res = await saveFirestoreMatchesBatch(allMatches, (done, total) => {
+            onProgress?.(`Guardando partidos en BD: ${done}/${total}...`);
           });
+          matchesSaved = res.savedCount;
         }
 
         if (imports.configsToUpdate.length > 0) {
@@ -153,6 +174,8 @@ export function useSheetsAutoSync({
             configs: nextConfigs,
           };
         });
+
+        return { teamsSaved, playersSaved, matchesSaved, playersSkippedByServer };
       } catch (err) {
         reportCloudError(
           'Error aplicando cambios importados desde Google Sheets a la base de datos',

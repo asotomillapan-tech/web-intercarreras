@@ -9,6 +9,7 @@ import {
   getLazyCollectionsForSection,
   isCacheTimestampFresh,
   mergeLazyPlayersPreservingPii,
+  reconcileAuthoritativePlayersPreservingPii,
   slicePlayersForDirectoryView,
 } from './readOptimizationEngine';
 
@@ -176,4 +177,36 @@ test('filterTeamsForQuickSelect returns curated preview by default and matches t
   const byDisc = filterTeamsForQuickSelect(teams, { query: '', disciplineFilter: 'basquet-h' });
   assert.ok(byDisc.teams.every((t) => t.disciplineId === 'basquet-h'));
   assert.equal(byDisc.isFiltered, true);
+});
+
+test('reconcileAuthoritativePlayersPreservingPii drops ghost cached players and preserves authorized PII for real DB players', () => {
+  const prevCached: Player[] = [
+    makePlayer('p-real', 't1', {
+      rut: '20.111.222-3',
+      correoInstitucional: 'real@ufromail.cl',
+    }),
+    makePlayer('p-ghost', 't1', {
+      nombre: 'FantasmaCache',
+    }),
+  ];
+
+  const authoritativeFromDb: Player[] = [
+    makePlayer('p-real', 't1', {
+      nombre: 'NombreActualizado',
+      rut: '',
+      correoInstitucional: '',
+    }),
+    makePlayer('p-new', 't2', {
+      nombre: 'NuevoDB',
+    }),
+  ];
+
+  const reconciled = reconcileAuthoritativePlayersPreservingPii(prevCached, authoritativeFromDb);
+  assert.equal(reconciled.length, 2);
+  assert.ok(!reconciled.some((p) => p.id === 'p-ghost'), 'Ghost player must be removed');
+  const real = reconciled.find((p) => p.id === 'p-real');
+  assert.ok(real);
+  assert.equal(real.nombre, 'NombreActualizado');
+  assert.equal(real.rut, '20.111.222-3');
+  assert.equal(real.correoInstitucional, 'real@ufromail.cl');
 });

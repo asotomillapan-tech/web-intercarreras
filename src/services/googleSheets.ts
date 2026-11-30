@@ -454,7 +454,7 @@ export async function pullChangesFromMasterSheet(
   masterKey: MasterSheetKey,
   spreadsheetId: string,
   state: TournamentState,
-  options?: { ignoreBaseline?: boolean }
+  options?: { ignoreBaseline?: boolean; forceUpsertAll?: boolean }
 ): Promise<SheetSyncSummary> {
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const metaGroup = MASTER_SHEET_GROUP_MAP[masterKey];
@@ -466,17 +466,19 @@ export async function pullChangesFromMasterSheet(
     info.existingTabs,
     true
   );
-  if (options?.ignoreBaseline) {
+  const shouldIgnoreBaseline = Boolean(options?.ignoreBaseline || options?.forceUpsertAll);
+  if (shouldIgnoreBaseline) {
     clearSyncBaseline(cleanId);
   }
-  const baselineTabs = options?.ignoreBaseline ? undefined : loadSyncBaseline(cleanId);
+  const baselineTabs = shouldIgnoreBaseline ? undefined : loadSyncBaseline(cleanId);
 
   const merged = mergeTournamentWithSheets({
     webState: state,
     sheetTabs,
     baselineTabs,
     disciplineFilter: metaGroup.disciplineIds,
-    ignoreBaseline: options?.ignoreBaseline,
+    ignoreBaseline: shouldIgnoreBaseline,
+    forceUpsertAll: options?.forceUpsertAll,
   });
 
   return {
@@ -746,6 +748,58 @@ export async function syncMultipleMasterSheets(
         });
       }
     });
+  }
+
+  return { succeeded, failed };
+}
+
+/**
+ * Reads all configured Master Spreadsheets (read-only on Sheets) and prepares full
+ * unconditional upserts so every valid team, player, and match is published directly
+ * to the shared Turso database for all devices.
+ */
+export async function exportMultipleMasterSheetsToDb(
+  accessToken: string,
+  state: TournamentState,
+  onlyKeys?: MasterSheetKey[],
+  onProgress?: (label: string) => void
+): Promise<{
+  succeeded: SheetSyncSummary[];
+  failed: Array<{ masterKey: MasterSheetKey; label: string; error: string }>;
+}> {
+  const configured = getConfiguredMasterEntries(state.masterSheets);
+  const defaultTargets =
+    configured.some((e) => e.key !== 'consolidado')
+      ? configured.filter((e) => e.key !== 'consolidado')
+      : configured;
+  const targets = onlyKeys
+    ? configured.filter((entry) => onlyKeys.includes(entry.key))
+    : defaultTargets;
+
+  const succeeded: SheetSyncSummary[] = [];
+  const failed: Array<{ masterKey: MasterSheetKey; label: string; error: string }> = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
+    onProgress?.(
+      `Leyendo ${target.meta.shortLabel} (${i + 1}/${targets.length}) desde Google Sheets...`
+    );
+    try {
+      const summary = await pullChangesFromMasterSheet(
+        accessToken,
+        target.key,
+        target.spreadsheetId,
+        state,
+        { ignoreBaseline: true, forceUpsertAll: true }
+      );
+      succeeded.push(summary);
+    } catch (err) {
+      failed.push({
+        masterKey: target.key,
+        label: target.meta.label,
+        error: err instanceof Error ? err.message : 'Error leyendo planilla.',
+      });
+    }
   }
 
   return { succeeded, failed };

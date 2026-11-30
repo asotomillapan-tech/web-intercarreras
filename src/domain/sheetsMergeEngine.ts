@@ -779,8 +779,10 @@ export function mergeTournamentWithSheets(params: {
   disciplineFilter?: DisciplineId[];
   deletedIds?: DeletedEntityIds;
   ignoreBaseline?: boolean;
+  forceUpsertAll?: boolean;
 }): BidirectionalMergeResult {
-  const { webState, sheetTabs, disciplineFilter, deletedIds, ignoreBaseline } = params;
+  const { webState, sheetTabs, disciplineFilter, deletedIds, forceUpsertAll } = params;
+  const ignoreBaseline = Boolean(params.ignoreBaseline || forceUpsertAll);
   const baselineTabs = ignoreBaseline ? undefined : params.baselineTabs;
   const allowedSet = disciplineFilter ? new Set<DisciplineId>(disciplineFilter) : null;
   const inScope = (d: DisciplineId) => !allowedSet || allowedSet.has(d);
@@ -1106,7 +1108,7 @@ export function mergeTournamentWithSheets(params: {
 
       allTeamsEffective.set(mergedTeam.id, mergedTeam);
 
-      if (anyFromSheet) {
+      if (anyFromSheet || forceUpsertAll) {
         imports.teamsToUpdate.push(mergedTeam);
         stats.pulledUpdatedTeams++;
       }
@@ -1436,7 +1438,7 @@ export function mergeTournamentWithSheets(params: {
         acesRes.fromSheet ||
         bloqRes.fromSheet;
 
-      if (anyFromSheet) {
+      if (anyFromSheet || forceUpsertAll) {
         imports.playersToUpdate.push(mergedPlayer);
         stats.pulledUpdatedPlayers++;
       }
@@ -1788,7 +1790,7 @@ export function mergeTournamentWithSheets(params: {
         (awayTeamRes.fromSheet && Boolean(resolvedAwayTeam)) ||
         statusRes.fromSheet;
 
-      if (anyFromSheet) {
+      if (anyFromSheet || forceUpsertAll) {
         imports.matchesToUpdate.push(mergedMatch);
         stats.pulledUpdatedMatches++;
       }

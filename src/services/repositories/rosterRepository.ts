@@ -68,6 +68,12 @@ export async function fetchPlayersPreview(
   return res.players ?? [];
 }
 
+export async function fetchAllPublicPlayers(disciplineId?: DisciplineId): Promise<Player[]> {
+  const qs = disciplineId ? `?disciplineId=${encodeURIComponent(disciplineId)}` : '';
+  const res = await tursoRequest<{ players: Player[] }>(`/players/public${qs}`);
+  return res.players ?? [];
+}
+
 export async function fetchPlayersByTeam(
   teamId: string,
   disciplineId?: DisciplineId

@@ -8,13 +8,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Link2,
   Plus,
   RefreshCw,
-  RotateCcw,
   SearchCheck,
   ShieldCheck,
   Zap,
@@ -31,7 +31,10 @@ import {
   signInWithGoogleSheets,
   signOutGoogle,
 } from '../services/firebaseAuth';
-import { fetchAllPlayersForAdmin } from '../services/firestoreService';
+import {
+  fetchAllPlayersForAdmin,
+  fetchCorePublicTournamentSnapshot,
+} from '../services/firestoreService';
 import {
   MASTER_SHEET_GROUPS,
   MASTER_SHEET_GROUP_MAP,
@@ -41,6 +44,7 @@ import {
   commitSyncBaseline,
   createMasterGoogleSheetForGroup,
   downloadTemplateCsv,
+  exportMultipleMasterSheetsToDb,
   extractSpreadsheetId,
   getConfiguredMasterEntries,
   inspectSpreadsheetMetadata,
@@ -80,13 +84,14 @@ interface MasterSheetsPanelProps {
   onApplySheetImports: (
     imports: SheetImportDelta,
     onProgress?: (label: string) => void
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onMarkSynced: (spreadsheetId: string) => void;
 }
 
 type PendingConfirmAction =
   | { type: 'sync-one'; masterKey: MasterSheetKey; spreadsheetId: string }
   | { type: 'force-reimport'; masterKey: MasterSheetKey; spreadsheetId: string }
+  | { type: 'export-all-to-db' }
   | { type: 'sync-all' }
   | { type: 'create-one'; masterKey: MasterSheetKey }
   | { type: 'enable-autosync' };
@@ -262,18 +267,19 @@ export function MasterSheetsPanel({
   };
 
   const buildFreshSyncState = async (): Promise<TournamentState> => {
-    setImportProgress('Cargando plantel actual desde la base de datos...');
-    try {
-      const allPlayers = await fetchAllPlayersForAdmin();
-      if (allPlayers.length > 0) {
-        const mergedMap = new Map(state.players.map((p) => [p.id, p]));
-        allPlayers.forEach((p) => mergedMap.set(p.id, p));
-        return { ...state, players: Array.from(mergedMap.values()) };
-      }
-    } catch {
-      // Fall back to current in-memory state if admin roster fetch is unavailable
-    }
-    return state;
+    setImportProgress('Consultando estado real de la base de datos...');
+    const [allPlayers, coreSnap] = await Promise.all([
+      fetchAllPlayersForAdmin(),
+      fetchCorePublicTournamentSnapshot(),
+    ]);
+    // IMPORTANT: Never merge stale localStorage `state.players` back into DB truth!
+    // Using strictly what exists in Turso guarantees missing players are always detected & saved.
+    return {
+      ...state,
+      teams: coreSnap.teams && coreSnap.teams.length > 0 ? coreSnap.teams : state.teams,
+      matches: coreSnap.matches && coreSnap.matches.length > 0 ? coreSnap.matches : state.matches,
+      players: allPlayers,
+    };
   };
 
   const handlePullFromMaster = async (
@@ -337,14 +343,23 @@ export function MasterSheetsPanel({
   };
 
   const applySummaryImports = async (summaries: SheetSyncSummary[]) => {
+    let totalTeamsSaved = 0;
+    let totalPlayersSaved = 0;
+    let totalMatchesSaved = 0;
     for (const s of summaries) {
       if (hasAnySheetImports(s.imports)) {
-        await onApplySheetImports(s.imports, (msg) =>
+        const report = (await onApplySheetImports(s.imports, (msg) =>
           setImportProgress(`${s.masterLabel || 'Master'}: ${msg}`)
-        );
+        )) as
+          | { teamsSaved?: number; playersSaved?: number; matchesSaved?: number }
+          | undefined;
+        totalTeamsSaved += report?.teamsSaved ?? 0;
+        totalPlayersSaved += report?.playersSaved ?? 0;
+        totalMatchesSaved += report?.matchesSaved ?? 0;
       }
       commitSyncBaseline(s.spreadsheetId, s.pendingBaselineTabs);
     }
+    return { totalTeamsSaved, totalPlayersSaved, totalMatchesSaved };
   };
 
   const executeConfirmedAction = async () => {
@@ -361,13 +376,37 @@ export function MasterSheetsPanel({
     try {
       const freshState = await buildFreshSyncState();
 
-      if (confirmAction.type === 'force-reimport') {
+      if (confirmAction.type === 'export-all-to-db') {
+        const { succeeded, failed } = await exportMultipleMasterSheetsToDb(
+          googleToken,
+          freshState,
+          undefined,
+          (msg) => setImportProgress(msg)
+        );
+        const saved = await applySummaryImports(succeeded);
+        setSyncResults(succeeded);
+        if (succeeded.length > 0) {
+          onMarkSynced(succeeded[0].spreadsheetId);
+          onClearPendingSyncKeys(
+            succeeded.map((s) => s.masterKey).filter((k): k is MasterSheetKey => Boolean(k))
+          );
+        }
+        if (failed.length > 0) {
+          setSyncError(
+            `Error exportando a BD: ${failed.map((f) => `${f.label}: ${f.error}`).join(' | ')}`
+          );
+        } else {
+          setSavedToast(
+            `Publicado en Base de Datos (${succeeded.length} planillas): ${saved.totalPlayersSaved} jugadores · ${saved.totalTeamsSaved} equipos · ${saved.totalMatchesSaved} partidos disponibles para todos los dispositivos.`
+          );
+        }
+      } else if (confirmAction.type === 'force-reimport') {
         const cleanId = extractSpreadsheetId(confirmAction.spreadsheetId);
         if (cleanId && state.masterSheets[confirmAction.masterKey] !== cleanId) {
           await onSaveMasterSheets({ ...state.masterSheets, [confirmAction.masterKey]: cleanId });
         }
         setImportProgress(
-          `Re-importando ${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel} sin caché...`
+          `Exportando ${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel} hacia la Base de Datos...`
         );
         clearSyncBaseline(cleanId);
         const summary = await pullChangesFromMasterSheet(
@@ -375,16 +414,13 @@ export function MasterSheetsPanel({
           confirmAction.masterKey,
           cleanId,
           freshState,
-          { ignoreBaseline: true }
+          { ignoreBaseline: true, forceUpsertAll: true }
         );
-        await applySummaryImports([summary]);
+        const saved = await applySummaryImports([summary]);
         setSyncResults([summary]);
         onMarkSynced(summary.spreadsheetId);
         setSavedToast(
-          `Re-importación completa (${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel}): ${formatMergeStatsLine(
-            summary.mergeStats,
-            'pull'
-          )}`
+          `Exportado a Base de Datos (${MASTER_SHEET_GROUP_MAP[confirmAction.masterKey].shortLabel}): ${saved.totalPlayersSaved} jugadores · ${saved.totalTeamsSaved} equipos guardados para todos los dispositivos.`
         );
       } else if (confirmAction.type === 'enable-autosync') {
         await onSaveMasterSheets(state.masterSheets, true);
@@ -518,16 +554,29 @@ export function MasterSheetsPanel({
       };
     }
 
+    if (confirmAction.type === 'export-all-to-db') {
+      const exportTargets = configuredMasters.some((m) => m.key !== 'consolidado')
+        ? configuredMasters.filter((m) => m.key !== 'consolidado')
+        : configuredMasters;
+      return {
+        title: `Exportar ${exportTargets.length} Google Sheets → Base de Datos`,
+        description:
+          'Leerá todas tus planillas Master (sin modificarlas) y guardará cada equipo, jugador y partido directamente en la base de datos compartida para que todos los usuarios y dispositivos los vean al instante.',
+        details: exportTargets.map((m) => `${m.meta.shortLabel} → Base de Datos compartida`),
+        confirmLabel: 'Exportar todo a BD',
+      };
+    }
+
     if (confirmAction.type === 'force-reimport') {
       const meta = MASTER_SHEET_GROUP_MAP[confirmAction.masterKey];
       const cleanId = extractSpreadsheetId(confirmAction.spreadsheetId);
       return {
-        title: `Re-importar todo (sin caché) — ${meta.label}`,
-        description: `Se limpiará la caché local de sincronización y se importarán todos los equipos, jugadores y partidos desde Google Sheets ("${cleanId}") hacia la base de datos por lotes, sin modificar tu planilla.`,
+        title: `Exportar a Base de Datos — ${meta.label}`,
+        description: `Leerá directamente Google Sheets ("${cleanId}") ignorando cualquier caché local y guardará todos los equipos, jugadores y partidos en la base de datos compartida (sin modificar tu planilla).`,
         details: [
-          'Ideal para recuperar jugadores o planteles que no terminaron de guardarse en la web.',
+          'Garantiza que todos los usuarios en cualquier dispositivo vean el plantel completo.',
         ],
-        confirmLabel: 'Re-importar todo',
+        confirmLabel: 'Exportar a BD',
       };
     }
 
@@ -559,7 +608,10 @@ export function MasterSheetsPanel({
               <span className="font-editorial italic font-normal text-[#c8ceff]">Master</span>
             </h2>
             <p className="text-xs text-zinc-400">
-              {configuredMasters.length} de {MASTER_SHEET_GROUPS.length} planillas vinculadas.
+              {configuredMasters.length} de {MASTER_SHEET_GROUPS.length} planillas vinculadas ·{' '}
+              <span className="text-emerald-300/90 tabular-nums">
+                En Base de Datos: {state.teams.length} equipos · {state.players.length} jugadores
+              </span>
               {state.lastSyncedAt && (
                 <> · Última sync: {new Date(state.lastSyncedAt).toLocaleString('es-CL')}</>
               )}
@@ -641,6 +693,17 @@ export function MasterSheetsPanel({
                 <span>Activar Auto-Sync</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={!googleToken || configuredMasters.length === 0 || syncLoading}
+              onClick={() => setConfirmAction({ type: 'export-all-to-db' })}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-500 text-[#050507] hover:bg-emerald-400 text-xs font-semibold cursor-pointer disabled:opacity-40"
+              title="Lee todos los Google Sheets y guarda equipos, jugadores y partidos directo en la base de datos compartida"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Exportar Sheets → BD (Todos)</span>
+            </button>
 
             <button
               type="button"
@@ -1009,11 +1072,11 @@ export function MasterSheetsPanel({
                           spreadsheetId: cleanDraftId,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/20 text-xs text-amber-200 cursor-pointer disabled:opacity-40"
-                      title="Ignora la caché local y re-importa todos los equipos y jugadores desde Google Sheets por lotes"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-medium text-emerald-200 cursor-pointer disabled:opacity-40"
+                      title="Lee Google Sheets ignorando caché local y guarda todos los equipos y jugadores en la base de datos compartida"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Re-importar todo</span>
+                      <Database className="w-3.5 h-3.5" />
+                      <span>Exportar a BD</span>
                     </button>
                     <button
                       type="button"

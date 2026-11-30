@@ -107,6 +107,34 @@ export function mergeLazyPlayersPreservingPii(
   return Array.from(byId.values());
 }
 
+/**
+ * Replaces the in-memory player list with an authoritative full roster fetched from
+ * the database (removing any stale/ghost cached entries that no longer exist in DB),
+ * while preserving authorized PII already loaded for staff/delegates/players.
+ */
+export function reconcileAuthoritativePlayersPreservingPii(
+  prevPlayers: Player[],
+  authoritativePlayers: Player[]
+): Player[] {
+  if (prevPlayers.length === 0) return authoritativePlayers;
+  const prevById = new Map<string, Player>();
+  for (const prev of prevPlayers) {
+    prevById.set(prev.id, prev);
+  }
+  return authoritativePlayers.map((incoming) => {
+    const existing = prevById.get(incoming.id);
+    if (!existing) return incoming;
+    return {
+      ...incoming,
+      rut: incoming.rut || existing.rut,
+      numeroMatricula: incoming.numeroMatricula || existing.numeroMatricula,
+      correoInstitucional: incoming.correoInstitucional || existing.correoInstitucional,
+      fechaNacimiento: incoming.fechaNacimiento || existing.fechaNacimiento,
+      fotografia: incoming.fotografia || existing.fotografia,
+    };
+  });
+}
+
 function toTitleCaseWord(word: string): string {
   if (!word) return '';
   return word.charAt(0).toLocaleUpperCase('es-CL') + word.slice(1).toLocaleLowerCase('es-CL');

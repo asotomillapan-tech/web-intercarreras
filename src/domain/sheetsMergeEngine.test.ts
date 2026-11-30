@@ -779,4 +779,28 @@ test('Parses Web_Jugadores with a title banner row and renamed header aliases (I
   assert.equal(created.apellidoMaterno, 'Fuentes');
 });
 
+test('forceUpsertAll emits every valid team, player, and match even when webState matches Sheet identically', () => {
+  const webState = buildFixtureState();
+  const sheetTabs = buildStandardSheetPayloads(webState, ['f7-h-1', 'f7-h-2', 'f7-h-3']);
+
+  const normalResult = mergeTournamentWithSheets({
+    webState,
+    sheetTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+  });
+  assert.equal(normalResult.imports.teamsToUpdate.length, 0);
+  assert.equal(normalResult.imports.playersToUpdate.length, 0);
+  assert.equal(normalResult.imports.matchesToUpdate.length, 0);
+
+  const forcedResult = mergeTournamentWithSheets({
+    webState,
+    sheetTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+    forceUpsertAll: true,
+  });
+  assert.equal(forcedResult.imports.teamsToUpdate.length, 2);
+  assert.equal(forcedResult.imports.playersToUpdate.length, 1);
+  assert.equal(forcedResult.imports.matchesToUpdate.length, 1);
+});
+
 

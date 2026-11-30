@@ -391,6 +391,41 @@ export function createTursoRouter({
     }
   });
 
+  router.get('/players/public', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const discParam = typeof req.query.disciplineId === 'string' ? req.query.disciplineId : '';
+      const rs = isValidDisciplineId(discParam)
+        ? await client.execute({
+            sql: 'SELECT data_json FROM players WHERE discipline_id = ? ORDER BY apellido_paterno ASC, nombre ASC',
+            args: [discParam],
+          })
+        : await client.execute({
+            sql: 'SELECT data_json FROM players ORDER BY apellido_paterno ASC, nombre ASC',
+            args: [],
+          });
+
+      const players = rs.rows
+        .map((row) => safeParseJson<Player | null>(row.data_json, null))
+        .filter((p): p is Player => Boolean(p))
+        .map((p) => {
+          const stripped = stripPlayerPii(p);
+          // Avoid bloating the bulk public directory with inline base64 data URIs
+          if (stripped.fotografia && stripped.fotografia.startsWith('data:')) {
+            return { ...stripped, fotografia: '' };
+          }
+          return stripped;
+        });
+
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+      res.json({ players, totalCount: players.length });
+    } catch (err) {
+      console.error('[Turso] GET /players/public failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar el padrón público de jugadores.' });
+    }
+  });
+
   router.get('/players/by-team/:teamId', async (req: Request, res: Response) => {
     const client = await getDbOrRespond(res);
     if (!client) return;

@@ -147,7 +147,7 @@ interface AdminRefereeViewProps {
   onApplySheetImports: (
     imports: SheetImportDelta,
     onProgress?: (label: string) => void
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onMarkSynced: (spreadsheetId: string) => void;
   onAdminChangeUserRole: (
     targetUid: string,
