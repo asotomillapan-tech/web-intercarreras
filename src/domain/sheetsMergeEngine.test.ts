@@ -599,4 +599,184 @@ test('ignoreBaseline forces Sheet values to win even if a stale local baseline c
   assert.equal(result.imports.playersToCreate[0].nombre, 'Matías');
 });
 
+test('Matches teams with spacing differences, stripped suffixes, and 1-2 char typos while reporting audit counters', () => {
+  const webState = buildFixtureState();
+  webState.teams.push(
+    {
+      id: 'VOLH02',
+      nombre: 'Current Peak',
+      sigla: 'CPK',
+      disciplineId: 'voley-h',
+      carrera: 'Ingeniería',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      groupName: 'Grupo A',
+    },
+    {
+      id: 'VOLH11',
+      nombre: 'ICIncident',
+      sigla: 'ICI',
+      disciplineId: 'voley-h',
+      carrera: 'Ingeniería Civil Industrial',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      groupName: 'Grupo A',
+    },
+    {
+      id: 'VOLM02',
+      nombre: 'Desfibriladoras',
+      sigla: 'DES',
+      disciplineId: 'voley-m',
+      carrera: 'Enfermería',
+      facultad: 'Facultad de Medicina',
+      groupName: 'Grupo A',
+    },
+    {
+      id: 'VOLM16',
+      nombre: 'Run runes',
+      sigla: 'RUN',
+      disciplineId: 'voley-m',
+      carrera: 'Kinesiología',
+      facultad: 'Facultad de Medicina',
+      groupName: 'Grupo A',
+    },
+    {
+      id: 'FUTM04',
+      nombre: 'Históricas FC',
+      sigla: 'HIS',
+      disciplineId: 'f7-m',
+      carrera: 'Historia',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+      groupName: 'Grupo A',
+    },
+    {
+      id: 'FUTM06',
+      nombre: 'InterCommerciale Fem',
+      sigla: 'ICF',
+      disciplineId: 'f7-m',
+      carrera: 'Ingeniería Comercial',
+      facultad: 'Facultad de Ciencias Jurídicas y Empresariales',
+      groupName: 'Grupo A',
+    }
+  );
+
+  const vhTabs = {
+    Web_Equipos: buildStandardSheetPayloads(webState, ['voley-h']).Web_Equipos,
+    Web_Jugadores: [
+      [...STANDARD_HEADERS.Web_Jugadores],
+      ['', 'voley-h', 'CurrentPeak', '5', 'Armador', 'Gabriel', 'Lagos', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+      ['', 'voley-h', 'IC Incident', '8', 'Punta', 'Nicolás', 'Vera', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+      ['', 'voley-h', 'Sin Coincidencia', '9', 'Central', 'Juan', 'Error', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+    ],
+    Web_Partidos: [[...STANDARD_HEADERS.Web_Partidos]],
+    Web_Transferencias: [[...STANDARD_HEADERS.Web_Transferencias]],
+    Web_Formato: [[...STANDARD_HEADERS.Web_Formato]],
+  };
+
+  const vhResult = mergeTournamentWithSheets({
+    webState,
+    sheetTabs: vhTabs,
+    disciplineFilter: ['voley-h'],
+  });
+
+  assert.equal(vhResult.stats.sheetTeamsRowsRead, 2);
+  assert.equal(vhResult.stats.sheetPlayersRowsRead, 3);
+  assert.equal(vhResult.imports.playersToCreate.length, 2);
+  assert.equal(vhResult.imports.playersToCreate.find((p) => p.nombre === 'Gabriel')?.teamId, 'VOLH02');
+  assert.equal(vhResult.imports.playersToCreate.find((p) => p.nombre === 'Nicolás')?.teamId, 'VOLH11');
+  assert.equal(vhResult.stats.skippedPlayersCount, 1);
+  assert.equal(vhResult.stats.skippedByTeam['Sin Coincidencia'], 1);
+
+  const vmTabs = {
+    Web_Equipos: buildStandardSheetPayloads(webState, ['voley-m']).Web_Equipos,
+    Web_Jugadores: [
+      [...STANDARD_HEADERS.Web_Jugadores],
+      ['', 'voley-m', 'Desfibriladora', '4', 'Libero', 'Sofía', 'Méndez', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+      ['', 'voley-m', 'Runrunes', '12', 'Opuesta', 'Valentina', 'Cruz', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+    ],
+    Web_Partidos: [[...STANDARD_HEADERS.Web_Partidos]],
+    Web_Transferencias: [[...STANDARD_HEADERS.Web_Transferencias]],
+    Web_Formato: [[...STANDARD_HEADERS.Web_Formato]],
+  };
+
+  const vmResult = mergeTournamentWithSheets({
+    webState,
+    sheetTabs: vmTabs,
+    disciplineFilter: ['voley-m'],
+  });
+
+  assert.equal(vmResult.stats.skippedPlayersCount, 0);
+  assert.equal(vmResult.imports.playersToCreate.find((p) => p.nombre === 'Sofía')?.teamId, 'VOLM02');
+  assert.equal(vmResult.imports.playersToCreate.find((p) => p.nombre === 'Valentina')?.teamId, 'VOLM16');
+
+  const fmTabs = {
+    Web_Equipos: buildStandardSheetPayloads(webState, ['f7-m']).Web_Equipos,
+    Web_Jugadores: [
+      [...STANDARD_HEADERS.Web_Jugadores],
+      ['', 'f7-m', 'Históricas', '7', 'Delantera', 'Javiera', 'Pino', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+      ['', 'f7-m', 'InterComerciale Fem', '10', 'Volante', 'Antonia', 'Salas', '', '', '', '', '', '', 'Pregrado', '', '', 'No', '0', '0', '0', '0', '0', '0'],
+    ],
+    Web_Partidos: [[...STANDARD_HEADERS.Web_Partidos]],
+    Web_Transferencias: [[...STANDARD_HEADERS.Web_Transferencias]],
+    Web_Formato: [[...STANDARD_HEADERS.Web_Formato]],
+  };
+
+  const fmResult = mergeTournamentWithSheets({
+    webState,
+    sheetTabs: fmTabs,
+    disciplineFilter: ['f7-m'],
+  });
+
+  assert.equal(fmResult.stats.skippedPlayersCount, 0);
+  assert.equal(fmResult.imports.playersToCreate.find((p) => p.nombre === 'Javiera')?.teamId, 'FUTM04');
+  assert.equal(fmResult.imports.playersToCreate.find((p) => p.nombre === 'Antonia')?.teamId, 'FUTM06');
+});
+
+test('Parses Web_Jugadores with a title banner row and renamed header aliases (ID_Equipo, Apellido Paterno, Nombre Completo)', () => {
+  const webState = buildFixtureState();
+  const baseTabs = buildStandardSheetPayloads(webState, ['f7-h-1', 'f7-h-2', 'f7-h-3']);
+
+  const sheetTabs = {
+    ...baseTabs,
+    Web_Jugadores: [
+      ['NÓMINA OFICIAL FÚTBOL 7 HOMBRES 2026'],
+      [
+        'ID_Jugador',
+        'Disciplina',
+        'ID_Equipo',
+        'Numero',
+        'Posicion',
+        'Nombre Completo',
+        'Apellido Paterno',
+        'Apellido Materno',
+      ],
+      [
+        'J-CUSTOM-1',
+        'f7-h-1',
+        'tm-ing',
+        '14',
+        'Defensa',
+        'Cristóbal',
+        'Navarro',
+        'Fuentes',
+      ],
+    ],
+  };
+
+  const result = mergeTournamentWithSheets({
+    webState,
+    sheetTabs,
+    disciplineFilter: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+  });
+
+  assert.equal(result.stats.sheetPlayersRowsRead, 1);
+  assert.equal(result.stats.skippedPlayersCount, 0);
+  assert.equal(result.imports.playersToCreate.length, 1);
+  const created = result.imports.playersToCreate[0];
+  assert.equal(created.id, 'J-CUSTOM-1');
+  assert.equal(created.teamId, 'tm-ing');
+  assert.equal(created.dorsal, 14);
+  assert.equal(created.nombre, 'Cristóbal');
+  assert.equal(created.apellidoPaterno, 'Navarro');
+  assert.equal(created.apellidoMaterno, 'Fuentes');
+});
+
 

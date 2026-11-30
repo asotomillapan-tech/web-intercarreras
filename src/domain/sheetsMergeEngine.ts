@@ -62,6 +62,9 @@ export interface SheetMergeStats {
   preservedUnparsedSheetRows: number;
   skippedPlayersCount: number;
   skippedRows: SheetSkippedRowDiagnostic[];
+  sheetTeamsRowsRead: number;
+  sheetPlayersRowsRead: number;
+  skippedByTeam: Record<string, number>;
 }
 
 export interface BidirectionalMergeResult {
@@ -183,9 +186,75 @@ function normalizeTeamLookupKey(value: string | undefined | null): string {
     .trim();
 }
 
+function normalizeTeamCompactKey(value: string | undefined | null): string {
+  return normalizeTeamLookupKey(value).replace(/[^a-z0-9]/g, '');
+}
+
 function stripParenthetical(value: string): string {
   return value.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
 }
+
+function stripTeamNoiseWords(value: string): string {
+  return normalizeTeamLookupKey(stripParenthetical(value))
+    .replace(
+      /\b(fc|cf|cd|ca|vc|vl|bc|fem|femenino|femenina|damas|varones|hombres|basket|basquet|basquetbol|voley|volei|voleibol|f7|club|deportivo|atletico|ufro)\b/g,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function boundedLevenshtein(a: string, b: string, maxDist = 2): number {
+  if (a === b) return 0;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+  let prev = new Array<number>(lb + 1);
+  let curr = new Array<number>(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    let rowMin = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[lb];
+}
+
+function normalizeHeaderKey(value: string | undefined | null): string {
+  return normalizeText(value).replace(/[^a-z0-9]/g, '');
+}
+
+const HEADER_ALIAS_MAP: Record<string, string[]> = {
+  idjugador: ['idjugador', 'jugadorid', 'id', 'codigo', 'codjugador'],
+  idequipo: ['idequipo', 'equipoid', 'id', 'codigo', 'codequipo'],
+  disciplina: ['disciplina', 'division', 'categoria', 'rama', 'torneo', 'liga'],
+  equipo: ['equipo', 'idequipo', 'equipoid', 'nombreequipo', 'club', 'plantel', 'team', 'teamid'],
+  nombreequipo: ['nombreequipo', 'equipo', 'nombre', 'club', 'plantel'],
+  dorsal: ['dorsal', 'numero', 'camiseta', 'nro', 'num', 'n'],
+  posicion: ['posicion', 'puesto', 'rol', 'pos'],
+  nombre: ['nombre', 'nombres', 'nombrecompleto', 'jugador', 'jugadora'],
+  apellidopaterno: ['apellidopaterno', 'apellido', 'apellidos', 'primerapellido', 'appaterno'],
+  apellidomaterno: ['apellidomaterno', 'segundoapellido', 'apmaterno'],
+  carrera: ['carrera', 'especialidad'],
+  facultad: ['facultad'],
+  rut: ['rut', 'run', 'dni'],
+  numeromatricula: ['numeromatricula', 'matricula', 'nromatricula', 'nmatricula'],
+  correoinstitucional: ['correoinstitucional', 'correo', 'email', 'mail', 'correoufro'],
+  nivelacademico: ['nivelacademico', 'nivel', 'grado'],
+  fechanacimiento: ['fechanacimiento', 'nacimiento', 'fnacimiento', 'dob'],
+  fotografia: ['fotografia', 'foto', 'imagen', 'avatar'],
+  seleccionadoufro: ['seleccionadoufro', 'seleccionado', 'seleccion', 'ufro'],
+};
 
 function splitFullNameIfNeeded(
   nombreRaw: string,
@@ -403,26 +472,76 @@ function parseSheetTable(
     };
   }
 
-  const headerRow = rawRows[0] ?? [];
-  const normStandard = standardHeaders.map((h) => normalizeText(h));
-  const usedSheetCols = new Set<number>();
-
-  // Match header columns by normalized name; fall back to positional index if header looks missing
-  let headerMatchesCount = 0;
-  const standardColIndex = normStandard.map((stdName) => {
-    const idx = headerRow.findIndex(
-      (cell, colIdx) => !usedSheetCols.has(colIdx) && normalizeText(cell) === stdName
-    );
-    if (idx >= 0) {
-      usedSheetCols.add(idx);
-      headerMatchesCount++;
-    }
-    return idx;
+  const normStandardKeys = standardHeaders.map((h) => normalizeHeaderKey(h));
+  const standardAliasSets = normStandardKeys.map((key) => {
+    const aliases = HEADER_ALIAS_MAP[key] ?? [key];
+    return new Set([key, ...aliases]);
   });
 
-  const hasValidHeader = headerMatchesCount >= Math.min(3, standardHeaders.length);
+  const matchHeaderRow = (candidateRow: string[]) => {
+    const usedCols = new Set<number>();
+    let exactCount = 0;
+    let aliasCount = 0;
+    const colIndices = normStandardKeys.map((stdKey, stdIdx) => {
+      // Pass 1: exact normalized header match
+      const exactIdx = candidateRow.findIndex(
+        (cell, colIdx) => !usedCols.has(colIdx) && normalizeHeaderKey(cell) === stdKey
+      );
+      if (exactIdx >= 0) {
+        usedCols.add(exactIdx);
+        exactCount++;
+        aliasCount++;
+        return exactIdx;
+      }
+      // Pass 2: alias match (e.g., "Nombre_Equipo" / "ID_Equipo" -> "Equipo", "Apellido Paterno" -> "Apellido_Paterno")
+      const aliasSet = standardAliasSets[stdIdx];
+      const aliasIdx = candidateRow.findIndex(
+        (cell, colIdx) => !usedCols.has(colIdx) && aliasSet.has(normalizeHeaderKey(cell))
+      );
+      if (aliasIdx >= 0) {
+        usedCols.add(aliasIdx);
+        aliasCount++;
+        return aliasIdx;
+      }
+      return -1;
+    });
+    return { colIndices, usedCols, exactCount, aliasCount };
+  };
+
+  // Scan the first 5 non-empty rows to find the real header row (handles optional title banner rows)
+  let bestHeaderRowIdx = -1;
+  let bestMatch = matchHeaderRow(rawRows[0] ?? []);
+  let scannedNonEmpty = 0;
+  for (let r = 0; r < rawRows.length && scannedNonEmpty < 5; r++) {
+    const candidate = rawRows[r] ?? [];
+    if (isRowEmpty(candidate)) continue;
+    scannedNonEmpty++;
+    const attempt = matchHeaderRow(candidate);
+    if (
+      attempt.aliasCount >= Math.min(3, standardHeaders.length) &&
+      (bestHeaderRowIdx === -1 ||
+        attempt.exactCount > bestMatch.exactCount ||
+        attempt.aliasCount > bestMatch.aliasCount)
+    ) {
+      bestHeaderRowIdx = r;
+      bestMatch = attempt;
+    }
+  }
+
+  const hasValidHeader = bestHeaderRowIdx >= 0;
+  const headerRow = hasValidHeader ? rawRows[bestHeaderRowIdx] ?? [] : [];
+  const usedSheetCols = hasValidHeader ? new Set(bestMatch.usedCols) : new Set<number>();
+
+  // If a critical standard column was renamed unexpectedly, fall back to its positional slot if unclaimed
   const resolvedStandardCols = hasValidHeader
-    ? standardColIndex
+    ? bestMatch.colIndices.map((colIdx, stdIdx) => {
+        if (colIdx >= 0) return colIdx;
+        if (!usedSheetCols.has(stdIdx) && stdIdx < headerRow.length) {
+          usedSheetCols.add(stdIdx);
+          return stdIdx;
+        }
+        return -1;
+      })
     : standardHeaders.map((_, idx) => idx);
 
   const extraHeaders: string[] = [];
@@ -437,7 +556,7 @@ function parseSheetTable(
     });
   }
 
-  const dataStart = hasValidHeader ? 1 : 0;
+  const dataStart = hasValidHeader ? bestHeaderRowIdx + 1 : 0;
   const rows: ParsedSheetTable['rows'] = [];
 
   for (let r = dataStart; r < rawRows.length; r++) {
@@ -695,12 +814,17 @@ export function mergeTournamentWithSheets(params: {
     preservedUnparsedSheetRows: 0,
     skippedPlayersCount: 0,
     skippedRows: [],
+    sheetTeamsRowsRead: 0,
+    sheetPlayersRowsRead: 0,
+    skippedByTeam: {},
   };
 
   const recordSkippedRow = (entry: SheetSkippedRowDiagnostic) => {
     if (stats.skippedRows.length < 120) {
       stats.skippedRows.push(entry);
     }
+    const groupKey = entry.teamRef ? entry.teamRef : '(sin equipo)';
+    stats.skippedByTeam[groupKey] = (stats.skippedByTeam[groupKey] ?? 0) + 1;
   };
 
   const defaultCareer = UFRO_CAREERS[0];
@@ -710,6 +834,7 @@ export function mergeTournamentWithSheets(params: {
   // =========================================================================
   const eqSheet = parseSheetTable(sheetTabs.Web_Equipos, STANDARD_HEADERS.Web_Equipos);
   const eqBase = parseSheetTable(baselineTabs?.Web_Equipos, STANDARD_HEADERS.Web_Equipos);
+  stats.sheetTeamsRowsRead = eqSheet.rows.length;
   stats.preservedExtraColumns += eqSheet.extraHeaders.length;
 
   const baseTeamsById = new Map<string, string[]>();
@@ -782,7 +907,10 @@ export function mergeTournamentWithSheets(params: {
 
     const norm = normalizeText(trimmed);
     const lookupKey = normalizeTeamLookupKey(trimmed);
+    const compactKey = normalizeTeamCompactKey(trimmed);
     const strippedKey = normalizeTeamLookupKey(stripParenthetical(trimmed));
+    const coreKey = stripTeamNoiseWords(trimmed);
+    const coreCompactKey = coreKey.replace(/[^a-z0-9]/g, '');
     const list = Array.from(allTeamsEffective.values());
 
     const matchInPool = (pool: Team[]): Team | undefined => {
@@ -803,20 +931,64 @@ export function mergeTournamentWithSheets(params: {
         );
         if (keyMatch) return keyMatch;
       }
-      // 4. Parenthetical-stripped match (handles "Equipo (Sigla)" vs "Equipo")
+      // 4. Compact spaceless alphanumeric key (handles "Current Peak" vs "CurrentPeak", "ICIncident" vs "IC Incident", "Run runes" vs "Runrunes")
+      if (compactKey.length >= 3) {
+        const compactMatch = pool.find(
+          (t) =>
+            normalizeTeamCompactKey(t.nombre) === compactKey ||
+            normalizeTeamCompactKey(t.sigla) === compactKey ||
+            normalizeTeamCompactKey(t.id) === compactKey
+        );
+        if (compactMatch) return compactMatch;
+      }
+      // 5. Parenthetical-stripped match (handles "Equipo (Sigla)" vs "Equipo")
       if (strippedKey.length >= 3) {
         const parenMatch = pool.find(
           (t) => normalizeTeamLookupKey(stripParenthetical(t.nombre)) === strippedKey
         );
         if (parenMatch) return parenMatch;
       }
-      // 5. Unambiguous substring match (only if exactly 1 team matches to avoid false positives)
-      if (lookupKey.length >= 4) {
+      // 6. Club/discipline noise-stripped match (handles "Históricas" vs "Históricas FC", "InterCommerciale" vs "InterCommerciale Fem")
+      if (coreCompactKey.length >= 4) {
+        const coreMatches = pool.filter((t) => {
+          const tc = stripTeamNoiseWords(t.nombre).replace(/[^a-z0-9]/g, '');
+          return tc.length >= 4 && tc === coreCompactKey;
+        });
+        if (coreMatches.length === 1) return coreMatches[0];
+      }
+      // 7. Unambiguous substring match on compact keys (only if exactly 1 team matches)
+      if (compactKey.length >= 4) {
         const fuzzyMatches = pool.filter((t) => {
-          const tk = normalizeTeamLookupKey(t.nombre);
-          return tk.length >= 4 && (tk.includes(lookupKey) || lookupKey.includes(tk));
+          const tk = normalizeTeamCompactKey(t.nombre);
+          return tk.length >= 4 && (tk.includes(compactKey) || compactKey.includes(tk));
         });
         if (fuzzyMatches.length === 1) return fuzzyMatches[0];
+      }
+      // 8. Bounded Levenshtein typo tolerance (handles "InterComerciale Fem" vs "InterCommerciale Fem", singular vs plural)
+      if (compactKey.length >= 6) {
+        let bestTeam: Team | undefined;
+        let bestDist = 3;
+        let secondBestDist = 3;
+        for (const t of pool) {
+          const tk = normalizeTeamCompactKey(t.nombre);
+          const tkCore = stripTeamNoiseWords(t.nombre).replace(/[^a-z0-9]/g, '');
+          const d1 = tk.length >= 6 ? boundedLevenshtein(compactKey, tk, 2) : 3;
+          const d2 =
+            coreCompactKey.length >= 6 && tkCore.length >= 6
+              ? boundedLevenshtein(coreCompactKey, tkCore, 2)
+              : 3;
+          const dist = Math.min(d1, d2);
+          if (dist < bestDist) {
+            secondBestDist = bestDist;
+            bestDist = dist;
+            bestTeam = t;
+          } else if (dist < secondBestDist) {
+            secondBestDist = dist;
+          }
+        }
+        if (bestTeam && bestDist <= 2 && secondBestDist - bestDist >= 1) {
+          return bestTeam;
+        }
       }
       return undefined;
     };
@@ -1049,6 +1221,7 @@ export function mergeTournamentWithSheets(params: {
   // =========================================================================
   const plSheet = parseSheetTable(sheetTabs.Web_Jugadores, STANDARD_HEADERS.Web_Jugadores);
   const plBase = parseSheetTable(baselineTabs?.Web_Jugadores, STANDARD_HEADERS.Web_Jugadores);
+  stats.sheetPlayersRowsRead = plSheet.rows.length;
   stats.preservedExtraColumns += plSheet.extraHeaders.length;
 
   const basePlayersById = new Map<string, string[]>();

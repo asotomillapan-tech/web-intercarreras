@@ -29,6 +29,8 @@ export interface SheetSyncSummary {
   imports: SheetImportDelta;
   mergeStats: SheetMergeStats;
   pendingBaselineTabs?: SheetTabRows;
+  existingTabs?: string[];
+  matchedTabTitles?: Partial<Record<TemplateTabName, string>>;
 }
 
 export interface MasterSheetInspection {
@@ -36,6 +38,7 @@ export interface MasterSheetInspection {
   title: string;
   spreadsheetUrl: string;
   existingTabs: string[];
+  tabRowCounts?: Partial<Record<TemplateTabName, number>>;
 }
 
 export interface MasterSheetGroupMeta {
@@ -214,13 +217,68 @@ export function buildTemplateSheetPayloads(
   return buildStandardSheetPayloads(state, disciplineFilter);
 }
 
+function normalizeSheetTabKey(title: string): string {
+  return title
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const TAB_FALLBACK_KEYS: Record<TemplateTabName, string[]> = {
+  Web_Equipos: ['webequipos', 'equipos', 'clubes'],
+  Web_Jugadores: ['webjugadores', 'jugadores', 'planteles', 'nominas', 'nomina', 'padron'],
+  Web_Partidos: ['webpartidos', 'partidos', 'fixture'],
+  Web_Transferencias: ['webtransferencias', 'transferencias'],
+  Web_Formato: ['webformato', 'formato'],
+};
+
+function resolveManagedTabTitles(
+  existingTitles: string[],
+  allowGenericFallback = false
+): Partial<Record<TemplateTabName, string>> {
+  const exactSet = new Set(existingTitles);
+  const byNormalized = new Map<string, string>();
+  for (const title of existingTitles) {
+    const norm = normalizeSheetTabKey(title);
+    if (!byNormalized.has(norm)) byNormalized.set(norm, title);
+  }
+
+  const resolved: Partial<Record<TemplateTabName, string>> = {};
+  for (const tab of TEMPLATE_TABS) {
+    if (exactSet.has(tab)) {
+      resolved[tab] = tab;
+      continue;
+    }
+    const primaryKey = normalizeSheetTabKey(tab);
+    const fuzzyPrimary = byNormalized.get(primaryKey);
+    if (fuzzyPrimary) {
+      resolved[tab] = fuzzyPrimary;
+      continue;
+    }
+    if (allowGenericFallback) {
+      const fallbacks = TAB_FALLBACK_KEYS[tab] ?? [];
+      for (const fb of fallbacks) {
+        const hit = byNormalized.get(fb);
+        if (hit) {
+          resolved[tab] = hit;
+          break;
+        }
+      }
+    }
+  }
+  return resolved;
+}
+
 /**
- * Read-only metadata inspection to verify access and display the real title & existing tabs
- * of a Google Spreadsheet Master before writing.
+ * Read-only metadata inspection to verify access and display the real title, existing tabs,
+ * and current row counts of Web_Equipos / Web_Jugadores before writing.
  */
 export async function inspectSpreadsheetMetadata(
   accessToken: string,
-  spreadsheetId: string
+  spreadsheetId: string,
+  includeRowCounts = false
 ): Promise<MasterSheetInspection> {
   const cleanId = extractSpreadsheetId(spreadsheetId);
   if (!cleanId) {
@@ -248,34 +306,66 @@ export async function inspectSpreadsheetMetadata(
     sheets?: Array<{ properties?: { title?: string } }>;
   };
 
+  const existingTabs = (data.sheets ?? [])
+    .map((s) => s.properties?.title)
+    .filter((t): t is string => Boolean(t));
+
+  let tabRowCounts: Partial<Record<TemplateTabName, number>> | undefined;
+  if (includeRowCounts) {
+    try {
+      const { tabRows } = await readManagedTabsFromSpreadsheet(
+        accessToken,
+        cleanId,
+        existingTabs,
+        true
+      );
+      tabRowCounts = {};
+      for (const tab of TEMPLATE_TABS) {
+        const rows = tabRows[tab];
+        if (rows) {
+          tabRowCounts[tab] = Math.max(0, rows.length - 1);
+        }
+      }
+    } catch {
+      // Non-fatal during inspection
+    }
+  }
+
   return {
     spreadsheetId: cleanId,
     title: data.properties?.title || 'Planilla sin título',
     spreadsheetUrl:
       data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${cleanId}/edit`,
-    existingTabs: (data.sheets ?? [])
-      .map((s) => s.properties?.title)
-      .filter((t): t is string => Boolean(t)),
+    existingTabs,
+    tabRowCounts,
   };
 }
 
 /**
  * Reads all existing managed Web_* tabs from Google Sheets (columns A:ZZ)
- * so manual edits, Sheet-added rows, and extra user columns are NEVER overwritten.
+ * matching tab names tolerantly (case/spaces/accents) so manual edits, Sheet-added rows,
+ * and extra user columns are NEVER missed or overwritten.
  */
 async function readManagedTabsFromSpreadsheet(
   accessToken: string,
   spreadsheetId: string,
-  existingTitles: Set<string>
-): Promise<Partial<SheetTabRows>> {
-  const presentTabs = TEMPLATE_TABS.filter((tab) => existingTitles.has(tab));
+  existingTitles: string[],
+  allowGenericFallback = false
+): Promise<{
+  tabRows: Partial<SheetTabRows>;
+  matchedTabTitles: Partial<Record<TemplateTabName, string>>;
+}> {
+  const matchedTabTitles = resolveManagedTabTitles(existingTitles, allowGenericFallback);
+  const presentTabs = TEMPLATE_TABS.filter((tab) => Boolean(matchedTabTitles[tab]));
   if (presentTabs.length === 0) {
-    return {};
+    return { tabRows: {}, matchedTabTitles };
   }
 
   const params = new URLSearchParams();
   presentTabs.forEach((tab) => {
-    params.append('ranges', `'${tab}'!A:ZZ`);
+    const actualTitle = matchedTabTitles[tab]!;
+    const escapedTitle = actualTitle.replace(/'/g, "''");
+    params.append('ranges', `'${escapedTitle}'!A:ZZ`);
   });
   params.set('valueRenderOption', 'FORMATTED_VALUE');
 
@@ -304,7 +394,7 @@ async function readManagedTabsFromSpreadsheet(
     }
   });
 
-  return tabRows;
+  return { tabRows, matchedTabTitles };
 }
 
 /**
@@ -369,9 +459,13 @@ export async function pullChangesFromMasterSheet(
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const metaGroup = MASTER_SHEET_GROUP_MAP[masterKey];
   const info = await inspectSpreadsheetMetadata(accessToken, cleanId);
-  const existingTitles = new Set(info.existingTabs);
 
-  const sheetTabs = await readManagedTabsFromSpreadsheet(accessToken, cleanId, existingTitles);
+  const { tabRows: sheetTabs, matchedTabTitles } = await readManagedTabsFromSpreadsheet(
+    accessToken,
+    cleanId,
+    info.existingTabs,
+    true
+  );
   if (options?.ignoreBaseline) {
     clearSyncBaseline(cleanId);
   }
@@ -391,13 +485,15 @@ export async function pullChangesFromMasterSheet(
     spreadsheetId: cleanId,
     spreadsheetTitle: info.title,
     spreadsheetUrl: info.spreadsheetUrl,
-    tabsUpdated: TEMPLATE_TABS.filter((t) => existingTitles.has(t)),
+    tabsUpdated: TEMPLATE_TABS.filter((t) => Boolean(matchedTabTitles[t])),
     totalRowsWritten: 0,
     syncedAt: new Date().toISOString(),
     mode: 'pull',
     imports: merged.imports,
     mergeStats: merged.stats,
     pendingBaselineTabs: merged.mergedTabs,
+    existingTabs: info.existingTabs,
+    matchedTabTitles,
   };
 }
 
@@ -465,15 +561,17 @@ export async function syncStateToExistingSpreadsheet(
     properties?: { title?: string };
     sheets?: Array<{ properties?: { title?: string } }>;
   };
-  const existingTitles = new Set(
-    (meta.sheets ?? []).map((s) => s.properties?.title).filter(Boolean) as string[]
-  );
+  const existingTitlesList = (meta.sheets ?? [])
+    .map((s) => s.properties?.title)
+    .filter(Boolean) as string[];
+  const existingTitles = new Set(existingTitlesList);
 
   // 1. Read existing managed tabs BEFORE creating/writing so Sheet edits are never lost
-  const currentSheetTabs = await readManagedTabsFromSpreadsheet(
+  const { tabRows: currentSheetTabs, matchedTabTitles } = await readManagedTabsFromSpreadsheet(
     accessToken,
     cleanId,
-    existingTitles
+    existingTitlesList,
+    false
   );
 
   // 2. Create only missing managed Web_* tabs; leave all organizer custom tabs untouched
@@ -592,6 +690,8 @@ export async function syncStateToExistingSpreadsheet(
     imports: merged.imports,
     mergeStats: merged.stats,
     pendingBaselineTabs: merged.mergedTabs,
+    existingTabs: existingTitlesList,
+    matchedTabTitles,
   };
 }
 

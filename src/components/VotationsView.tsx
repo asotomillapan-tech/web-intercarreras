@@ -303,6 +303,7 @@ function TotyPlayerSearchPicker({
     const filtered = q
       ? scoped.filter((p) => playerMatchesQuery(p, teamMap.get(p.teamId), q))
       : scoped;
+    const limit = pickerTeamId ? 60 : 25;
     return filtered
       .sort((a, b) => {
         const aSpec = matchedIdSet.has(a.id) ? 0 : 1;
@@ -310,7 +311,7 @@ function TotyPlayerSearchPicker({
         if (aSpec !== bSpec) return aSpec - bSpec;
         return a.dorsal - b.dorsal;
       })
-      .slice(0, 25);
+      .slice(0, limit);
   }, [hasSearchCriteria, query, pickerTeamId, all, matchedIdSet, teamMap]);
 
   return (
@@ -601,6 +602,9 @@ export function VotationsView({
     if (!sportPositions.some((p) => p.key === selectedPositionKey)) {
       setSelectedPositionKey(sportPositions[0]?.key ?? '');
     }
+  }, [sportPositions, selectedPositionKey]);
+
+  useEffect(() => {
     setPotmDisciplineFilter(selectedDiscipline);
     setPotmGroupFilter('ALL');
     setPotmStageFilter('ALL');
@@ -611,7 +615,7 @@ export function VotationsView({
     setTotyQuickSearch('');
     setTotyQuickTeamId('');
     setFeedbackMsg(null);
-  }, [selectedDiscipline, sportPositions, selectedPositionKey]);
+  }, [selectedDiscipline]);
 
   // Targeted remote search for TOTY Quick Assign (only when >= 2 chars)
   useEffect(() => {
@@ -855,18 +859,19 @@ export function VotationsView({
   );
 
   const positionCandidatesBase = useMemo(() => {
-    if (positionPlayerSearch.trim().length > 0) {
+    if (positionPlayerSearch.trim().length > 0 || positionTeamFilter !== 'ALL') {
       const matchedIds = new Set(eligibleForActivePosition.matched.map((p) => p.id));
       return [...eligibleForActivePosition.all].sort((a, b) => {
         const aSpec = matchedIds.has(a.id) ? 0 : 1;
         const bSpec = matchedIds.has(b.id) ? 0 : 1;
-        return aSpec - bSpec;
+        if (aSpec !== bSpec) return aSpec - bSpec;
+        return a.dorsal - b.dorsal;
       });
     }
     return !showAllPlayersForPosition && eligibleForActivePosition.matched.length > 0
       ? eligibleForActivePosition.matched
       : eligibleForActivePosition.all;
-  }, [eligibleForActivePosition, showAllPlayersForPosition, positionPlayerSearch]);
+  }, [eligibleForActivePosition, showAllPlayersForPosition, positionPlayerSearch, positionTeamFilter]);
 
   const hasPositionSearchCriteria =
     positionTeamFilter !== 'ALL' || positionPlayerSearch.trim().length >= 2;
@@ -1071,10 +1076,11 @@ export function VotationsView({
     const base = totyQuickTeamId
       ? disciplinePlayers.filter((pl) => pl.teamId === totyQuickTeamId)
       : disciplinePlayers;
-    if (!totyQuickSearch.trim()) return base.slice(0, 25);
+    const limit = totyQuickTeamId ? 60 : 25;
+    if (!totyQuickSearch.trim()) return base.slice(0, limit);
     return base
       .filter((pl) => playerMatchesQuery(pl, teamMap.get(pl.teamId), totyQuickSearch))
-      .slice(0, 25);
+      .slice(0, limit);
   }, [disciplinePlayers, teamMap, totyQuickSearch, totyQuickTeamId]);
 
   const totyQuickAutocompleteOptions = useMemo<AutocompletePlayerOption[]>(

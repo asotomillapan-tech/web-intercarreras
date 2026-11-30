@@ -252,7 +252,7 @@ export function MasterSheetsPanel({
     setInspectingKey(key);
     setSyncError(null);
     try {
-      const info = await inspectSpreadsheetMetadata(googleToken, cleanId);
+      const info = await inspectSpreadsheetMetadata(googleToken, cleanId, true);
       setInspections((prev) => ({ ...prev, [key]: info }));
     } catch (err: unknown) {
       setSyncError(err instanceof Error ? err.message : 'Error verificando la planilla.');
@@ -710,7 +710,15 @@ export function MasterSheetsPanel({
               {syncResults.map((res) => {
                 const resKey = `${res.spreadsheetId}-${res.syncedAt}`;
                 const skipped = res.mergeStats.skippedRows ?? [];
-                const isDiagOpen = Boolean(expandedDiagnostics[resKey]);
+                const skippedByTeamEntries = Object.entries(res.mergeStats.skippedByTeam ?? {}).sort(
+                  (a, b) => b[1] - a[1]
+                );
+                const hasDiagnosticWarning =
+                  skipped.length > 0 || res.mergeStats.sheetPlayersRowsRead === 0;
+                const isDiagOpen =
+                  expandedDiagnostics[resKey] !== undefined
+                    ? expandedDiagnostics[resKey]
+                    : hasDiagnosticWarning;
                 return (
                   <li
                     key={resKey}
@@ -724,6 +732,13 @@ export function MasterSheetsPanel({
                         <p className="text-emerald-200/80">
                           {formatMergeStatsLine(res.mergeStats, res.mode)}
                         </p>
+                        <p className="text-[11px] text-emerald-200/65 tabular-nums mt-0.5">
+                          Leído desde Sheets: {res.mergeStats.sheetTeamsRowsRead} equipos ·{' '}
+                          {res.mergeStats.sheetPlayersRowsRead} jugadores
+                          {res.matchedTabTitles?.Web_Jugadores &&
+                            res.matchedTabTitles.Web_Jugadores !== 'Web_Jugadores' &&
+                            ` (pestaña "${res.matchedTabTitles.Web_Jugadores}")`}
+                        </p>
                       </div>
                       <a
                         href={res.spreadsheetUrl}
@@ -736,14 +751,14 @@ export function MasterSheetsPanel({
                       </a>
                     </div>
 
-                    {skipped.length > 0 && (
+                    {hasDiagnosticWarning && (
                       <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-amber-100">
                         <button
                           type="button"
                           onClick={() =>
                             setExpandedDiagnostics((prev) => ({
                               ...prev,
-                              [resKey]: !prev[resKey],
+                              [resKey]: !isDiagOpen,
                             }))
                           }
                           className="w-full flex items-center justify-between gap-2 text-left font-medium cursor-pointer"
@@ -751,8 +766,9 @@ export function MasterSheetsPanel({
                           <span className="inline-flex items-center gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             <span>
-                              Diagnóstico: {skipped.length} fila{skipped.length > 1 ? 's' : ''} omitida
-                              {skipped.length > 1 ? 's' : ''} en Web_Jugadores
+                              {skipped.length > 0
+                                ? `Diagnóstico: ${skipped.length} fila${skipped.length > 1 ? 's' : ''} omitida${skipped.length > 1 ? 's' : ''} en Web_Jugadores`
+                                : 'Atención: la pestaña Web_Jugadores de esta planilla está vacía (0 filas)'}
                             </span>
                           </span>
                           {isDiagOpen ? (
@@ -763,23 +779,60 @@ export function MasterSheetsPanel({
                         </button>
 
                         {isDiagOpen && (
-                          <div className="max-h-56 overflow-y-auto space-y-1.5 pt-1 border-t border-amber-500/20 text-[11px]">
-                            {skipped.slice(0, 50).map((row, idx) => (
-                              <div
-                                key={`${row.rowNumber}-${idx}`}
-                                className="rounded-lg bg-[#050507]/70 px-2.5 py-1.5 flex flex-col gap-0.5"
-                              >
-                                <p className="text-amber-200 font-medium">
-                                  Fila #{row.rowNumber} · {row.entityLabel}
-                                  {row.teamRef ? ` (Equipo: "${row.teamRef}")` : ''}
+                          <div className="space-y-2 pt-1.5 border-t border-amber-500/20 text-[11px]">
+                            {res.mergeStats.sheetPlayersRowsRead === 0 && (
+                              <div className="rounded-lg bg-[#050507]/70 px-2.5 py-2 space-y-1 text-amber-100/90">
+                                <p>
+                                  No se encontraron filas de jugadores en la pestaña{' '}
+                                  <code className="font-mono text-amber-200">Web_Jugadores</code>.
                                 </p>
-                                <p className="text-amber-100/80">{row.reason}</p>
+                                {res.existingTabs && res.existingTabs.length > 0 && (
+                                  <p className="text-amber-200/80">
+                                    Pestañas detectadas en el archivo:{' '}
+                                    {res.existingTabs.join(', ')}
+                                  </p>
+                                )}
                               </div>
-                            ))}
-                            {skipped.length > 50 && (
-                              <p className="text-amber-300/80 italic">
-                                Mostrando las primeras 50 de {skipped.length} filas omitidas.
-                              </p>
+                            )}
+
+                            {skippedByTeamEntries.length > 0 && (
+                              <div className="rounded-lg bg-[#050507]/70 px-2.5 py-2 space-y-1">
+                                <p className="text-amber-200 font-medium">
+                                  Equipos sin coincidencia en Web_Jugadores:
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {skippedByTeamEntries.slice(0, 20).map(([teamLabel, count]) => (
+                                    <span
+                                      key={teamLabel}
+                                      className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-100"
+                                    >
+                                      {teamLabel} ({count})
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {skipped.length > 0 && (
+                              <div className="max-h-56 overflow-y-auto space-y-1.5">
+                                {skipped.slice(0, 50).map((row, idx) => (
+                                  <div
+                                    key={`${row.rowNumber}-${idx}`}
+                                    className="rounded-lg bg-[#050507]/70 px-2.5 py-1.5 flex flex-col gap-0.5"
+                                  >
+                                    <p className="text-amber-200 font-medium">
+                                      Fila #{row.rowNumber} · {row.entityLabel}
+                                      {row.teamRef ? ` (Equipo: "${row.teamRef}")` : ''}
+                                    </p>
+                                    <p className="text-amber-100/80">{row.reason}</p>
+                                  </div>
+                                ))}
+                                {skipped.length > 50 && (
+                                  <p className="text-amber-300/80 italic">
+                                    Mostrando las primeras 50 de {skipped.length} filas omitidas.
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </div>
                         )}
@@ -802,12 +855,14 @@ export function MasterSheetsPanel({
           const hasUnsavedEdit = cleanDraftId !== savedId;
           const isPending = pendingSyncKeys.includes(group.key);
           const inspection = inspections[group.key];
-          const discTeamsCount = state.teams.filter((t) =>
-            group.disciplineIds.includes(t.disciplineId)
-          ).length;
-          const discPlayersCount = state.players.filter((p) =>
+          const discTeams = state.teams.filter((t) => group.disciplineIds.includes(t.disciplineId));
+          const discTeamsCount = discTeams.length;
+          const discPlayers = state.players.filter((p) =>
             group.disciplineIds.includes(p.disciplineId)
-          ).length;
+          );
+          const discPlayersCount = discPlayers.length;
+          const teamsWithPlayersSet = new Set(discPlayers.map((p) => p.teamId));
+          const emptyRosterTeams = discTeams.filter((t) => !teamsWithPlayersSet.has(t.id));
           const discMatchesCount = state.matches.filter((m) =>
             group.disciplineIds.includes(m.disciplineId)
           ).length;
@@ -835,16 +890,31 @@ export function MasterSheetsPanel({
                         Pendiente
                       </span>
                     )}
-                    {discTeamsCount > 0 && discPlayersCount === 0 && (
+                    {discTeamsCount > 0 && discPlayersCount === 0 ? (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                         Sin jugadores cargados
                       </span>
-                    )}
+                    ) : emptyRosterTeams.length > 0 ? (
+                      <span
+                        title={`Equipos sin plantel: ${emptyRosterTeams
+                          .slice(0, 10)
+                          .map((t) => t.nombre)
+                          .join(', ')}`}
+                        className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                      >
+                        {emptyRosterTeams.length} eq. sin plantel
+                      </span>
+                    ) : null}
                   </div>
                   <p className="text-xs text-zinc-400 mt-0.5">{group.description}</p>
                   <p className="text-[11px] text-zinc-500 mt-1 tabular-nums">
                     {discTeamsCount} eq. · {discPlayersCount} jug. · {discMatchesCount} part.
                   </p>
+                  {emptyRosterTeams.length > 0 && emptyRosterTeams.length <= 8 && (
+                    <p className="text-[11px] text-amber-300/80 mt-0.5">
+                      Sin jugadores en BD: {emptyRosterTeams.map((t) => t.nombre).join(', ')}
+                    </p>
+                  )}
                 </div>
 
                 {savedId && (
@@ -892,6 +962,13 @@ export function MasterSheetsPanel({
                     Pestañas ({inspection.existingTabs.length}):{' '}
                     {inspection.existingTabs.join(', ') || 'Sin pestañas'}
                   </p>
+                  {inspection.tabRowCounts && (
+                    <p className="text-emerald-300/85 tabular-nums">
+                      Filas detectadas — Equipos: {inspection.tabRowCounts.Web_Equipos ?? 0} ·
+                      Jugadores: {inspection.tabRowCounts.Web_Jugadores ?? 0} · Partidos:{' '}
+                      {inspection.tabRowCounts.Web_Partidos ?? 0}
+                    </p>
+                  )}
                 </div>
               )}
 
