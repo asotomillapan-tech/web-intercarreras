@@ -97,14 +97,14 @@ export function Navbar({
   }, [isDelegadoUser, currentUser, state.transfers]);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#050507]/80 backdrop-blur-xl border-b border-white/[0.06] text-zinc-100">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
+    <header className="pwa-mobile-header sticky top-0 z-40 bg-[#050507]/80 backdrop-blur-xl border-b border-white/[0.06] text-zinc-100">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-18 flex items-center justify-between gap-4">
         {/* Brand Lockup (Primary route: /) */}
         <a
           href={getSectionPath('inicio')}
           aria-current={activeSection === 'inicio' ? 'page' : undefined}
           onClick={(e) => handleLinkClick(e, 'inicio')}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#707ef9]"
+          className="flex items-center gap-2.5 py-2 md:py-0 text-left whitespace-nowrap shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#707ef9]"
         >
           <img
             src={LOGO_LIGHT_SVG}
@@ -167,7 +167,7 @@ export function Navbar({
                 onClick={() => setNotifOpen((prev) => !prev)}
                 aria-label="Abrir notificaciones de equipos favoritos"
                 aria-expanded={notifOpen}
-                className="relative inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                className="relative inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
                 {notifications.length > 0 && (
@@ -288,7 +288,7 @@ export function Navbar({
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label={mobileOpen ? 'Cerrar menú de navegación' : 'Abrir menú de navegación'}
             aria-expanded={mobileOpen}
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-full bg-white/[0.03] border border-white/[0.08] text-zinc-200 hover:text-white transition-colors cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.03] border border-white/[0.08] text-zinc-200 hover:text-white transition-colors cursor-pointer"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -306,7 +306,7 @@ export function Navbar({
             transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
             className="lg:hidden overflow-hidden bg-[#08080c] border-t border-white/[0.08]"
           >
-            <div className="px-4 py-4 space-y-1">
+            <div className="pwa-mobile-drawer px-4 py-4 space-y-1">
               {visibleNavItems.map((item) => {
                 const isActive = activeSection === item.id;
                 const showPendingCount =

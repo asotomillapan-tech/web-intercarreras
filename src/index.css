@@ -282,3 +282,36 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Smartphone-only safe-area & installed PWA standalone header clearance */
+@media (max-width: 767px) {
+  .pwa-mobile-header {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .pwa-mobile-drawer {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  }
+
+  html.pwa-standalone .pwa-mobile-header {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 14px), 28px);
+    background-color: rgba(5, 5, 7, 0.92);
+  }
+
+  html.pwa-standalone body {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (display-mode: standalone) and (max-width: 767px) {
+  .pwa-mobile-header {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 14px), 28px);
+    background-color: rgba(5, 5, 7, 0.92);
+  }
+
+  body {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
