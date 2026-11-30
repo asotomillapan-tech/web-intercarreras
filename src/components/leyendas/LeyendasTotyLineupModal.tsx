@@ -147,13 +147,28 @@ export function LeyendasTotyLineupModal({
                           </div>
                         </div>
 
+                        {slot.statLine && (
+                          <p
+                            data-testid="toty-slot-statline"
+                            className="mt-2 pt-1.5 border-t border-[#b8dcff]/15 text-[10px] text-[#c7e2ff]/90 truncate tabular-nums"
+                          >
+                            {slot.statLine}
+                          </p>
+                        )}
+
                         {slot.isPlayer && (
-                          <div className="mt-2 pt-1.5 border-t border-[#b8dcff]/20 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#dbeeff]">
+                          <div className="mt-1.5 pt-1.5 border-t border-[#b8dcff]/20 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#dbeeff]">
                             <span className="inline-flex items-center gap-1">
                               <Sparkles className="w-3 h-3 text-[#9ec8ff]" />
                               Tú · {selection.communityVoteShare}% votos
                             </span>
                             <TotyCrestBadge className="h-3.5 w-auto" />
+                          </div>
+                        )}
+
+                        {!slot.isPlayer && slot.isRival && (
+                          <div className="mt-1.5 pt-1.5 border-t border-amber-400/25 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-amber-200">
+                            <span>Rival generacional</span>
                           </div>
                         )}
                       </div>
@@ -169,7 +184,7 @@ export function LeyendasTotyLineupModal({
             <div className="flex items-center gap-2 text-xs text-[#c7dcff]/85">
               <Users className="w-4 h-4 text-[#9ec8ff] shrink-0" />
               <span>
-                {playerName} comparte el {selection.formationLabel} oficial de {selection.divisionLabel} con figuras del campeonato UFRO.
+                {playerName} comparte el {selection.formationLabel} oficial de {selection.divisionLabel} elegido por rendimiento real fecha a fecha.
               </span>
             </div>
             <button

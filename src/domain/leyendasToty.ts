@@ -250,6 +250,8 @@ export function evaluateTotySelection(params: {
   matchesPlayed: number;
   wonChampionship: boolean;
   traitBonus?: number;
+  hypeScoreBonus?: number;
+  hypeVoteBonus?: number;
   rng?: () => number;
 }): LeyendasTotySelection | null {
   const rng = params.rng ?? Math.random;
@@ -275,7 +277,10 @@ export function evaluateTotySelection(params: {
     typeof params.s1IndividualScore === 'number' && Number.isFinite(params.s1IndividualScore)
       ? params.s1IndividualScore * 0.35 + s2Eval.score * 0.65
       : s2Eval.score;
-  const annualScore = Math.min(100, baseAnnualScore + (params.traitBonus ?? 0));
+  const annualScore = Math.min(
+    100,
+    baseAnnualScore + (params.traitBonus ?? 0) + (params.hypeScoreBonus ?? 0)
+  );
 
   // Minimum individual standard: standout level (OVR >= 73 and strong annual performance >= 66)
   if (params.ovr < 73 || annualScore < 66) {
@@ -298,8 +303,11 @@ export function evaluateTotySelection(params: {
     Math.min(9.9, Math.max(7.6, 7.2 + (annualScore - 62) * 0.072)).toFixed(1)
   );
   const communityVoteShare = Math.min(
-    86,
-    Math.max(41, Math.round(40 + (annualScore - 64) * 1.15 + rng() * 6))
+    91,
+    Math.max(
+      41,
+      Math.round(40 + (annualScore - 64) * 1.15 + (params.hypeVoteBonus ?? 0) + rng() * 6)
+    )
   );
   const wonWithoutTitle = !params.wonChampionship;
 
@@ -347,8 +355,10 @@ export interface LeyendasTotyLineupSlot {
   clubEscudo?: string;
   ovr: number;
   rating: number;
+  statLine?: string;
   isPlayer: boolean;
   isRealPlatformPlayer: boolean;
+  isRival?: boolean;
 }
 
 const FORMATION_TEMPLATES: Record<
@@ -404,9 +414,130 @@ const FALLBACK_STARS_FEMALE = [
   'Florencia Carrasco',
 ];
 
+interface TeamWeeklyForm {
+  pj: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  cleanSheets: number;
+  playoffBonus: number;
+  formScore: number; // 0..40 team merit factor
+}
+
+function normalizePosToCode(rawPos: string | undefined, sportKey: LeyendasSportKey): string {
+  const p = (rawPos ?? '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (sportKey === 'futbol') {
+    if (p.includes('ARQ') || p.includes('POR') || p.includes('GK')) return 'ARQ';
+    if (p.includes('DEF') || p.includes('LAT') || p.includes('CEN') || p.includes('ZAG') || p.includes('DF')) return 'DEF';
+    if (p.includes('MED') || p.includes('VOL') || p.includes('ENG') || p.includes('MC') || p.includes('MI')) return 'MED';
+    if (p.includes('DEL') || p.includes('EXT') || p.includes('ATA') || p.includes('PUN') || p.includes('DC')) return 'DEL';
+    return '';
+  }
+  if (sportKey === 'basquet') {
+    if (p.includes('PIV') || p.includes('CEN') || p.includes('POST')) return 'PIV';
+    if (p.includes('ALA') || p.includes('ALE') || p.includes('SF') || p.includes('PF')) return 'ALA';
+    if (p.includes('ESC') || p.includes('SG') || p.includes('TIR')) return 'ESC';
+    if (p.includes('BAS') || p.includes('PG') || p.includes('ARM')) return 'BASE';
+    return '';
+  }
+  if (p.includes('LIB')) return 'LIB';
+  if (p.includes('ARM') || p.includes('LEV')) return 'ARM';
+  if (p.includes('CEN') || p.includes('BLO')) return 'CEN';
+  if (p.includes('PUN') || p.includes('OPU') || p.includes('ATA') || p.includes('REM')) return 'PUN';
+  return '';
+}
+
+function computeTeamWeeklyForms(
+  matches: Array<{
+    status: string;
+    fase?: string;
+    homeTeamId: string;
+    awayTeamId: string;
+    homeScore: number;
+    awayScore: number;
+  }>
+): Map<string, TeamWeeklyForm> {
+  const map = new Map<string, TeamWeeklyForm>();
+  const ensure = (id: string): TeamWeeklyForm => {
+    let cur = map.get(id);
+    if (!cur) {
+      cur = {
+        pj: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        goalsFor: 0,
+        goalsAgainst: 0,
+        cleanSheets: 0,
+        playoffBonus: 0,
+        formScore: 12,
+      };
+      map.set(id, cur);
+    }
+    return cur;
+  };
+
+  for (const m of matches) {
+    if (m.status !== 'FINALIZADO') continue;
+    const home = ensure(m.homeTeamId);
+    const away = ensure(m.awayTeamId);
+
+    home.pj += 1;
+    away.pj += 1;
+    home.goalsFor += m.homeScore;
+    home.goalsAgainst += m.awayScore;
+    away.goalsFor += m.awayScore;
+    away.goalsAgainst += m.homeScore;
+
+    if (m.awayScore === 0) home.cleanSheets += 1;
+    if (m.homeScore === 0) away.cleanSheets += 1;
+
+    if (m.homeScore > m.awayScore) {
+      home.wins += 1;
+      away.losses += 1;
+    } else if (m.awayScore > m.homeScore) {
+      away.wins += 1;
+      home.losses += 1;
+    } else {
+      home.draws += 1;
+      away.draws += 1;
+    }
+
+    const phasePts =
+      m.fase === 'Final'
+        ? 8
+        : m.fase === 'Semifinal'
+        ? 5
+        : m.fase === 'Cuartos'
+        ? 3
+        : m.fase === 'Octavos'
+        ? 1.5
+        : 0;
+    if (phasePts > 0) {
+      home.playoffBonus = Math.max(home.playoffBonus, phasePts);
+      away.playoffBonus = Math.max(away.playoffBonus, phasePts);
+    }
+  }
+
+  for (const form of map.values()) {
+    const winRate = form.pj > 0 ? (form.wins + form.draws * 0.35) / form.pj : 0.4;
+    const diffPerGame = form.pj > 0 ? (form.goalsFor - form.goalsAgainst) / form.pj : 0;
+    form.formScore = Math.max(
+      0,
+      Math.min(40, winRate * 24 + Math.max(-6, Math.min(8, diffPerGame * 2)) + form.playoffBonus)
+    );
+  }
+
+  return map;
+}
+
 /**
  * Builds the complete official Team of the Year (TOTY) starting lineup for the player's
- * sport & year, placing the player in their exact position alongside real platform players.
+ * sport & year, strictly selecting real platform players who actually performed week-by-week
+ * (match events, weekly consistency, stats, and team form), preventing inactive or weak-team
+ * fillers from slipping into the TOTY XI/Quintet.
  */
 export function buildTotyAnnualLineup(params: {
   selection: LeyendasTotySelection;
@@ -429,24 +560,202 @@ export function buildTotyAnnualLineup(params: {
     apellidoPaterno?: string;
     apellido?: string;
     posicion?: string;
+    esSeleccionadoUfro?: boolean;
+    stats?: {
+      partidosJugados?: number;
+      goles?: number;
+      asistencias?: number;
+      tarjetasAmarillas?: number;
+      tarjetasRojas?: number;
+      puntos?: number;
+      rebotes?: number;
+      triples?: number;
+      faltas?: number;
+      aces?: number;
+      bloqueos?: number;
+    };
   }>;
+  matches?: Array<{
+    id: string;
+    status: string;
+    fase?: string;
+    homeTeamId: string;
+    awayTeamId: string;
+    homeScore: number;
+    awayScore: number;
+    events?: Array<{
+      playerId?: string;
+      type: string;
+      pointsDelta?: number;
+    }>;
+    attendance?: {
+      homePresentIds?: string[];
+      awayPresentIds?: string[];
+    };
+  }>;
+  rivalCandidate?: {
+    name: string;
+    clubName: string;
+    clubSigla: string;
+    clubEscudo?: string;
+    ovr: number;
+  } | null;
 }): LeyendasTotyLineupSlot[] {
   const { selection, playerName, branch, allClubs, realPlayers } = params;
+  const matches = params.matches ?? [];
   const template = FORMATION_TEMPLATES[selection.sportKey];
 
+  const teamForms = computeTeamWeeklyForms(matches);
+
+  // Rank clubs by real weekly form first, then OVR
   const matchingClubs = allClubs
     .filter((c) => c.sportKey === selection.sportKey && c.branch === branch)
-    .sort((a, b) => b.ovr - a.ovr);
+    .sort((a, b) => {
+      const formA = a.realTeamId ? (teamForms.get(a.realTeamId)?.formScore ?? 0) : 0;
+      const formB = b.realTeamId ? (teamForms.get(b.realTeamId)?.formScore ?? 0) : 0;
+      if (Math.abs(formB - formA) >= 2) return formB - formA;
+      return b.ovr - a.ovr;
+    });
+
   const clubByRealId = new Map(
     matchingClubs.filter((c) => c.realTeamId).map((c) => [c.realTeamId!, c])
   );
+
+  // Aggregate per-player week-by-week impact from finalized match events & attendance
+  const playerMatchImpact = new Map<
+    string,
+    {
+      impactWeeks: number;
+      attendedWeeks: number;
+      eventGoles: number;
+      eventAsist: number;
+      eventPts: number;
+      eventReb: number;
+      eventTri: number;
+      eventAce: number;
+      eventBlq: number;
+      eventRojas: number;
+    }
+  >();
+
+  for (const m of matches) {
+    if (m.status !== 'FINALIZADO') continue;
+    const impactedInThisMatch = new Set<string>();
+
+    const presentIds = [
+      ...(m.attendance?.homePresentIds ?? []),
+      ...(m.attendance?.awayPresentIds ?? []),
+    ];
+    for (const pid of presentIds) {
+      let rec = playerMatchImpact.get(pid);
+      if (!rec) {
+        rec = {
+          impactWeeks: 0,
+          attendedWeeks: 0,
+          eventGoles: 0,
+          eventAsist: 0,
+          eventPts: 0,
+          eventReb: 0,
+          eventTri: 0,
+          eventAce: 0,
+          eventBlq: 0,
+          eventRojas: 0,
+        };
+        playerMatchImpact.set(pid, rec);
+      }
+      rec.attendedWeeks += 1;
+    }
+
+    for (const ev of m.events ?? []) {
+      if (!ev.playerId) continue;
+      let rec = playerMatchImpact.get(ev.playerId);
+      if (!rec) {
+        rec = {
+          impactWeeks: 0,
+          attendedWeeks: 0,
+          eventGoles: 0,
+          eventAsist: 0,
+          eventPts: 0,
+          eventReb: 0,
+          eventTri: 0,
+          eventAce: 0,
+          eventBlq: 0,
+          eventRojas: 0,
+        };
+        playerMatchImpact.set(ev.playerId, rec);
+      }
+      switch (ev.type) {
+        case 'GOL':
+          rec.eventGoles += 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'ASISTENCIA':
+          rec.eventAsist += 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'PUNTO_1':
+          rec.eventPts += ev.pointsDelta ?? 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'PUNTO_2':
+          rec.eventPts += ev.pointsDelta ?? 2;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'PUNTO_3':
+          rec.eventPts += ev.pointsDelta ?? 3;
+          rec.eventTri += 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'REBOTE':
+          rec.eventReb += 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'PUNTO_VOLEY':
+          rec.eventPts += ev.pointsDelta ?? 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'ACE':
+          rec.eventAce += 1;
+          rec.eventPts += ev.pointsDelta ?? 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'BLOQUEO':
+          rec.eventBlq += 1;
+          rec.eventPts += ev.pointsDelta ?? 1;
+          impactedInThisMatch.add(ev.playerId);
+          break;
+        case 'ROJA':
+          rec.eventRojas += 1;
+          break;
+        default:
+          break;
+      }
+    }
+
+    for (const pid of impactedInThisMatch) {
+      const rec = playerMatchImpact.get(pid);
+      if (rec) rec.impactWeeks += 1;
+    }
+  }
 
   // Find which slot receives the user's player
   let playerSlotIdx = template.findIndex((t) => t.posCode === selection.positionCode);
   if (playerSlotIdx === -1) playerSlotIdx = 0;
 
   const selfNorm = playerName.trim().toLowerCase();
-  const realCandidates = realPlayers
+
+  interface ScoredRealCandidate {
+    name: string;
+    club: (typeof matchingClubs)[number];
+    posCode: string;
+    meritScore: number;
+    hasWeeklyOutput: boolean;
+    ovr: number;
+    rating: number;
+    statLine: string;
+  }
+
+  const scoredCandidates: ScoredRealCandidate[] = realPlayers
     .filter((p) => {
       const club = clubByRealId.get(p.teamId);
       const surname = p.apellidoPaterno ?? p.apellido ?? '';
@@ -454,18 +763,141 @@ export function buildTotyAnnualLineup(params: {
       return Boolean(club) && full.length > 2 && full !== selfNorm;
     })
     .map((p) => {
+      const club = clubByRealId.get(p.teamId)!;
       const surname = p.apellidoPaterno ?? p.apellido ?? '';
+      const fullName = `${p.nombre} ${surname}`.trim();
+      const posCode = normalizePosToCode(p.posicion, selection.sportKey);
+      const st = p.stats ?? {};
+      const ev = playerMatchImpact.get(p.id);
+      const teamForm = teamForms.get(p.teamId);
+
+      const goles = Math.max(st.goles ?? 0, ev?.eventGoles ?? 0);
+      const asist = Math.max(st.asistencias ?? 0, ev?.eventAsist ?? 0);
+      const pts = Math.max(st.puntos ?? 0, ev?.eventPts ?? 0);
+      const reb = Math.max(st.rebotes ?? 0, ev?.eventReb ?? 0);
+      const tri = Math.max(st.triples ?? 0, ev?.eventTri ?? 0);
+      const ace = Math.max(st.aces ?? 0, ev?.eventAce ?? 0);
+      const blq = Math.max(st.bloqueos ?? 0, ev?.eventBlq ?? 0);
+      const rojas = Math.max(st.tarjetasRojas ?? 0, ev?.eventRojas ?? 0);
+      const pj = Math.max(st.partidosJugados ?? 0, ev?.attendedWeeks ?? 0, ev?.impactWeeks ?? 0);
+      const impactWeeks = Math.max(
+        ev?.impactWeeks ?? 0,
+        pj > 0 && (goles + asist + pts + reb + ace + blq) > 0
+          ? Math.min(pj, Math.max(1, Math.round((goles + asist + Math.ceil(pts / 8) + ace + blq) * 0.65)))
+          : 0
+      );
+
+      let individualScore = 0;
+      let statLine = '';
+      let hasWeeklyOutput = false;
+
+      if (selection.sportKey === 'futbol') {
+        const isDefensive = posCode === 'DEF' || posCode === 'ARQ';
+        if (isDefensive) {
+          const cs = teamForm?.cleanSheets ?? 0;
+          const gaPerGame =
+            teamForm && teamForm.pj > 0 ? teamForm.goalsAgainst / teamForm.pj : 1.8;
+          const defensiveSolidity = teamForm && teamForm.pj > 0
+            ? Math.max(0, (2.4 - gaPerGame) * 9) + cs * 5.5
+            : 0;
+          individualScore =
+            defensiveSolidity +
+            goles * 5 +
+            asist * 4 +
+            Math.min(10, pj * 1.6) +
+            impactWeeks * 2.5 -
+            rojas * 7;
+          hasWeeklyOutput = pj >= 2 || cs >= 1 || goles + asist >= 1 || (teamForm?.wins ?? 0) >= 2;
+          statLine =
+            cs > 0
+              ? `${cs} valla${cs === 1 ? '' : 's'} invicta${cs === 1 ? '' : 's'} · ${goles + asist} G/A`
+              : goles + asist > 0
+              ? `${goles} G · ${asist} A en ${Math.max(1, pj)} PJ`
+              : `${Math.max(1, pj)} PJ · ${teamForm?.wins ?? 0}G con ${club.sigla}`;
+        } else {
+          individualScore =
+            goles * 5.2 +
+            asist * 3.8 +
+            impactWeeks * 3.4 +
+            Math.min(8, pj * 1.1) -
+            rojas * 7;
+          hasWeeklyOutput = goles + asist >= 2 || impactWeeks >= 2;
+          statLine = `${goles} G · ${asist} A${impactWeeks > 0 ? ` · ${impactWeeks} fechas` : ''}`;
+        }
+      } else if (selection.sportKey === 'basquet') {
+        individualScore =
+          pts * 0.55 +
+          reb * 1.1 +
+          asist * 1.35 +
+          tri * 1.6 +
+          impactWeeks * 3.2;
+        hasWeeklyOutput = pts >= 8 || reb + asist >= 5 || impactWeeks >= 2;
+        statLine = `${pts} PTS · ${reb} REB · ${asist} AST`;
+      } else {
+        individualScore =
+          pts * 0.72 +
+          ace * 2.6 +
+          blq * 2.8 +
+          asist * 0.8 +
+          impactWeeks * 3.2;
+        hasWeeklyOutput = pts >= 6 || ace + blq >= 3 || impactWeeks >= 2;
+        statLine = `${pts} PTS · ${blq} BLQ · ${ace} ACE`;
+      }
+
+      // Team performance weighting: strongly favors players from winning / high-form teams,
+      // while still allowing truly extraordinary individual performers on mid-table teams.
+      const teamFormBonus = teamForm
+        ? teamForm.formScore * 0.75
+        : Math.max(0, (club.ovr - 68) * 0.75);
+      const weakTeamPenalty =
+        teamForm && teamForm.pj >= 3 && teamForm.wins === 0 && individualScore < 22
+          ? -18
+          : teamForm && teamForm.pj >= 3 && teamForm.wins / teamForm.pj < 0.25 && individualScore < 26
+          ? -10
+          : 0;
+      const seleccionBonus = p.esSeleccionadoUfro ? 4 : 0;
+
+      const meritScore = Math.max(
+        0,
+        individualScore + teamFormBonus + weakTeamPenalty + seleccionBonus
+      );
+
+      const derivedOvr = Math.max(
+        77,
+        Math.min(94, Math.round(74 + Math.min(18, meritScore * 0.28) + (club.ovr - 74) * 0.25))
+      );
+      const derivedRating = Number(
+        Math.min(9.6, Math.max(7.8, 7.6 + Math.min(1.9, meritScore * 0.028))).toFixed(1)
+      );
+
       return {
-        name: `${p.nombre} ${surname}`.trim(),
-        club: clubByRealId.get(p.teamId)!,
-        pos: (p.posicion ?? '').toUpperCase(),
+        name: fullName,
+        club,
+        posCode,
+        meritScore,
+        hasWeeklyOutput,
+        ovr: derivedOvr,
+        rating: derivedRating,
+        statLine,
       };
-    });
+    })
+    .filter((c) => c.hasWeeklyOutput && c.meritScore >= 16)
+    .sort((a, b) => b.meritScore - a.meritScore);
 
   const usedNames = new Set<string>([selfNorm]);
+  const clubPickCounts = new Map<string, number>();
   const fallbackNames = branch === 'mujer' ? FALLBACK_STARS_FEMALE : FALLBACK_STARS_MALE;
   let fallbackIdx = 0;
   let clubCursor = 0;
+
+  // Top-performing clubs only for fallback slots (top 60% of ranked clubs)
+  const topClubs = matchingClubs.slice(0, Math.max(3, Math.ceil(matchingClubs.length * 0.6)));
+
+  let rivalPlaced = false;
+  const rivalCanAppear =
+    Boolean(params.rivalCandidate) &&
+    (params.rivalCandidate?.ovr ?? 0) >= 82 &&
+    !usedNames.has((params.rivalCandidate?.name ?? '').toLowerCase());
 
   return template.map((slot, idx) => {
     if (idx === playerSlotIdx) {
@@ -480,20 +912,30 @@ export function buildTotyAnnualLineup(params: {
         clubEscudo: selection.clubEscudo,
         ovr: selection.playerOvr,
         rating: selection.individualRating,
+        statLine: selection.statHighlight,
         isPlayer: true,
         isRealPlatformPlayer: false,
       };
     }
 
-    // Prefer a real platform player who matches this position or any real club star
+    // Helper that respects max-2-per-club diversity unless no other candidate exists
+    const pickBestReal = (strictPos: boolean, respectClubCap: boolean) =>
+      scoredCandidates.find((c) => {
+        if (usedNames.has(c.name.toLowerCase())) return false;
+        if (strictPos && c.posCode !== slot.posCode) return false;
+        if (respectClubCap && (clubPickCounts.get(c.club.id) ?? 0) >= 2) return false;
+        return true;
+      });
+
     const realMatch =
-      realCandidates.find(
-        (c) => !usedNames.has(c.name.toLowerCase()) && c.pos.includes(slot.posCode)
-      ) ?? realCandidates.find((c) => !usedNames.has(c.name.toLowerCase()));
+      pickBestReal(true, true) ??
+      pickBestReal(false, true) ??
+      pickBestReal(true, false) ??
+      pickBestReal(false, false);
 
     if (realMatch) {
       usedNames.add(realMatch.name.toLowerCase());
-      const starOvr = Math.max(76, Math.min(93, realMatch.club.ovr + 4));
+      clubPickCounts.set(realMatch.club.id, (clubPickCounts.get(realMatch.club.id) ?? 0) + 1);
       return {
         slotId: slot.slotId,
         row: slot.row,
@@ -503,14 +945,37 @@ export function buildTotyAnnualLineup(params: {
         clubName: realMatch.club.name,
         clubSigla: realMatch.club.sigla,
         clubEscudo: realMatch.club.escudo,
-        ovr: starOvr,
-        rating: Number((8.1 + ((idx * 3) % 9) * 0.1).toFixed(1)),
+        ovr: realMatch.ovr,
+        rating: realMatch.rating,
+        statLine: realMatch.statLine,
         isPlayer: false,
         isRealPlatformPlayer: true,
       };
     }
 
-    // Fallback to top campus clubs with authentic UFRO student names
+    // Place the Generational Rival in one attacking/midfield slot if they had an elite year and no real candidate filled it
+    if (rivalCanAppear && !rivalPlaced && params.rivalCandidate && idx <= 2) {
+      rivalPlaced = true;
+      usedNames.add(params.rivalCandidate.name.toLowerCase());
+      return {
+        slotId: slot.slotId,
+        row: slot.row,
+        positionCode: slot.posCode,
+        positionLabel: slot.label,
+        playerName: params.rivalCandidate.name,
+        clubName: params.rivalCandidate.clubName,
+        clubSigla: params.rivalCandidate.clubSigla,
+        clubEscudo: params.rivalCandidate.clubEscudo,
+        ovr: params.rivalCandidate.ovr,
+        rating: Number(Math.min(9.4, Math.max(8.2, 7.6 + (params.rivalCandidate.ovr - 75) * 0.09)).toFixed(1)),
+        statLine: 'Rival generacional · Temporada élite',
+        isPlayer: false,
+        isRealPlatformPlayer: false,
+        isRival: true,
+      };
+    }
+
+    // Fallback strictly from TOP-performing clubs (never weak/bottom clubs)
     let name = fallbackNames[fallbackIdx % fallbackNames.length];
     while (usedNames.has(name.toLowerCase()) && fallbackIdx < fallbackNames.length * 2) {
       fallbackIdx += 1;
@@ -519,8 +984,14 @@ export function buildTotyAnnualLineup(params: {
     fallbackIdx += 1;
     usedNames.add(name.toLowerCase());
 
-    const club = matchingClubs[clubCursor % Math.max(1, matchingClubs.length)];
+    const club = topClubs[clubCursor % Math.max(1, topClubs.length)];
     clubCursor += 1;
+    const clubForm = club?.realTeamId ? teamForms.get(club.realTeamId) : undefined;
+    const fallbackStat =
+      clubForm && clubForm.pj > 0
+        ? `Figura regular · ${clubForm.wins}G en ${clubForm.pj} PJ`
+        : 'Figura destacada · Top tabla UFRO';
+
     return {
       slotId: slot.slotId,
       row: slot.row,
@@ -530,8 +1001,9 @@ export function buildTotyAnnualLineup(params: {
       clubName: club?.name ?? 'Selección Campus UFRO',
       clubSigla: club?.sigla ?? 'UFRO',
       clubEscudo: club?.escudo,
-      ovr: Math.max(78, Math.min(91, (club?.ovr ?? 78) + 4)),
-      rating: Number((8.2 + ((idx * 2) % 8) * 0.1).toFixed(1)),
+      ovr: Math.max(80, Math.min(92, (club?.ovr ?? 79) + 4)),
+      rating: Number((8.3 + ((idx * 2) % 7) * 0.1).toFixed(1)),
+      statLine: fallbackStat,
       isPlayer: false,
       isRealPlatformPlayer: false,
     };

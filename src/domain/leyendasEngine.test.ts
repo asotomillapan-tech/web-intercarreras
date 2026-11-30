@@ -982,9 +982,30 @@ describe('leyendasEngine', () => {
   it('builds complete TOTY annual lineups across all 3 sports incorporating real platform players', () => {
     const clubs = buildLeyendasTeamsFromTournament(SAMPLE_TEAMS, SAMPLE_MATCHES);
     const realPlayers = [
-      { id: 'p1', teamId: 'eq-ind-1', nombre: 'Bastián', apellido: 'Mendoza', posicion: 'DEL' },
-      { id: 'p2', teamId: 'eq-ind-1', nombre: 'Felipe', apellido: 'Rojas', posicion: 'MED' },
-      { id: 'p3', teamId: 'eq-ind-2', nombre: 'Diego', apellido: 'Salas', posicion: 'DEF' },
+      {
+        id: 'p1',
+        teamId: 'eq-ind-1',
+        nombre: 'Bastián',
+        apellido: 'Mendoza',
+        posicion: 'DEL',
+        stats: { partidosJugados: 6, goles: 8, asistencias: 3 },
+      },
+      {
+        id: 'p2',
+        teamId: 'eq-ind-1',
+        nombre: 'Felipe',
+        apellido: 'Rojas',
+        posicion: 'MED',
+        stats: { partidosJugados: 6, goles: 3, asistencias: 6 },
+      },
+      {
+        id: 'p3',
+        teamId: 'eq-ind-2',
+        nombre: 'Diego',
+        apellido: 'Salas',
+        posicion: 'DEF',
+        stats: { partidosJugados: 6, goles: 1, asistencias: 2 },
+      },
     ];
 
     const expectations: Array<{ sportKey: 'futbol' | 'basquet' | 'voley'; pos: string; count: number }> = [
@@ -1029,6 +1050,7 @@ describe('leyendasEngine', () => {
         branch: 'hombre',
         allClubs: clubs,
         realPlayers,
+        matches: SAMPLE_MATCHES,
       });
 
       assert.equal(lineup.length, exp.count, `Expected ${exp.count} slots for ${exp.sportKey}`);

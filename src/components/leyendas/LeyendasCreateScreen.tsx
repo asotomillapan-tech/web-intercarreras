@@ -6,14 +6,18 @@ import {
   RefreshCw,
   Shield,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import { UFRO_CAREERS } from '../../data/ufroSeed';
 import {
   inferCareerYears,
   SPORT_CONFIG,
   type LeyendasBranch,
+  type LeyendasDailyBlitzEntry,
+  type LeyendasDailyBlitzScenario,
   type LeyendasSportKey,
 } from '../../domain/leyendasEngine';
+import { TeamCrest } from '../TeamCrest';
 import { TotyCrestBadge } from '../TotyVisuals';
 
 export interface LocalHofEntry {
@@ -44,6 +48,9 @@ interface LeyendasCreateScreenProps {
   creationError: string | null;
   sportPositions: SportPositionOption[];
   localHof: LocalHofEntry[];
+  dailyScenario?: LeyendasDailyBlitzScenario | null;
+  dailyEntries?: LeyendasDailyBlitzEntry[];
+  onStartDailyBlitz?: () => void;
   onPlayerNameChange: (value: string) => void;
   onClearError: () => void;
   onRandomName: () => void;
@@ -64,6 +71,9 @@ export function LeyendasCreateScreen({
   creationError,
   sportPositions,
   localHof,
+  dailyScenario,
+  dailyEntries = [],
+  onStartDailyBlitz,
   onPlayerNameChange,
   onClearError,
   onRandomName,
@@ -267,8 +277,84 @@ export function LeyendasCreateScreen({
         </div>
       </div>
 
-      {/* Right Column: How it works + Local Hall of Fame */}
+      {/* Right Column: Daily Blitz + How it works + Local Hall of Fame */}
       <div className="lg:col-span-5 space-y-6">
+        {dailyScenario && onStartDailyBlitz && (
+          <div
+            data-testid="leyendas-daily-blitz-card"
+            className="rounded-3xl bg-gradient-to-br from-[#171631] via-[#0e0f1c] to-[#0c0c10] border border-[#707ef9]/45 p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reto Diario Relámpago · {dailyScenario.displayDate}</span>
+                </p>
+                <h3 className="text-xl font-medium tracking-[-0.02em] text-white">
+                  {dailyScenario.title}
+                </h3>
+              </div>
+              <span className="shrink-0 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[11px] font-mono text-[#c8ceff] tabular-nums">
+                2 semestres
+              </span>
+            </div>
+
+            <p className="text-xs text-white/65 leading-relaxed">{dailyScenario.tagline}</p>
+
+            <div className="rounded-2xl bg-[#09090d]/85 border border-white/[0.08] p-3.5 flex items-center gap-3">
+              <TeamCrest
+                escudo={dailyScenario.club.escudo}
+                sigla={dailyScenario.club.sigla}
+                nombre={dailyScenario.club.name}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-white truncate">
+                  {dailyScenario.club.name} ({dailyScenario.club.div})
+                </p>
+                <p className="text-[11px] text-white/55 truncate">
+                  {SPORT_CONFIG[dailyScenario.sportKey].shortName} ·{' '}
+                  {dailyScenario.branch === 'mujer' ? 'Mujeres' : 'Hombres'} · {dailyScenario.pos} ·{' '}
+                  OVR inicial {dailyScenario.startOvr}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              id="btn-leyendas-daily-blitz"
+              onClick={onStartDailyBlitz}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-amber-300 hover:bg-amber-200 text-[#050507] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+            >
+              <Zap className="w-4 h-4" />
+              <span>Jugar Reto de Hoy ({dailyScenario.displayDate})</span>
+            </button>
+
+            {dailyEntries.length > 0 && (
+              <div className="pt-3 border-t border-white/[0.08] space-y-2">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-white/50">
+                  Mejores marcas de hoy en este dispositivo
+                </p>
+                <div className="space-y-1.5">
+                  {dailyEntries.slice(0, 3).map((e, i) => (
+                    <div
+                      key={e.id}
+                      className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                    >
+                      <span className="text-white/85 truncate">
+                        #{i + 1} {e.playerName}
+                      </span>
+                      <span className="text-amber-300 font-semibold shrink-0">
+                        {e.score.toLocaleString('es-CL')} pts · {e.maxOvr} OVR
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-6 sm:p-7 space-y-5">
           <div className="space-y-1">
             <p className="text-xs text-[#a5b0ff]">Novedades de temporada</p>

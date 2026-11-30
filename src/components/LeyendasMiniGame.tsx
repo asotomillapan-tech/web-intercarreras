@@ -29,7 +29,11 @@ interface LeyendasMiniGameProps {
 
 type AimZone = 'LEFT' | 'CENTER' | 'RIGHT';
 
-function playSynthFeedback(tier: 'PERFECT' | 'GOOD' | 'MISS', muted: boolean) {
+function playSynthFeedback(
+  tier: 'PERFECT' | 'GOOD' | 'MISS',
+  muted: boolean,
+  highHype = false
+) {
   if (muted || typeof window === 'undefined') return;
   try {
     const AudioCtx =
@@ -62,6 +66,9 @@ function playSynthFeedback(tier: 'PERFECT' | 'GOOD' | 'MISS', muted: boolean) {
       playTone(523.25, 0, 0.14);
       playTone(659.25, 0.09, 0.16);
       playTone(783.99, 0.18, 0.28);
+      if (highHype) {
+        playTone(1046.5, 0.26, 0.36, 'sine', 0.07);
+      }
     } else if (tier === 'GOOD') {
       playTone(440, 0, 0.14);
       playTone(587.33, 0.1, 0.22);
@@ -72,7 +79,7 @@ function playSynthFeedback(tier: 'PERFECT' | 'GOOD' | 'MISS', muted: boolean) {
 
     window.setTimeout(() => {
       ctx.close().catch(() => {});
-    }, 700);
+    }, 750);
   } catch {
     // Audio optional
   }
@@ -194,7 +201,7 @@ export function LeyendasMiniGame({
     const weatherXp = res.success && scenario.weather ? scenario.weather.bonusXp : 0;
     const finalRes: LeyendasMiniGameOutcome =
       weatherXp > 0 ? { ...res, ovrXpDelta: res.ovrXpDelta + weatherXp } : res;
-    playSynthFeedback(tier, muted);
+    playSynthFeedback(tier, muted, (scenario.hypeLevel ?? 0) >= 85);
     setOutcome(finalRes);
     setPhase('RESOLVED');
   }, [phase, perfectHalf, goodHalf, aimZone, scenario, muted]);
@@ -297,22 +304,36 @@ export function LeyendasMiniGame({
           </button>
         </div>
 
-        {/* Temuco Weather / UFRO Venue & Active Trait Modifiers Strip */}
-        {(scenario.weather || (scenario.activeTraitNames && scenario.activeTraitNames.length > 0)) && (
+        {/* Temuco Weather / UFRO Venue, Campus Hype & Active Trait Modifiers Strip */}
+        {(scenario.weather ||
+          (scenario.activeTraitNames && scenario.activeTraitNames.length > 0) ||
+          (scenario.hypeBanner && (scenario.hypeLevel ?? 0) >= 65)) && (
           <div
             data-testid="leyendas-weather-bar"
             className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 text-xs"
           >
-            {scenario.weather && (
-              <div className="flex items-center gap-2.5 min-w-0">
-                <WeatherIcon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
-                <div className="min-w-0">
-                  <span className="font-medium text-white">{scenario.weather.label}</span>
-                  <span className="text-white/50"> · {scenario.weather.venue}</span>
-                  <p className="text-[11px] text-[#c8ceff]/85">{scenario.weather.effectLabel}</p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+              {scenario.weather && (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <WeatherIcon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="font-medium text-white">{scenario.weather.label}</span>
+                    <span className="text-white/50"> · {scenario.weather.venue}</span>
+                    <p className="text-[11px] text-[#c8ceff]/85">{scenario.weather.effectLabel}</p>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+
+              {scenario.hypeBanner && (scenario.hypeLevel ?? 0) >= 65 && (
+                <div
+                  data-testid="leyendas-hype-venue-banner"
+                  className="flex items-center gap-2 text-amber-200"
+                >
+                  <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="text-[11px] font-medium">{scenario.hypeBanner}</span>
+                </div>
+              )}
+            </div>
 
             {scenario.activeTraitNames && scenario.activeTraitNames.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">

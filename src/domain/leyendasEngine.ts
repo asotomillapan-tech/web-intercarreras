@@ -45,6 +45,24 @@ import {
   enrichScenarioContextWithTeammate,
   type LeyendasTeammateProfile,
 } from './leyendasSquadNarratives';
+import {
+  createGenerationalRival,
+  evolveGenerationalRival,
+  type LeyendasRivalProfile,
+} from './leyendasRival';
+import {
+  clampCampusHype,
+  computeCampusHypeUpdate,
+  getCampusHypeTier,
+} from './leyendasCampusHype';
+import {
+  buildContractPromiseForOffer,
+  createInitialScholarshipStatus,
+  evaluateContractPromiseAtYearEnd,
+  evaluateScholarshipAnnualRenewal,
+  type LeyendasContractPromise,
+  type LeyendasScholarshipStatus,
+} from './leyendasContracts';
 
 export * from './leyendasSpecialModes';
 export * from './leyendasFocusCards';
@@ -56,6 +74,12 @@ export * from './leyendasWeather';
 export * from './leyendasBracket';
 export * from './leyendasSquadNarratives';
 export * from './leyendasChallenges';
+export * from './leyendasRival';
+export * from './leyendasShootout';
+export * from './leyendasContracts';
+export * from './leyendasCampusHype';
+export * from './leyendasDailyBlitz';
+export * from './leyendasRecords';
 
 export type LeyendasSportKey = 'futbol' | 'basquet' | 'voley';
 export type LeyendasBranch = 'hombre' | 'mujer';
@@ -136,6 +160,7 @@ export interface LeyendasTransferOffer {
   tag: 'TRAICIÓN' | 'MISMA CARRERA' | 'SALTO DE DIVISIÓN' | 'EQUIPO REAL UFRO' | 'PROYECTO COMPETITIVO';
   pitch: string;
   rolePromise: 'Titular Indiscutido' | 'Estrella del Plantel' | 'Rotación Clave';
+  contractPromise?: LeyendasContractPromise;
 }
 
 export interface LeyendasTimelineEntry {
@@ -225,6 +250,8 @@ export interface LeyendasMiniGameScenario {
   speedMultiplier: number;
   weather?: LeyendasMatchCondition;
   activeTraitNames?: string[];
+  hypeBanner?: string;
+  hypeLevel?: number;
 }
 
 export interface LeyendasMiniGameOutcome {
@@ -277,7 +304,14 @@ export interface LeyendasCareerState {
   trophies: LeyendasTrophyRecord[];
   awards: LeyendasAwardRecord[];
   timeline: LeyendasTimelineEntry[];
-  rival: LeyendasRival | null;
+  rival: LeyendasRivalProfile | null;
+  campusHype?: number; // 0..100 Hinchada y Ambiente en el Campus
+  scholarshipStatus?: LeyendasScholarshipStatus;
+  activeContractPromise?: LeyendasContractPromise | null;
+  unbeatenClutchStreak?: number;
+  consecutiveTotyStreak?: number;
+  isDailyBlitz?: boolean;
+  dailyBlitzDayKey?: string;
   qualifiedForInterfacultadYear?: number | null;
   qualifiedForCnuYear?: number | null;
   lastInterviewYear?: number | null;
@@ -304,6 +338,12 @@ export interface LeyendasCareerState {
     injuryNote?: string;
     ovrChange?: number;
     gauntletBadge?: string;
+    hypeDelta?: number;
+    contractPromiseNote?: string;
+    scholarshipNote?: string;
+    rivalHighlightNote?: string;
+    lastSemesterGoals?: number;
+    wonDiv1TitleThisSemester?: boolean;
   } | null;
   pendingLoanOffers: LeyendasClub[];
   pendingTransferOffers: LeyendasTransferOffer[];
@@ -925,7 +965,7 @@ export function initRecurringRival(
   branch: LeyendasBranch,
   rng: () => number = Math.random,
   excludePlayerName?: string
-): LeyendasRival {
+): LeyendasRivalProfile {
   const sameDiv = allClubs.filter(
     (c) =>
       c.sportKey === playerTeam.sportKey &&
@@ -940,7 +980,7 @@ export function initRecurringRival(
     : rawNames;
   const pool = eligibleNames.length > 0 ? eligibleNames : rawNames;
   const name = pool[Math.floor(rng() * pool.length)];
-  return {
+  const baseRival: LeyendasRival = {
     name,
     clubId: club.id,
     clubName: club.name,
@@ -948,6 +988,12 @@ export function initRecurringRival(
     h2hWins: 0,
     h2hLosses: 0,
   };
+  return createGenerationalRival({
+    baseRival,
+    rivalClub: club,
+    sportKey: playerTeam.sportKey,
+    rng,
+  });
 }
 
 export function rollSportInjury(
@@ -1327,29 +1373,34 @@ export function getVisualMiniGameScenario(
     isRivalClash: overrides?.isRivalClash,
   });
 
+  const hypeLevel = clampCampusHype(career.campusHype ?? 28);
+  const hypeTier = getCampusHypeTier(hypeLevel, career.sportKey);
+
   const sweetSpotWidth = Math.max(
     8,
     Math.min(
-      26,
+      28,
       Math.round(
         14 +
           ovrBonusWidth * 0.5 +
           injuredPenalty +
           weather.sweetSpotDelta +
-          traitMods.sweetSpotBonus
+          traitMods.sweetSpotBonus +
+          hypeTier.sweetSpotBonus
       )
     )
   );
   const goodZoneWidth = Math.max(
     22,
     Math.min(
-      48,
+      50,
       Math.round(
         34 +
           ovrBonusWidth +
           injuredPenalty +
           weather.sweetSpotDelta * 1.2 +
-          traitMods.sweetSpotBonus * 1.4
+          traitMods.sweetSpotBonus * 1.4 +
+          hypeTier.sweetSpotBonus * 1.2
       )
     )
   );
@@ -1377,6 +1428,8 @@ export function getVisualMiniGameScenario(
     speedMultiplier,
     weather,
     activeTraitNames: traitMods.activeTraitNames,
+    hypeBanner: hypeTier.venueBanner,
+    hypeLevel,
   };
 
   const withMate = (ctx: string) =>
@@ -2193,12 +2246,20 @@ export function generateTransferOffers(
         ? `Oportunidad inmediata de ascender a ${club.div} y pelear el título.`
         : `Plantel competitivo (${club.ovr} OVR) con ambición de playoffs.`;
 
-    return {
+    const baseOffer: LeyendasTransferOffer = {
       id: `offer-${club.id}-${career.year}`,
       club,
       tag,
       pitch,
       rolePromise,
+    };
+    return {
+      ...baseOffer,
+      contractPromise: buildContractPromiseForOffer({
+        offer: baseOffer,
+        playerOvr: career.ovr,
+        year: career.year,
+      }),
     };
   });
 }
@@ -2526,6 +2587,10 @@ export function simulateSemesterFull(params: {
   let groupTable: LeyendasGroupTableSnapshot | null = null;
   let playoffBracket: LeyendasPlayoffBracketSnapshot | null = null;
   let wonTitleInLowerDiv = false;
+  let wonIntercarrerasThisSem = false;
+  let reachedFinalThisSem = false;
+  let reachedSemifinalOrBetterThisSem = false;
+  let wonDiv1TitleThisSem = false;
   const nextLastInterviewYear = interview ? prev.year : (prev.lastInterviewYear ?? null);
   let headline = '';
   let subheadline = '';
@@ -2801,6 +2866,12 @@ export function simulateSemesterFull(params: {
     if (wonIntercarreras && (boostedTeam.div === '2ª Div' || boostedTeam.div === '3ª Div')) {
       wonTitleInLowerDiv = true;
     }
+    wonIntercarrerasThisSem = wonIntercarreras;
+    reachedFinalThisSem = wonIntercarreras || finalist;
+    reachedSemifinalOrBetterThisSem = wonIntercarreras || finalist || thirdPlace;
+    wonDiv1TitleThisSem =
+      wonIntercarreras &&
+      (boostedTeam.div === '1ª Div' || prev.sportKey !== 'futbol' || prev.branch === 'mujer');
 
     if (gauntlet) {
       gauntletBadge = gauntlet.wonChampionship
@@ -3024,10 +3095,11 @@ export function simulateSemesterFull(params: {
     }
 
     // Official Team of the Year (TOTY): purely based on individual performance in ANY position,
-    // completely independent of winning the championship or other awards.
+    // boosted by Campus Hype community backing and Traits.
     const totyTraitBonus =
       (activeTraits.has('PLAYOFF_WALL') ? 3.5 : 0) +
       (activeTraits.has('TOTY_MAGNET') ? 3 : 0);
+    const hypeTierForToty = getCampusHypeTier(prev.campusHype ?? 28, prev.sportKey);
 
     const totyResult = evaluateTotySelection({
       year: prev.year,
@@ -3051,6 +3123,8 @@ export function simulateSemesterFull(params: {
       matchesPlayed,
       wonChampionship: wonIntercarreras,
       traitBonus: totyTraitBonus,
+      hypeScoreBonus: hypeTierForToty.totyScoreBonus,
+      hypeVoteBonus: hypeTierForToty.totyVoteBonus,
       rng,
     });
 
@@ -3073,21 +3147,151 @@ export function simulateSemesterFull(params: {
     nextS1IndividualScore = null;
   }
 
-  // Update Rival H2H (affected by Deportes UFRO interview psychology!)
-  let nextRival = prev.rival;
-  if (nextRival) {
-    const wonH2h =
-      nextOvr + (interview?.h2hBonus ?? 0) + (rng() * 14 - 7) >= nextRival.ovr;
-    nextRival = {
-      ...nextRival,
-      ovr: Math.min(97, nextRival.ovr + (rng() < 0.55 ? 1 : 0)),
-      h2hWins: nextRival.h2hWins + (wonH2h ? 1 : 0),
-      h2hLosses: nextRival.h2hLosses + (wonH2h ? 0 : 1),
-    };
+  // Evaluate Year-End Transfer Contract Promise & Interactive Sports Scholarship Renewal (S2)
+  let nextContractPromise = prev.activeContractPromise ?? null;
+  let contractPromiseNote: string | undefined;
+  let contractPromiseHypeDelta = 0;
+  let nextScholarshipStatus =
+    prev.scholarshipStatus ?? createInitialScholarshipStatus(nextScholarship);
+  let finalHasScholarship = nextScholarship;
+  let scholarshipNote: string | undefined;
+
+  if (prev.semester === 2) {
+    const promiseEval = evaluateContractPromiseAtYearEnd({
+      promise: prev.activeContractPromise,
+      currentClub: boostedTeam,
+      playerOvr: nextOvr,
+      reachedSemifinalOrBetter: reachedSemifinalOrBetterThisSem,
+      wonAnyTrophyThisYear: trophiesWon.length > 0,
+      promotedThisYear: Boolean(promotedLabel),
+    });
+    if (promiseEval) {
+      nextContractPromise = null;
+      contractPromiseNote = `${promiseEval.headline} — ${promiseEval.detail}`;
+      contractPromiseHypeDelta = promiseEval.hypeDelta;
+      if (promiseEval.xpBonus !== 0) {
+        const promOvr = applyOvrXpDelta({
+          currentOvr: nextOvr,
+          currentProgress: nextOvrProgress,
+          xpDelta: promiseEval.xpBonus,
+          ovrCap,
+          semestersPlayed: prev.semestersPlayed,
+          momentum: nextMomentum,
+        });
+        nextOvr = promOvr.nextOvr;
+        nextOvrProgress = promOvr.nextProgress;
+        appliedDelta += promOvr.ovrDelta;
+      }
+      newTimeline.push({
+        id: `tl-promise-${prev.year}`,
+        year: prev.year,
+        semester: 2,
+        badge: promiseEval.fulfilled ? 'PROMESA CUMPLIDA' : 'PROMESA',
+        title: promiseEval.headline,
+        detail: promiseEval.detail,
+        tone: promiseEval.fulfilled ? 'gold' : 'danger',
+      });
+    }
+
+    const renewalEval = evaluateScholarshipAnnualRenewal({
+      status: {
+        ...nextScholarshipStatus,
+        active: prev.hasScholarship || nextScholarshipStatus.active,
+      },
+      ovr: nextOvr,
+      gpa: nextGpa,
+      playedSeleccionThisYear: Boolean(seleccionLabel) || nextCaps > prev.caps,
+    });
+    nextScholarshipStatus = renewalEval.nextStatus;
+    if (renewalEval.note) {
+      scholarshipNote = renewalEval.note;
+    }
+    if (renewalEval.lostScholarship) {
+      finalHasScholarship = false;
+      newTimeline.push({
+        id: `tl-beca-rev-${prev.year}`,
+        year: prev.year,
+        semester: 2,
+        badge: 'BECA UFRO',
+        title: 'Beca Deportiva UFRO revocada',
+        detail: renewalEval.note ?? 'No se cumplió la exigencia anual deportiva/académica.',
+        tone: 'danger',
+      });
+    } else if (nextScholarshipStatus.active) {
+      finalHasScholarship = true;
+    }
+  } else if (nextScholarshipStatus.active) {
+    finalHasScholarship = true;
   }
 
+  // Update Campus Hype / Hinchada UFRO (0..100)
+  const stayedLoyalOwnCareer =
+    boostedTeam.carrera.toLowerCase().trim() === prev.career.toLowerCase().trim();
+  const momentSucceeded = gauntlet
+    ? gauntlet.wonChampionship || gauntlet.roundsCleared >= 2
+    : params.momentDelta.success === true || params.momentDelta.ovrDelta > 0;
+  const hypeUpdate = computeCampusHypeUpdate({
+    currentHype: prev.campusHype ?? 28,
+    momentSuccess: momentSucceeded,
+    momentPerfect: Boolean(params.momentPerfect || gauntlet?.wonChampionship),
+    trophiesWonCount: trophiesWon.length,
+    wonToty: Boolean(totySelection),
+    stayedLoyalToOwnCareer: stayedLoyalOwnCareer,
+    interviewMindGameWon:
+      interview?.rivalConfidence === 'INTIMIDADO' ||
+      interview?.rivalConfidence === 'EXCESO_CONFIANZA',
+    interviewBackfired: interview?.rivalConfidence === 'MOTIVADO',
+    contractPromiseDelta: contractPromiseHypeDelta,
+  });
+
+  // Update Generational Rival in parallel (H2H, Finals clash, TOTY race, Selección UFRO co-op!)
+  let nextRival = prev.rival;
+  let rivalHighlightNote: string | undefined;
+  if (nextRival) {
+    const rivalRes = evolveGenerationalRival({
+      rival: nextRival,
+      sportKey: prev.sportKey,
+      year: prev.year,
+      semester: prev.semester,
+      playerOvr: nextOvr,
+      playerTeamName: boostedTeam.name,
+      interviewH2hBonus: interview?.h2hBonus ?? 0,
+      playerWonChampionship: wonIntercarrerasThisSem,
+      playerWasFinalist: reachedFinalThisSem,
+      playerWonToty: Boolean(totySelection),
+      playerCalledToSeleccion: Boolean(seleccionLabel) || nextCaps > prev.caps,
+      rng,
+    });
+    nextRival = rivalRes.nextRival;
+    if (rivalRes.timelineNote) {
+      rivalHighlightNote = `${rivalRes.timelineNote.title} — ${rivalRes.timelineNote.detail}`;
+      newTimeline.push({
+        id: `tl-rival-gen-${prev.year}-${prev.semester}`,
+        year: prev.year,
+        semester: prev.semester,
+        badge: rivalRes.timelineNote.badge,
+        title: rivalRes.timelineNote.title,
+        detail: rivalRes.timelineNote.detail,
+        tone: rivalRes.timelineNote.tone,
+      });
+    }
+  }
+
+  // Update Records Book live streaks
+  const nextUnbeatenClutchStreak = momentSucceeded
+    ? (prev.unbeatenClutchStreak ?? 0) + 1
+    : 0;
+  const nextConsecutiveTotyStreak =
+    prev.semester === 2
+      ? totySelection
+        ? (prev.consecutiveTotyStreak ?? 0) + 1
+        : 0
+      : (prev.consecutiveTotyStreak ?? 0);
+
   const nextSemestersPlayed = prev.semestersPlayed + 1;
-  const nextTotalSemesters = prev.totalSemesters + (params.eventDelta.extraSemester ? 1 : 0);
+  const nextTotalSemesters = prev.isDailyBlitz
+    ? prev.totalSemesters
+    : prev.totalSemesters + (params.eventDelta.extraSemester ? 1 : 0);
 
   // Track club relevance (semesters played per club)
   const nextClubSemesters: Record<string, number> = { ...(prev.clubSemesters ?? {}) };
@@ -3138,6 +3342,8 @@ export function simulateSemesterFull(params: {
     interview?.rivalConfidence === 'INTIMIDADO' ||
     interview?.rivalConfidence === 'EXCESO_CONFIANZA';
 
+  const updatedMaxOvr = Math.max(nextMaxOvr, nextOvr);
+
   const provisionalCareer: LeyendasCareerState = {
     ...prev,
     year: reachedGraduation ? prev.year : nextYear,
@@ -3146,13 +3352,18 @@ export function simulateSemesterFull(params: {
     totalSemesters: nextTotalSemesters,
     ovr: nextOvr,
     ovrProgress: nextOvrProgress,
-    maxOvr: nextMaxOvr,
+    maxOvr: updatedMaxOvr,
     lastOvrDelta: appliedDelta,
     momentum: nextMomentum,
     lastGauntletYear: nextLastGauntletYear,
     gauntletsWon: nextGauntletsWon,
     gpa: nextGpa,
-    hasScholarship: nextScholarship,
+    hasScholarship: finalHasScholarship,
+    scholarshipStatus: nextScholarshipStatus,
+    activeContractPromise: nextContractPromise,
+    campusHype: hypeUpdate.nextHype,
+    unbeatenClutchStreak: nextUnbeatenClutchStreak,
+    consecutiveTotyStreak: nextConsecutiveTotyStreak,
     injuredSemesters: nextActiveInjury ? prev.injuredSemesters + 1 : 0,
     returningFromInjury: Boolean(prev.activeInjury && !nextActiveInjury),
     activeInjury: nextActiveInjury,
@@ -3177,7 +3388,7 @@ export function simulateSemesterFull(params: {
     currentYearS1IndividualScore: nextS1IndividualScore,
     perfectMomentsCount: nextPerfectMomentsCount,
     traits: prev.traits ?? [],
-    pendingLoanOffers,
+    pendingLoanOffers: prev.isDailyBlitz ? [] : pendingLoanOffers,
     pendingTransferOffers: [],
     pendingReleaseNotice: null,
     pendingPostgradOption: null,
@@ -3228,17 +3439,27 @@ export function simulateSemesterFull(params: {
       injuryNote,
       ovrChange: appliedDelta,
       gauntletBadge,
+      hypeDelta: hypeUpdate.delta,
+      contractPromiseNote,
+      scholarshipNote,
+      rivalHighlightNote,
+      lastSemesterGoals: semStats.g,
+      wonDiv1TitleThisSemester: wonDiv1TitleThisSem,
     },
   };
 
   if (reachedGraduation) {
-    const postgrad = getPostgradEligibility(updatedBase);
-    if (postgrad) {
-      updatedBase.pendingPostgradOption = postgrad;
-    } else {
+    if (prev.isDailyBlitz) {
       updatedBase.finished = true;
+    } else {
+      const postgrad = getPostgradEligibility(updatedBase);
+      if (postgrad) {
+        updatedBase.pendingPostgradOption = postgrad;
+      } else {
+        updatedBase.finished = true;
+      }
     }
-  } else if (prev.semester === 2) {
+  } else if (prev.semester === 2 && !prev.isDailyBlitz) {
     const renewal = evaluateCoachRenewal({
       career: updatedBase,
       perfRoll,
@@ -3539,18 +3760,28 @@ export function createInitialCareerState(params: {
   team: LeyendasClub;
   allClubs: LeyendasClub[];
   startYear?: number;
+  startOvrOverride?: number;
+  totalSemestersOverride?: number;
+  isDailyBlitz?: boolean;
+  dailyBlitzDayKey?: string;
   rng?: () => number;
 }): LeyendasCareerState {
   const rng = params.rng ?? Math.random;
   const trimmedName = params.playerName.trim() || 'Leyenda UFRO';
   const isMathiasEgg = trimmedName.toLowerCase() === 'mathias bello';
-  const startOvr = isMathiasEgg ? 90 : 63 + Math.floor(rng() * 6);
+  const startOvr =
+    typeof params.startOvrOverride === 'number'
+      ? params.startOvrOverride
+      : isMathiasEgg
+      ? 90
+      : 63 + Math.floor(rng() * 6);
   const careerObj =
     UFRO_CAREERS.find((c) => c.carrera === params.careerName) ?? UFRO_CAREERS[0];
   const years = inferCareerYears(careerObj.carrera);
   const startYear = params.startYear ?? 2026;
   const rival = initRecurringRival(params.allClubs, params.team, params.branch, rng, trimmedName);
   const discLabel = DISCIPLINE_MAP[params.team.disciplineId]?.nombreCorto ?? params.team.div;
+  const initialScholarship = evaluateSportsScholarship(startOvr, createInitialGpa());
 
   return {
     playerName: trimmedName,
@@ -3563,7 +3794,7 @@ export function createInitialCareerState(params: {
     year: startYear,
     semester: 1,
     semestersPlayed: 0,
-    totalSemesters: years * 2,
+    totalSemesters: params.totalSemestersOverride ?? years * 2,
     postgradStage: 'PREGRADO',
     ovr: startOvr,
     ovrProgress: 0,
@@ -3573,7 +3804,14 @@ export function createInitialCareerState(params: {
     lastGauntletYear: null,
     gauntletsWon: 0,
     gpa: createInitialGpa(),
-    hasScholarship: evaluateSportsScholarship(startOvr, createInitialGpa()),
+    hasScholarship: initialScholarship,
+    scholarshipStatus: createInitialScholarshipStatus(initialScholarship),
+    activeContractPromise: null,
+    campusHype: params.isDailyBlitz ? 45 : 28,
+    unbeatenClutchStreak: 0,
+    consecutiveTotyStreak: 0,
+    isDailyBlitz: Boolean(params.isDailyBlitz),
+    dailyBlitzDayKey: params.dailyBlitzDayKey,
     injuredSemesters: 0,
     returningFromInjury: false,
     activeInjury: null,
@@ -3605,12 +3843,20 @@ export function createInitialCareerState(params: {
         id: `tl-debut-${startYear}`,
         year: startYear,
         semester: 1,
-        badge: isMathiasEgg ? 'MODO LEYENDA' : 'DEBUT',
-        title: isMathiasEgg
+        badge: params.isDailyBlitz
+          ? 'RETO DIARIO'
+          : isMathiasEgg
+          ? 'MODO LEYENDA'
+          : 'DEBUT',
+        title: params.isDailyBlitz
+          ? `Reto Diario Relámpago (${params.dailyBlitzDayKey ?? 'Hoy'}) en ${params.team.name}`
+          : isMathiasEgg
           ? `¡Modo Leyenda Oculto! Debut con ${startOvr} OVR en ${params.team.name}`
           : `Fichaje Mechón en ${params.team.name}`,
-        detail: `Arrancas tu carrera en ${discLabel} estudiando ${careerObj.carrera} (${years} años).`,
-        tone: isMathiasEgg ? 'gold' : 'accent',
+        detail: params.isDailyBlitz
+          ? `1 temporada relámpago (2 semestres) con semilla diaria oficial en ${discLabel}.`
+          : `Arrancas tu carrera en ${discLabel} estudiando ${careerObj.carrera} (${years} años).`,
+        tone: params.isDailyBlitz || isMathiasEgg ? 'gold' : 'accent',
       },
     ],
     rival,

@@ -1,8 +1,10 @@
-import { Award, CheckCircle2, Circle, Flame, Sparkles, Trophy, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Award, BookOpen, CheckCircle2, Circle, Crown, Flame, Sparkles, Trophy, X } from 'lucide-react';
 import {
   getWeeklyChallenges,
   type LeyendasUserAlbum,
 } from '../../domain/leyendasChallenges';
+import type { LeyendasHistoricalRecord } from '../../domain/leyendasRecords';
 import {
   LEYENDAS_TRAIT_CATALOG,
   type LeyendasTraitId,
@@ -16,6 +18,8 @@ interface LeyendasAlbumPanelProps {
   weekKey: string;
   weekRangeLabel?: string;
   activeCareerCompletedIds?: string[];
+  recordsBook?: LeyendasHistoricalRecord[];
+  initialTab?: 'album' | 'records';
   mode?: 'inline' | 'modal';
   onClose?: () => void;
 }
@@ -40,9 +44,17 @@ export function LeyendasAlbumPanel({
   weekKey,
   weekRangeLabel,
   activeCareerCompletedIds = [],
+  recordsBook = [],
+  initialTab = 'album',
   mode = 'inline',
   onClose,
 }: LeyendasAlbumPanelProps) {
+  const [activeTab, setActiveTab] = useState<'album' | 'records'>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
   const challenges = getWeeklyChallenges(weekKey);
   const completedSet = new Set<string>([
     ...(album.completedChallengesByWeek[weekKey] ?? []),
@@ -101,6 +113,106 @@ export function LeyendasAlbumPanel({
         </div>
       </div>
 
+      {/* Optional Segmented Tabs: Desafíos y Álbum | Libro de Récords UFRO */}
+      {recordsBook.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Secciones de colección Leyendas UFRO"
+          className="inline-flex items-center gap-1 rounded-2xl bg-zinc-900 border border-zinc-800 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'album'}
+            onClick={() => setActiveTab('album')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+              activeTab === 'album'
+                ? 'bg-[#707ef9] text-white'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5" />
+            <span>Desafíos y Álbum</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'records'}
+            data-testid="tab-leyendas-records-book"
+            onClick={() => setActiveTab('records')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+              activeTab === 'records'
+                ? 'bg-amber-300 text-[#050507] font-semibold'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Libro de Récords UFRO ({recordsBook.length})</span>
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'records' && recordsBook.length > 0 ? (
+        <div data-testid="leyendas-records-book-list" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-300" />
+              <h4 className="text-sm font-semibold text-white">
+                Marcas Históricas Permanentes del Campus UFRO
+              </h4>
+            </div>
+            <span className="text-xs text-zinc-400">
+              {recordsBook.filter((r) => r.isUserBroken).length} de {recordsBook.length} récords batidos
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {recordsBook.map((rec) => (
+              <div
+                key={rec.id}
+                className={`rounded-2xl border p-4 space-y-2.5 ${
+                  rec.isUserBroken
+                    ? 'bg-amber-400/[0.08] border-amber-400/40'
+                    : 'bg-zinc-900/80 border-zinc-800'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                        {rec.sportScope === 'ALL'
+                          ? 'Todos los deportes'
+                          : rec.sportScope === 'futbol'
+                          ? 'Fútbol 7'
+                          : 'Básquet / Vóley'}
+                      </span>
+                      {rec.isUserBroken && (
+                        <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-400/35">
+                          Récord batido
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold text-white mt-1">{rec.title}</p>
+                    <p className="text-xs text-zinc-400 mt-0.5 leading-snug">{rec.description}</p>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <p className="text-xl font-bold text-amber-300 leading-none">{rec.value}</p>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">{rec.unit}</p>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-300">
+                  <span className="truncate font-medium">
+                    {rec.holderName} · <span className="text-zinc-400">{rec.holderClub}</span>
+                  </span>
+                  <span className="font-mono text-zinc-500 tabular-nums shrink-0">{rec.year}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Section 1: Weekly Challenges */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
@@ -286,6 +398,8 @@ export function LeyendasAlbumPanel({
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

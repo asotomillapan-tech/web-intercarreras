@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  BookOpen,
   CheckCircle2,
   Clock,
   Compass,
@@ -13,6 +14,7 @@ import {
   GraduationCap,
   Image as ImageIcon,
   Medal,
+  Megaphone,
   RefreshCw,
   RotateCcw,
   Shield,
@@ -22,27 +24,37 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { UFRO_CAREERS } from '../data/ufroSeed';
 import {
   ALL_WEEKLY_CHALLENGES,
+  applyForSportsScholarship,
   applyOvrXpDelta,
   buildCareerTryoutList,
+  buildDailyBlitzScenario,
   buildLeaderboardEntryFromCareer,
   buildLeyendasTeamsFromTournament,
   buildPlayoffGauntlet,
+  buildShootoutConfig,
   buildTotyAnnualLineup,
   buildWeeklyLeaderboardViews,
   calculateCareerLeaderboardScore,
+  canApplyForSportsScholarship,
+  clampCampusHype,
   computeCreativeLegacyBanner,
   countTotyAwards,
   createInitialCareerState,
+  createSeededRng,
   drawSemesterFocusCards,
+  evaluateAndApplyBrokenRecords,
   evaluateWeeklyChallengesForCareer,
   formatWeeklyCountdown,
   generateMidSemesterDilemma,
   generateRivalInterview,
   getAcademicNarrativeHint,
+  getApproachingRecordAlerts,
+  getCampusHypeTier,
   getChileWeekInfo,
   getOvrCapForCareer,
   getOvrProgressPercent,
@@ -56,7 +68,9 @@ import {
   isTotyAwardTitle,
   legacyOvrDeltaToXp,
   LEYENDAS_TRAIT_CATALOG,
+  loadDailyBlitzEntries,
   loadLeyendasAlbum,
+  loadRecordsBook,
   pickRealTeammates,
   pickSemesterEvent,
   pickSquadOrFanbaseEvent,
@@ -65,18 +79,23 @@ import {
   recordCareerProgressIntoAlbum,
   resolveMidSemesterOption,
   resolveRivalInterview,
+  saveDailyBlitzEntry,
   shouldTriggerMidSemesterDilemma,
   shouldTriggerPlayoffGauntlet,
   shouldTriggerRivalInterview,
+  shouldTriggerShootout,
   simulateSemesterFull,
   SPORT_CONFIG,
   type LeyendasBranch,
+  type LeyendasBrokenRecordNotice,
   type LeyendasCareerState,
   type LeyendasClub,
+  type LeyendasDailyBlitzEntry,
   type LeyendasEventOption,
   type LeyendasFocusCard,
   type LeyendasGameEvent,
   type LeyendasGauntletResult,
+  type LeyendasHistoricalRecord,
   type LeyendasInterviewOutcome,
   type LeyendasInterviewTone,
   type LeyendasMidSemesterDilemma,
@@ -88,6 +107,7 @@ import {
   type LeyendasPlayoffGauntlet,
   type LeyendasRankingCategory,
   type LeyendasRivalInterview,
+  type LeyendasShootoutConfig,
   type LeyendasSportKey,
   type LeyendasUserAlbum,
 } from '../domain/leyendasEngine';
@@ -105,7 +125,9 @@ import { TotyCrestBadge } from './TotyVisuals';
 import { LeyendasAlbumPanel } from './leyendas/LeyendasAlbumPanel';
 import { LeyendasCreateScreen, type LocalHofEntry } from './leyendas/LeyendasCreateScreen';
 import { LeyendasPressInterviewCard } from './leyendas/LeyendasPressInterviewCard';
+import { LeyendasRivalDossier } from './leyendas/LeyendasRivalDossier';
 import { LeyendasSeasonBoard } from './leyendas/LeyendasSeasonBoard';
+import { LeyendasShootoutMiniGame } from './leyendas/LeyendasShootoutMiniGame';
 import { LeyendasTotyAwardCard } from './leyendas/LeyendasTotyAwardCard';
 import { LeyendasTotyLineupModal } from './leyendas/LeyendasTotyLineupModal';
 import { LeyendasTryoutsScreen } from './leyendas/LeyendasTryoutsScreen';
@@ -128,6 +150,7 @@ type SemesterPhase =
   | 'MIDSEMESTER'
   | 'INTERVIEW'
   | 'MOMENT'
+  | 'SHOOTOUT'
   | 'GAUNTLET'
   | 'CELEBRATION'
   | 'LOAN'
@@ -239,18 +262,30 @@ export function LeyendasGame({
   const [activeInterview, setActiveInterview] = useState<LeyendasRivalInterview | null>(null);
   const [interviewOutcome, setInterviewOutcome] = useState<LeyendasInterviewOutcome | null>(null);
   const [activeGauntlet, setActiveGauntlet] = useState<LeyendasPlayoffGauntlet | null>(null);
+  const [activeShootout, setActiveShootout] = useState<LeyendasShootoutConfig | null>(null);
 
   const [activeMiniGame, setActiveMiniGame] = useState<LeyendasMiniGameScenario | null>(null);
   const [lastMiniGameKind, setLastMiniGameKind] = useState<LeyendasMiniGameKind | null>(null);
   const [momentNarrative, setMomentNarrative] = useState<string | null>(null);
   const [confirmRestart, setConfirmRestart] = useState(false);
 
-  // Poster, Ranking, Album & Detail Modal State
+  // Poster, Ranking, Album, Records Book, Rival Dossier & Daily Blitz State
   const albumUserKey = currentUser?.uid ?? 'guest';
   const [userAlbum, setUserAlbum] = useState<LeyendasUserAlbum>(() =>
     loadLeyendasAlbum(albumUserKey, state.leyendasLeaderboard)
   );
+  const [recordsBook, setRecordsBook] = useState<LeyendasHistoricalRecord[]>(() =>
+    loadRecordsBook(state.leyendasLeaderboard)
+  );
+  const [brokenRecordsThisSem, setBrokenRecordsThisSem] = useState<LeyendasBrokenRecordNotice[]>([]);
   const [showAlbumModal, setShowAlbumModal] = useState(false);
+  const [albumInitialTab, setAlbumInitialTab] = useState<'album' | 'records'>('album');
+  const [showRivalModal, setShowRivalModal] = useState(false);
+  const [scholarshipFeedback, setScholarshipFeedback] = useState<{
+    approved: boolean;
+    headline: string;
+    detail: string;
+  } | null>(null);
   const [showTotyLineupModal, setShowTotyLineupModal] = useState(false);
   const [newlyCompletedChallenges, setNewlyCompletedChallenges] = useState<string[]>([]);
   const [showPoster, setShowPoster] = useState(false);
@@ -258,14 +293,29 @@ export function LeyendasGame({
   const [submittedGlobal, setSubmittedGlobal] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const autoPublishAttemptedKeyRef = useRef<string | null>(null);
+  const dailyRngRef = useRef<(() => number) | null>(null);
   const [rankingTab, setRankingTab] = useState<LeyendasRankingCategory>('general');
   const [inspectedEntry, setInspectedEntry] = useState<LeyendasLeaderboardEntry | null>(null);
   const [localHof, setLocalHof] = useState<LocalHofEntry[]>(() => loadLocalHof());
   const [weekInfo, setWeekInfo] = useState(() => getChileWeekInfo(new Date()));
 
+  const dailyScenario = useMemo(() => buildDailyBlitzScenario(allClubs), [allClubs]);
+  const [dailyEntries, setDailyEntries] = useState<LeyendasDailyBlitzEntry[]>(() =>
+    dailyScenario ? loadDailyBlitzEntries(dailyScenario.dayKey) : []
+  );
+
+  useEffect(() => {
+    if (dailyScenario) {
+      setDailyEntries(loadDailyBlitzEntries(dailyScenario.dayKey));
+    }
+  }, [dailyScenario]);
+
   useEffect(() => {
     setUserAlbum(loadLeyendasAlbum(albumUserKey, state.leyendasLeaderboard));
+    setRecordsBook(loadRecordsBook(state.leyendasLeaderboard));
   }, [albumUserKey, state.leyendasLeaderboard]);
+
+  const getActiveRng = () => dailyRngRef.current ?? Math.random;
 
   const realTeammates = useMemo(
     () =>
@@ -285,6 +335,11 @@ export function LeyendasGame({
     [career, weekInfo.weekKey]
   );
 
+  const approachingRecordAlerts = useMemo(
+    () => (career && !career.finished ? getApproachingRecordAlerts(career, recordsBook) : []),
+    [career, recordsBook]
+  );
+
   const totyFullLineup = useMemo(() => {
     const sel = career?.lastSemesterCelebration?.totySelection;
     if (!career || !sel) return [];
@@ -294,8 +349,18 @@ export function LeyendasGame({
       branch: career.branch,
       allClubs,
       realPlayers: state.players,
+      matches: state.matches,
+      rivalCandidate: career.rival
+        ? {
+            name: career.rival.name,
+            clubName: career.rival.clubName,
+            clubSigla: career.rival.clubSigla,
+            clubEscudo: career.rival.clubEscudo,
+            ovr: career.rival.ovr,
+          }
+        : null,
     });
-  }, [career, allClubs, state.players]);
+  }, [career, allClubs, state.players, state.matches]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -335,7 +400,7 @@ export function LeyendasGame({
     [state.leyendasLeaderboard, weekInfo.weekKey, rankingTab]
   );
 
-  // Auto-save finished career to local Hall of Fame once
+  // Auto-save finished career to local Hall of Fame (and Daily Blitz board if applicable) once
   useEffect(() => {
     if (!career || !career.finished) return;
     const legacy = computeCreativeLegacyBanner(career);
@@ -353,6 +418,20 @@ export function LeyendasGame({
       savedAt: new Date().toISOString(),
     };
     setLocalHof(saveLocalHof(entry));
+
+    if (career.isDailyBlitz && career.dailyBlitzDayKey) {
+      const updatedDaily = saveDailyBlitzEntry({
+        id: `daily-${career.dailyBlitzDayKey}-${career.playerName}-${score}`,
+        dayKey: career.dailyBlitzDayKey,
+        playerName: career.playerName,
+        score,
+        maxOvr: career.maxOvr,
+        titlesCount: career.trophies.length,
+        wonToty: countTotyAwards(career.awards) > 0,
+        completedAt: new Date().toISOString(),
+      });
+      setDailyEntries(updatedDaily);
+    }
   }, [career]);
 
   const triggerOvrFeedback = (ovrDelta: number, appliedXp: number) => {
@@ -406,6 +485,7 @@ export function LeyendasGame({
   };
 
   const launchCareerWithClub = (club: LeyendasClub) => {
+    dailyRngRef.current = null;
     const nextCareer = createInitialCareerState({
       playerName: playerName.trim() || 'Leyenda UFRO',
       careerName: selectedCareer,
@@ -424,16 +504,120 @@ export function LeyendasGame({
     setEventResult(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
+    setActiveInterview(null);
+    setInterviewOutcome(null);
     setActiveGauntlet(null);
+    setActiveShootout(null);
     setActiveMiniGame(null);
     setLastMiniGameKind(null);
     setMomentNarrative(null);
+    setBrokenRecordsThisSem([]);
+    setScholarshipFeedback(null);
     setSemPhase('FOCUS');
     setSubmittedGlobal(false);
     setSubmitError(null);
     autoPublishAttemptedKeyRef.current = null;
     setConfirmRestart(false);
     setScreen('career');
+  };
+
+  const handleStartDailyBlitz = () => {
+    if (!dailyScenario) return;
+    const trimmed =
+      playerName.trim() ||
+      (dailyScenario.branch === 'mujer' ? RANDOM_NAMES_FEMALE[0] : RANDOM_NAMES_MALE[0]);
+    if (!playerName.trim()) setPlayerName(trimmed);
+    setCreationError(null);
+
+    const seeded = createSeededRng(dailyScenario.seed);
+    dailyRngRef.current = seeded;
+
+    const nextCareer = createInitialCareerState({
+      playerName: trimmed,
+      careerName: dailyScenario.careerName,
+      sportKey: dailyScenario.sportKey,
+      branch: dailyScenario.branch,
+      pos: dailyScenario.pos,
+      team: dailyScenario.club,
+      allClubs,
+      totalSemestersOverride: dailyScenario.totalSemesters,
+      startOvrOverride: dailyScenario.startOvr,
+      isDailyBlitz: true,
+      dailyBlitzDayKey: dailyScenario.dayKey,
+      rng: seeded,
+    });
+    setCareer(nextCareer);
+    setDisplayedOvr(nextCareer.ovr);
+    setOvrToast(null);
+    setFocusCards(drawSemesterFocusCards(seeded));
+    setChosenFocus(null);
+    setActiveEvent(null);
+    setEventResult(null);
+    setActiveMidDilemma(null);
+    setMidResolution(null);
+    setActiveInterview(null);
+    setInterviewOutcome(null);
+    setActiveGauntlet(null);
+    setActiveShootout(null);
+    setActiveMiniGame(null);
+    setLastMiniGameKind(null);
+    setMomentNarrative(null);
+    setBrokenRecordsThisSem([]);
+    setScholarshipFeedback(null);
+    setSemPhase('FOCUS');
+    setSubmittedGlobal(false);
+    setSubmitError(null);
+    autoPublishAttemptedKeyRef.current = null;
+    setConfirmRestart(false);
+    setScreen('career');
+  };
+
+  const handleApplyScholarship = () => {
+    if (!career || career.finished) return;
+    const eligibility = canApplyForSportsScholarship({
+      ovr: career.ovr,
+      gpa: career.gpa,
+      hasScholarship: career.hasScholarship,
+      appliedThisYear: career.scholarshipStatus?.appliedThisYear,
+    });
+    if (!eligibility.eligible) return;
+
+    const result = applyForSportsScholarship({
+      ovr: career.ovr,
+      gpa: career.gpa,
+      caps: career.caps,
+      rng: getActiveRng(),
+    });
+    setScholarshipFeedback({
+      approved: result.approved,
+      headline: result.headline,
+      detail: result.detail,
+    });
+    setCareer({
+      ...career,
+      hasScholarship: result.approved ? true : career.hasScholarship,
+      campusHype: clampCampusHype((career.campusHype ?? 28) + result.hypeDelta),
+      scholarshipStatus: {
+        active: result.approved,
+        appliedThisYear: true,
+        warningStrikes: 0,
+        obligationSummary:
+          career.scholarshipStatus?.obligationSummary ??
+          'Exige mantener notas ≥ 4.8 y OVR ≥ 76 o representar a la UFRO en LDES/CNU.',
+      },
+      timeline: [
+        {
+          id: `tl-beca-${career.year}-${career.semester}`,
+          year: career.year,
+          semester: career.semester,
+          badge: result.approved ? 'BECA UFRO' : 'POSTULACIÓN',
+          title: result.headline,
+          detail: result.detail,
+          tone: result.approved ? 'gold' : 'neutral',
+        },
+        ...career.timeline,
+      ],
+    });
   };
 
   const handleGoToTryouts = () => {
@@ -493,11 +677,13 @@ export function LeyendasGame({
     }
   };
 
-  // Helper to route to Rare Deportes UFRO Press Interview, Playoff Gauntlet, or Decisive Mini-Game
+  // Helper to route to Rare Deportes UFRO Press Interview, Playoff Gauntlet, Sudden-Death Shootout, or Decisive Mini-Game
   const routeToDecisiveStage = (
     currentCareer: LeyendasCareerState,
     resolvedInterview?: LeyendasInterviewOutcome | null
   ) => {
+    const rng = getActiveRng();
+
     if (
       resolvedInterview === undefined &&
       shouldTriggerRivalInterview({
@@ -506,12 +692,14 @@ export function LeyendasGame({
         semestersPlayed: currentCareer.semestersPlayed,
         lastInterviewYear: currentCareer.lastInterviewYear ?? null,
         year: currentCareer.year,
+        rng,
       })
     ) {
-      const interview = generateRivalInterview({ career: currentCareer });
+      const interview = generateRivalInterview({ career: currentCareer, rng });
       setActiveInterview(interview);
       setInterviewOutcome(null);
       setActiveGauntlet(null);
+      setActiveShootout(null);
       setActiveMiniGame(null);
       setMomentNarrative(null);
       setSemPhase('INTERVIEW');
@@ -525,6 +713,7 @@ export function LeyendasGame({
       hasActiveInjury: Boolean(currentCareer.activeInjury),
       ovr: currentCareer.ovr,
       momentum: currentCareer.momentum ?? 0,
+      rng,
     });
 
     const currentTeammates = pickRealTeammates({
@@ -543,21 +732,51 @@ export function LeyendasGame({
         playerOvr: currentCareer.ovr,
         team: currentCareer.team,
         allClubs,
+        rng,
         buildScenario: (rivalName, prevKind, speedBump) =>
-          getVisualMiniGameScenario(currentCareer, Math.random, prevKind, {
+          getVisualMiniGameScenario(currentCareer, rng, prevKind, {
             rivalName,
             speedBump: speedBump + (resolvedInterview?.speedDelta ?? 0),
             teammates: currentTeammates,
           }),
       });
       setActiveGauntlet(gauntlet);
+      setActiveShootout(null);
       setActiveMiniGame(null);
       setMomentNarrative(null);
       setSemPhase('GAUNTLET');
       return;
     }
 
-    const baseMiniGame = getVisualMiniGameScenario(currentCareer, Math.random, lastMiniGameKind, {
+    // Tied S2 Final Shootout / Sudden Death (Penales Fútbol, Últimos 20s Básquet, Tie-Break Vóley)
+    if (
+      shouldTriggerShootout({
+        semester: currentCareer.semester,
+        hasActiveInjury: Boolean(currentCareer.activeInjury),
+        ovr: currentCareer.ovr,
+        isDailyBlitz: currentCareer.isDailyBlitz,
+        rng,
+      })
+    ) {
+      const hypeTier = getCampusHypeTier(currentCareer.campusHype ?? 28, currentCareer.sportKey);
+      const shootoutConfig = buildShootoutConfig({
+        year: currentCareer.year,
+        sportKey: currentCareer.sportKey,
+        teamName: currentCareer.team.name,
+        rivalName: currentCareer.rival?.clubName ?? 'Clásico Rival UFRO',
+        playerOvr: currentCareer.ovr,
+        hypeSweetSpotBonus: hypeTier.sweetSpotBonus,
+        hypeTierLabel: (currentCareer.campusHype ?? 28) >= 65 ? hypeTier.label : undefined,
+      });
+      setActiveShootout(shootoutConfig);
+      setActiveGauntlet(null);
+      setActiveMiniGame(null);
+      setMomentNarrative(null);
+      setSemPhase('SHOOTOUT');
+      return;
+    }
+
+    const baseMiniGame = getVisualMiniGameScenario(currentCareer, rng, lastMiniGameKind, {
       rivalName: resolvedInterview ? currentCareer.rival?.clubName : undefined,
       speedBump: resolvedInterview?.speedDelta ?? 0,
       teammates: currentTeammates,
@@ -567,11 +786,11 @@ export function LeyendasGame({
           ...baseMiniGame,
           sweetSpotWidth: Math.max(
             8,
-            Math.min(26, Math.round(baseMiniGame.sweetSpotWidth + resolvedInterview.sweetSpotDelta))
+            Math.min(28, Math.round(baseMiniGame.sweetSpotWidth + resolvedInterview.sweetSpotDelta))
           ),
           goodZoneWidth: Math.max(
             20,
-            Math.min(46, Math.round(baseMiniGame.goodZoneWidth + resolvedInterview.sweetSpotDelta * 1.5))
+            Math.min(50, Math.round(baseMiniGame.goodZoneWidth + resolvedInterview.sweetSpotDelta * 1.5))
           ),
           speedMultiplier: Math.max(0.82, Math.min(1.5, baseMiniGame.speedMultiplier)),
         }
@@ -580,6 +799,7 @@ export function LeyendasGame({
     setLastMiniGameKind(nextMiniGame.kind);
     setActiveMiniGame(nextMiniGame);
     setActiveGauntlet(null);
+    setActiveShootout(null);
     setMomentNarrative(null);
     setSemPhase('MOMENT');
   };
@@ -588,6 +808,7 @@ export function LeyendasGame({
 
   const handleChooseFocus = (card: LeyendasFocusCard) => {
     if (!career) return;
+    const rng = getActiveRng();
     const focusXp = card.ovrXpDelta ?? legacyOvrDeltaToXp(card.ovrDelta);
     const updated = applyIncrementalOvrXp(career, focusXp);
     const teammates = pickRealTeammates({
@@ -599,22 +820,25 @@ export function LeyendasGame({
     const squadOrFanbaseEvent = pickSquadOrFanbaseEvent({
       career: updated,
       teammates,
+      rng,
     });
     setCareer(updated);
     setChosenFocus(card);
-    setActiveEvent(squadOrFanbaseEvent ?? pickSemesterEvent(updated));
+    setActiveEvent(squadOrFanbaseEvent ?? pickSemesterEvent(updated, rng));
     setEventResult(null);
     setActiveMidDilemma(null);
     setMidResolution(null);
     setActiveInterview(null);
     setInterviewOutcome(null);
     setActiveGauntlet(null);
+    setActiveShootout(null);
     setSemPhase('EVENT');
   };
 
   const handleChooseEventOption = (opt: LeyendasEventOption) => {
     if (!career || !chosenFocus) return;
-    const roll = Math.random();
+    const rng = getActiveRng();
+    const roll = rng();
     const succeeded = opt.successChance === undefined ? true : roll <= opt.successChance;
     const ovrDelta = succeeded ? opt.ovrDelta : opt.altOvrDelta ?? 0;
     const gpaDelta = succeeded ? opt.gpaDelta : opt.altGpaDelta ?? 0;
@@ -627,7 +851,7 @@ export function LeyendasGame({
           (opt.injuryChance ?? 0) +
             (chosenFocus.injuryRiskDelta > 0 ? chosenFocus.injuryRiskDelta * 0.5 : 0)
         );
-    const injuryTriggered = injuryProb > 0 && Math.random() < injuryProb;
+    const injuryTriggered = injuryProb > 0 && rng() < injuryProb;
     const narrative =
       (succeeded ? opt.outcomeSuccess : opt.outcomeFail || opt.outcomeSuccess) +
       (injuryTriggered
@@ -710,6 +934,7 @@ export function LeyendasGame({
 
   const handleCompleteMiniGame = (outcome: LeyendasMiniGameOutcome) => {
     if (!career || !chosenFocus || !eventResult) return;
+    const rng = getActiveRng();
     setMomentNarrative(`${outcome.headline} — ${outcome.narrative}`);
     const momentXp = outcome.ovrXpDelta ?? legacyOvrDeltaToXp(outcome.ovrDelta);
     const afterMomentOvr = applyIncrementalOvrXp(career, momentXp);
@@ -733,6 +958,7 @@ export function LeyendasGame({
         interviewOutcome?.rivalConfidence === 'INTIMIDADO' ||
         interviewOutcome?.rivalConfidence === 'EXCESO_CONFIANZA',
       incrementalOvrAlreadyApplied: true,
+      rng,
     });
     if (nextCareer.ovr !== afterMomentOvr.ovr) {
       triggerOvrFeedback(nextCareer.ovr - afterMomentOvr.ovr, 0);
@@ -744,15 +970,31 @@ export function LeyendasGame({
       score: nextCareer.finished ? calculateCareerLeaderboardScore(nextCareer) : undefined,
       countAsCompleted: nextCareer.finished,
     });
+    const recEval = evaluateAndApplyBrokenRecords({
+      career: nextCareer,
+      records: recordsBook,
+      lastSemesterGoals: Math.max(0, nextCareer.stats.g - career.stats.g),
+      wonDiv1TitleThisSemester: Boolean(
+        nextCareer.lastSemesterCelebration?.trophiesWon.some((t) => {
+          const low = t.title.toLowerCase();
+          return low.includes('1ª') || low.includes('primera') || low.includes('intercarreras');
+        }) && career.team.div === '1ª División'
+      ),
+      playerAge: getPlayerAge(nextCareer.startYear, career.year),
+    });
+    setRecordsBook(recEval.nextRecords);
+    setBrokenRecordsThisSem(recEval.broken);
     setUserAlbum(albumRes.nextAlbum);
     setNewlyCompletedChallenges(albumRes.newlyCompletedChallengeIds);
     setShowTotyLineupModal(false);
+    setActiveShootout(null);
     setCareer(nextCareer);
     setSemPhase('CELEBRATION');
   };
 
   const handleCompleteGauntlet = (result: LeyendasGauntletResult) => {
     if (!career || !chosenFocus || !eventResult) return;
+    const rng = getActiveRng();
     setMomentNarrative(`${result.headline} — ${result.narrative}`);
     const afterGauntletOvr = applyIncrementalOvrXp(career, result.totalXpEarned);
 
@@ -775,6 +1017,7 @@ export function LeyendasGame({
         interviewOutcome?.rivalConfidence === 'INTIMIDADO' ||
         interviewOutcome?.rivalConfidence === 'EXCESO_CONFIANZA',
       incrementalOvrAlreadyApplied: true,
+      rng,
     });
     if (nextCareer.ovr !== afterGauntletOvr.ovr) {
       triggerOvrFeedback(nextCareer.ovr - afterGauntletOvr.ovr, 0);
@@ -786,6 +1029,17 @@ export function LeyendasGame({
       score: nextCareer.finished ? calculateCareerLeaderboardScore(nextCareer) : undefined,
       countAsCompleted: nextCareer.finished,
     });
+    const recEval = evaluateAndApplyBrokenRecords({
+      career: nextCareer,
+      records: recordsBook,
+      lastSemesterGoals: Math.max(0, nextCareer.stats.g - career.stats.g),
+      wonDiv1TitleThisSemester: Boolean(
+        result.wonChampionship && career.team.div === '1ª División'
+      ),
+      playerAge: getPlayerAge(nextCareer.startYear, career.year),
+    });
+    setRecordsBook(recEval.nextRecords);
+    setBrokenRecordsThisSem(recEval.broken);
     setUserAlbum(albumRes.nextAlbum);
     setNewlyCompletedChallenges(albumRes.newlyCompletedChallengeIds);
     setShowTotyLineupModal(false);
@@ -817,7 +1071,7 @@ export function LeyendasGame({
   };
 
   const startNextSemesterCycle = () => {
-    setFocusCards(drawSemesterFocusCards());
+    setFocusCards(drawSemesterFocusCards(getActiveRng()));
     setChosenFocus(null);
     setActiveEvent(null);
     setEventResult(null);
@@ -826,8 +1080,11 @@ export function LeyendasGame({
     setActiveInterview(null);
     setInterviewOutcome(null);
     setActiveGauntlet(null);
+    setActiveShootout(null);
     setActiveMiniGame(null);
     setMomentNarrative(null);
+    setBrokenRecordsThisSem([]);
+    setScholarshipFeedback(null);
     setSemPhase('FOCUS');
   };
 
@@ -885,6 +1142,10 @@ export function LeyendasGame({
         team: newClub,
         stints: nextStints,
         betrayedOwnCareer: career.betrayedOwnCareer || isBetrayal,
+        activeContractPromise: matchedOffer?.contractPromise ?? null,
+        campusHype: isBetrayal
+          ? clampCampusHype((career.campusHype ?? 28) - 24)
+          : career.campusHype ?? 28,
         pendingTransferOffers: [],
         pendingReleaseNotice: null,
         timeline: [
@@ -897,7 +1158,9 @@ export function LeyendasGame({
               ? `Traspaso polémico a ${newClub.name} (${newClub.div})`
               : `Nuevo refuerzo de ${newClub.name} (${newClub.div})`,
             detail: isBetrayal
-              ? `Dejaste el club de tu carrera para fichar por un rival directo. La barra de ${career.career} no lo olvidará.`
+              ? `Dejaste el club de tu carrera para fichar por un rival directo (-24 Hinchada). La barra de ${career.career} no lo olvidará.`
+              : matchedOffer?.contractPromise
+              ? `${matchedOffer.contractPromise.label}: ${matchedOffer.contractPromise.conditionText}`
               : wasReleased
               ? `Firmaste como agente libre para relanzar tu carrera universitaria.`
               : `Cambiaste de camiseta para el nuevo año universitario.`,
@@ -986,6 +1249,7 @@ export function LeyendasGame({
   }, [career, currentUser, submittedGlobal, submittingGlobal, handleSubmitToGlobalRanking]);
 
   const handleResetToCreation = () => {
+    dailyRngRef.current = null;
     setCareer(null);
     setScreen('create');
     setConfirmRestart(false);
@@ -997,12 +1261,27 @@ export function LeyendasGame({
     setActiveInterview(null);
     setInterviewOutcome(null);
     setActiveGauntlet(null);
+    setActiveShootout(null);
+    setBrokenRecordsThisSem([]);
+    setScholarshipFeedback(null);
+    setShowRivalModal(false);
     autoPublishAttemptedKeyRef.current = null;
   };
 
   const academicHint = career ? getAcademicNarrativeHint(career.gpa, career.hasScholarship) : null;
   const legacyBanner = career && career.finished ? computeCreativeLegacyBanner(career) : null;
   const finalScore = career && career.finished ? calculateCareerLeaderboardScore(career) : 0;
+  const campusHypeTier = career
+    ? getCampusHypeTier(career.campusHype ?? 28, career.sportKey)
+    : null;
+  const scholarshipCheck = career
+    ? canApplyForSportsScholarship({
+        ovr: career.ovr,
+        gpa: career.gpa,
+        hasScholarship: career.hasScholarship,
+        appliedThisYear: career.scholarshipStatus?.appliedThisYear,
+      })
+    : null;
 
   const ovrCap = career
     ? getOvrCapForCareer({
@@ -1023,7 +1302,7 @@ export function LeyendasGame({
       ? 2
       : semPhase === 'MIDSEMESTER' || semPhase === 'INTERVIEW'
       ? 3
-      : semPhase === 'MOMENT' || semPhase === 'GAUNTLET'
+      : semPhase === 'MOMENT' || semPhase === 'GAUNTLET' || semPhase === 'SHOOTOUT'
       ? 4
       : 5;
 
@@ -1098,7 +1377,10 @@ export function LeyendasGame({
             <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
               <button
                 type="button"
-                onClick={() => setShowAlbumModal(true)}
+                onClick={() => {
+                  setAlbumInitialTab('album');
+                  setShowAlbumModal(true);
+                }}
                 className="rounded-2xl bg-[#111328] hover:bg-[#191d3b] border border-[#707ef9]/35 px-4 py-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
               >
                 <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
@@ -1106,6 +1388,24 @@ export function LeyendasGame({
                   <p className="font-medium text-white">Desafíos y Álbum</p>
                   <p className="text-white/55 tabular-nums mt-0.5">
                     {userAlbum.totyCards.length} TOTY · {userAlbum.unlockedTraits.length} rasgos
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-open-records-book"
+                onClick={() => {
+                  setAlbumInitialTab('records');
+                  setShowAlbumModal(true);
+                }}
+                className="rounded-2xl bg-[#111117] hover:bg-[#181822] border border-amber-400/30 px-4 py-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
+                <div className="text-xs">
+                  <p className="font-medium text-white">Libro de Récords</p>
+                  <p className="text-white/55 tabular-nums mt-0.5">
+                    {recordsBook.filter((r) => r.isUserBroken).length}/{recordsBook.length} batidos
                   </p>
                 </div>
               </button>
@@ -1136,6 +1436,9 @@ export function LeyendasGame({
             creationError={creationError}
             sportPositions={sportPositions}
             localHof={localHof}
+            dailyScenario={dailyScenario}
+            dailyEntries={dailyEntries}
+            onStartDailyBlitz={handleStartDailyBlitz}
             onPlayerNameChange={setPlayerName}
             onClearError={() => setCreationError(null)}
             onRandomName={handleRandomName}
@@ -1182,10 +1485,13 @@ export function LeyendasGame({
                     size="lg"
                   />
                   <div className="min-w-0 space-y-1">
-                    <p className="text-xs text-white/55 truncate tabular-nums">
+                    <p className="text-xs text-white/55 leading-relaxed tabular-nums">
                       <span className="text-[#a5b0ff] font-medium">
                         {career.year} · Semestre {career.semester}
                       </span>
+                      {career.isDailyBlitz && (
+                        <span className="text-amber-300 font-semibold"> · Reto Diario Relámpago</span>
+                      )}
                       {' · '}
                       {getPlayerAge(career.startYear, career.year)} años
                       {' · '}
@@ -1200,7 +1506,7 @@ export function LeyendasGame({
                     <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.03em] text-white truncate">
                       {career.playerName}
                     </h2>
-                    <p className="text-xs text-white/60 truncate">
+                    <p className="text-xs text-white/60 leading-relaxed">
                       {career.team.name} ({career.team.div} · OVR {career.team.ovr}) · {career.pos}{' '}
                       · <span className="text-white/90 font-medium">{career.role}</span> ·{' '}
                       {career.career}
@@ -1333,8 +1639,83 @@ export function LeyendasGame({
                   </div>
                 )}
 
-              {/* Bottom HUD Strip: Academic + Physical + Momentum + Recurring Rival */}
-              <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+              {/* Live Approaching Record Alerts Strip */}
+              {approachingRecordAlerts.length > 0 && (
+                <div
+                  data-testid="leyendas-approaching-records"
+                  className="rounded-2xl bg-amber-500/[0.08] border border-amber-400/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-amber-200">
+                    {approachingRecordAlerts.map((al) => (
+                      <span key={al.recordId} className="inline-flex items-center gap-1.5">
+                        <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>
+                          <strong className="text-white font-medium">{al.title}:</strong>{' '}
+                          {al.remainingText}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlbumInitialTab('records');
+                      setShowAlbumModal(true);
+                    }}
+                    className="text-amber-300 hover:text-amber-100 underline underline-offset-2 shrink-0 cursor-pointer"
+                  >
+                    Ver Libro de Récords
+                  </button>
+                </div>
+              )}
+
+              {/* Active Contract Promise Strip */}
+              {!career.finished && career.activeContractPromise?.status === 'ACTIVA' && (
+                <div
+                  data-testid="leyendas-active-contract-promise"
+                  className="rounded-2xl bg-[#707ef9]/[0.09] border border-[#707ef9]/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 text-white/85 min-w-0">
+                    <Shield className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+                    <span className="truncate">
+                      <strong className="text-white font-medium">
+                        {career.activeContractPromise.label}:
+                      </strong>{' '}
+                      {career.activeContractPromise.conditionText}
+                    </span>
+                  </div>
+                  <span className="text-[#c8ceff] font-medium shrink-0">
+                    {career.activeContractPromise.rewardText}
+                  </span>
+                </div>
+              )}
+
+              {/* Scholarship Application Feedback */}
+              {scholarshipFeedback && (
+                <div
+                  className={`rounded-2xl px-4 py-3 border text-xs flex items-start justify-between gap-3 ${
+                    scholarshipFeedback.approved
+                      ? 'bg-emerald-500/[0.1] border-emerald-400/35 text-emerald-100'
+                      : 'bg-amber-500/[0.08] border-amber-400/30 text-amber-100'
+                  }`}
+                >
+                  <div>
+                    <p className="font-semibold text-white">{scholarshipFeedback.headline}</p>
+                    <p className="text-white/75 mt-0.5">{scholarshipFeedback.detail}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScholarshipFeedback(null)}
+                    aria-label="Cerrar aviso de beca"
+                    className="text-white/55 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Bottom HUD Strip: Academic + Beca, Physical, Hinchada UFRO, Momentum & Interactive Rival Generacional */}
+              <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-xs">
                 {academicHint && (
                   <div className="flex items-start gap-2.5">
                     <GraduationCap
@@ -1348,9 +1729,20 @@ export function LeyendasGame({
                           : 'text-[#a5b0ff]'
                       }`}
                     />
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-medium text-white">Académico · {academicHint.label}</p>
                       <p className="text-white/50 mt-0.5 leading-snug">{academicHint.detail}</p>
+                      {!career.finished && scholarshipCheck?.eligible && (
+                        <button
+                          type="button"
+                          data-testid="btn-apply-scholarship"
+                          onClick={handleApplyScholarship}
+                          className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/35 text-[11px] font-medium text-emerald-200 transition-colors cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Postular Beca Deportiva</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1382,6 +1774,49 @@ export function LeyendasGame({
                   </div>
                 </div>
 
+                {campusHypeTier && (
+                  <div data-testid="hud-campus-hype" className="flex items-start gap-2.5">
+                    <Megaphone
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        campusHypeTier.tone === 'gold'
+                          ? 'text-amber-300'
+                          : campusHypeTier.tone === 'emerald'
+                          ? 'text-emerald-400'
+                          : campusHypeTier.tone === 'accent'
+                          ? 'text-[#a5b0ff]'
+                          : 'text-white/50'
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-medium text-white truncate">
+                          Hinchada · {campusHypeTier.label}
+                        </p>
+                        <span className="text-[11px] text-amber-300 font-semibold tabular-nums shrink-0">
+                          {career.campusHype ?? 28}/100
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden mt-1.5">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            campusHypeTier.tone === 'gold'
+                              ? 'bg-amber-300'
+                              : campusHypeTier.tone === 'emerald'
+                              ? 'bg-emerald-400'
+                              : 'bg-[#707ef9]'
+                          }`}
+                          style={{ width: `${career.campusHype ?? 28}%` }}
+                        />
+                      </div>
+                      {campusHypeTier.sweetSpotBonus > 0 && (
+                        <p className="text-[10px] text-white/45 mt-1 tabular-nums">
+                          +{campusHypeTier.sweetSpotBonus}% precisión · +{campusHypeTier.totyVoteBonus}% votos TOTY
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {momentumInfo && (
                   <div className="flex items-start gap-2.5">
                     <Flame className={`w-4 h-4 shrink-0 mt-0.5 ${momentumInfo.colorClass}`} />
@@ -1393,18 +1828,24 @@ export function LeyendasGame({
                 )}
 
                 {career.rival && (
-                  <div className="flex items-start gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="btn-open-rival-dossier"
+                    onClick={() => setShowRivalModal(true)}
+                    className="flex items-start gap-2.5 text-left rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-[#707ef9]/45 px-2.5 py-2 -m-1.5 transition-colors cursor-pointer group"
+                  >
                     <Swords className="w-4 h-4 text-[#a5b0ff] shrink-0 mt-0.5" />
                     <div className="min-w-0">
-                      <p className="font-medium text-white truncate">
+                      <p className="font-medium text-white group-hover:text-[#c8ceff] truncate">
                         Rival · {career.rival.name}
                       </p>
                       <p className="text-white/50 mt-0.5 tabular-nums truncate">
                         {career.rival.clubName} ({career.rival.ovr}) · {career.rival.h2hWins}G–
                         {career.rival.h2hLosses}P
                       </p>
+                      <p className="text-[10px] text-[#a5b0ff] mt-0.5">Ver historial cara a cara →</p>
                     </div>
-                  </div>
+                  </button>
                 )}
               </div>
 
@@ -1439,8 +1880,16 @@ export function LeyendasGame({
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 border-b border-white/[0.08] pb-6">
                     <div className="space-y-2">
                       <span className="inline-flex items-center gap-1.5 text-xs text-amber-300">
-                        <Crown className="w-4 h-4" />
-                        <span>Legado final · Categoría {legacyBanner.tier}</span>
+                        {career.isDailyBlitz ? (
+                          <Zap className="w-4 h-4" />
+                        ) : (
+                          <Crown className="w-4 h-4" />
+                        )}
+                        <span>
+                          {career.isDailyBlitz
+                            ? `Reto Diario Relámpago completado · ${career.dailyBlitzDayKey ?? 'Hoy'}`
+                            : `Legado final · Categoría ${legacyBanner.tier}`}
+                        </span>
                       </span>
                       <h3 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
                         {legacyBanner.title}
@@ -1627,6 +2076,17 @@ export function LeyendasGame({
                     </div>
                   </div>
                 </div>
+
+                {/* Resumen de Rivalidad Histórica al retiro */}
+                {career.rival && (
+                  <LeyendasRivalDossier
+                    rival={career.rival}
+                    playerName={career.playerName}
+                    playerOvr={career.maxOvr}
+                    sportKey={career.sportKey}
+                    mode="summary"
+                  />
+                )}
               </div>
             ) : (
               /* ACTIVE SEMESTER LOOP + SIDEBAR */
@@ -1640,6 +2100,7 @@ export function LeyendasGame({
                     'MIDSEMESTER',
                     'INTERVIEW',
                     'MOMENT',
+                    'SHOOTOUT',
                     'GAUNTLET',
                     'CELEBRATION',
                   ].includes(semPhase) && (
@@ -1651,7 +2112,15 @@ export function LeyendasGame({
                           step: 3,
                           label: semPhase === 'INTERVIEW' ? 'Entrevista prensa' : 'Medio semestre',
                         },
-                        { step: 4, label: semPhase === 'GAUNTLET' ? 'Ruta playoffs' : 'Jugada clave' },
+                        {
+                          step: 4,
+                          label:
+                            semPhase === 'GAUNTLET'
+                              ? 'Ruta playoffs'
+                              : semPhase === 'SHOOTOUT'
+                              ? 'Muerte súbita'
+                              : 'Jugada clave',
+                        },
                         { step: 5, label: 'Balance' },
                       ].map((item, idx) => (
                         <span key={item.step} className="inline-flex items-center gap-2">
@@ -1959,6 +2428,29 @@ export function LeyendasGame({
                     </div>
                   )}
 
+                  {/* PHASE 3C: TANDA DE PENALES / MUERTE SÚBITA (S2 TIED FINAL) */}
+                  {semPhase === 'SHOOTOUT' && activeShootout && (
+                    <div className="space-y-4">
+                      {midResolution && (
+                        <div
+                          className={`rounded-2xl border px-4 py-3.5 text-xs leading-relaxed leyendas-card-deal ${
+                            midResolution.success
+                              ? 'bg-emerald-500/[0.08] border-emerald-400/30 text-emerald-100'
+                              : 'bg-rose-500/[0.08] border-rose-400/30 text-rose-100'
+                          }`}
+                        >
+                          <p className="font-medium text-white">{midResolution.headline}</p>
+                          <p className="text-white/70 mt-0.5">{midResolution.narrative}</p>
+                        </div>
+                      )}
+
+                      <LeyendasShootoutMiniGame
+                        config={activeShootout}
+                        onComplete={handleCompleteMiniGame}
+                      />
+                    </div>
+                  )}
+
                   {/* PHASE 4: SEMESTER CELEBRATION & SUMMARY */}
                   {semPhase === 'CELEBRATION' && career.lastSemesterCelebration && (
                     <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-6 sm:p-8 space-y-6 leyendas-card-deal">
@@ -2020,8 +2512,75 @@ export function LeyendasGame({
                               ★ {career.lastSemesterCelebration.seleccionUfro}
                             </p>
                           )}
+                          {career.lastSemesterCelebration.contractPromiseNote && (
+                            <p className="text-emerald-300 font-medium">
+                              ◆ {career.lastSemesterCelebration.contractPromiseNote}
+                            </p>
+                          )}
+                          {career.lastSemesterCelebration.scholarshipNote && (
+                            <p className="text-amber-200 font-medium">
+                              ◆ {career.lastSemesterCelebration.scholarshipNote}
+                            </p>
+                          )}
+                          {career.lastSemesterCelebration.rivalHighlightNote && (
+                            <p className="text-[#c8ceff] font-medium">
+                              ⚔ {career.lastSemesterCelebration.rivalHighlightNote}
+                            </p>
+                          )}
+                          {typeof career.lastSemesterCelebration.hypeDelta === 'number' &&
+                            career.lastSemesterCelebration.hypeDelta !== 0 && (
+                              <p
+                                className={`font-medium tabular-nums ${
+                                  career.lastSemesterCelebration.hypeDelta > 0
+                                    ? 'text-amber-300'
+                                    : 'text-rose-300'
+                                }`}
+                              >
+                                Hinchada en el campus:{' '}
+                                {career.lastSemesterCelebration.hypeDelta > 0
+                                  ? `+${career.lastSemesterCelebration.hypeDelta}`
+                                  : career.lastSemesterCelebration.hypeDelta}{' '}
+                                ({career.campusHype ?? 28}/100)
+                              </p>
+                            )}
                         </div>
                       </div>
+
+                      {/* Newly Broken UFRO Historical Records Celebration */}
+                      {brokenRecordsThisSem.length > 0 && (
+                        <div
+                          data-testid="leyendas-broken-records-banner"
+                          className="rounded-2xl border border-amber-400/45 bg-gradient-to-r from-amber-500/[0.14] via-amber-400/[0.08] to-transparent p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                              <Crown className="w-4 h-4 shrink-0" />
+                              <span>¡Nuevo Récord Histórico UFRO registrado!</span>
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAlbumInitialTab('records');
+                                setShowAlbumModal(true);
+                              }}
+                              className="text-[11px] text-amber-200 hover:text-white underline underline-offset-2 cursor-pointer"
+                            >
+                              Abrir Libro de Récords
+                            </button>
+                          </div>
+                          <div className="space-y-1.5">
+                            {brokenRecordsThisSem.map((br) => (
+                              <p key={br.recordId} className="text-xs text-white/90 tabular-nums">
+                                <strong className="text-white">{br.title}:</strong> nueva marca de{' '}
+                                <span className="text-amber-300 font-semibold">
+                                  {br.newValue} {br.unit}
+                                </span>{' '}
+                                (superó los {br.previousValue} de {br.previousHolder}).
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Official Team of the Year (TOTY) Showcase Banner */}
                       {career.lastSemesterCelebration.totySelection && (
@@ -2268,6 +2827,12 @@ export function LeyendasGame({
                                     {offer.club.name}
                                   </h4>
                                   <p className="text-xs text-white/55">{offer.pitch}</p>
+                                  {offer.contractPromise && (
+                                    <p className="text-[11px] text-emerald-300/90 mt-1">
+                                      <strong>{offer.contractPromise.label}:</strong>{' '}
+                                      {offer.contractPromise.conditionText} ({offer.contractPromise.rewardText})
+                                    </p>
+                                  )}
                                 </div>
                               </div>
 
@@ -2330,6 +2895,12 @@ export function LeyendasGame({
                                   {offer.club.name}
                                 </h4>
                                 <p className="text-xs text-white/55">{offer.pitch}</p>
+                                {offer.contractPromise && (
+                                  <p className="text-[11px] text-emerald-300/90 mt-1">
+                                    <strong>{offer.contractPromise.label}:</strong>{' '}
+                                    {offer.contractPromise.conditionText} ({offer.contractPromise.rewardText})
+                                  </p>
+                                )}
                               </div>
                             </div>
 
@@ -2551,15 +3122,29 @@ export function LeyendasGame({
         />
       )}
 
-      {/* Weekly Challenges & Account Achievement Album Modal */}
+      {/* Weekly Challenges, Account Achievement Album & UFRO Records Book Modal */}
       {showAlbumModal && (
         <LeyendasAlbumPanel
           album={userAlbum}
           weekKey={weekInfo.weekKey}
           weekRangeLabel={weekInfo.label}
           activeCareerCompletedIds={activeCareerCompletedChallenges}
+          recordsBook={recordsBook}
+          initialTab={albumInitialTab}
           mode="modal"
           onClose={() => setShowAlbumModal(false)}
+        />
+      )}
+
+      {/* Generational Rival Interactive Dossier Modal */}
+      {showRivalModal && career?.rival && (
+        <LeyendasRivalDossier
+          rival={career.rival}
+          playerName={career.playerName}
+          playerOvr={career.ovr}
+          sportKey={career.sportKey}
+          mode="modal"
+          onClose={() => setShowRivalModal(false)}
         />
       )}
     </div>
