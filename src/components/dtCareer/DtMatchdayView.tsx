@@ -1,31 +1,53 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
   FastForward,
+  Flame,
+  Gauge,
+  Mic,
   Play,
+  Shield,
   SlidersHorizontal,
+  Sparkles,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
   type DtClub,
+  type DtKitPattern,
   type DtMatch,
   type DtPlayer,
 } from '../../domain/dtCareer/types';
 import {
+  applyHalftimeTalk,
   applyLiveSubstitution,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   resumeNextPeriod,
   stepLiveMatchSim,
+  type HalftimeTalkType,
   type LiveMatchSimState,
   type SimEntity,
 } from '../../domain/dtCareer/matchSimEngine';
+import {
+  getContrastTextColor,
+  resolveNonClashingKitColors,
+} from '../../domain/dtCareer/clubValuation';
+import {
+  playBallKick,
+  playGoalCelebrationSfx,
+  playMatchWhistle,
+  playSaveThud,
+} from '../../domain/dtCareer/matchAudio';
+import type { PressTone } from '../../domain/dtCareer/careerExtras';
 import { formatCareerDateSpanish } from '../../domain/dtCareer/seasonEngine';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, ModalBackdrop, SectionKicker } from '../MotionPrimitives';
@@ -33,7 +55,11 @@ import { EDITORIAL_EASE, ModalBackdrop, SectionKicker } from '../MotionPrimitive
 interface DtMatchdayViewProps {
   state: DtCareerState;
   match: DtMatch;
-  onFinishMatch: (matchId: string, finalSim: LiveMatchSimState) => void;
+  onFinishMatch: (
+    matchId: string,
+    finalSim: LiveMatchSimState,
+    pressTone?: PressTone
+  ) => void;
   onCancelBack: () => void;
 }
 
@@ -75,6 +101,58 @@ export function DtMatchdayView({
   const [showTacticModal, setShowTacticModal] = useState(false);
   const [mobileRosterTab, setMobileRosterTab] = useState<'home' | 'away'>('home');
   const [sim, setSim] = useState<LiveMatchSimState | null>(null);
+  const [simSpeed, setSimSpeed] = useState<1 | 2>(state.settings.defaultSimSpeed ?? 1);
+  const [soundOn, setSoundOn] = useState<boolean>(state.settings.soundEnabled ?? true);
+  const [selectedPressTone, setSelectedPressTone] = useState<PressTone | null>(null);
+  const prevAudioSnapRef = useRef<{
+    totalScore: number;
+    status: LiveMatchSimState['status'];
+    phase: LiveMatchSimState['phase'];
+    hasSave: boolean;
+  } | null>(null);
+
+  // Guaranteed non-clashing home & away kit colors
+  const resolvedKits = useMemo(() => {
+    const homePrimary =
+      userSide === 'home' ? state.settings.primaryColor : homeClub.primaryColor;
+    const awayPrimary =
+      userSide === 'away' ? state.settings.primaryColor : awayClub.primaryColor;
+    const awayAlternate =
+      userSide === 'away'
+        ? state.settings.awayColor ?? awayClub.awayColor
+        : awayClub.awayColor;
+    return resolveNonClashingKitColors({
+      homePrimary,
+      awayPrimary,
+      awayAlternate,
+    });
+  }, [
+    userSide,
+    state.settings.primaryColor,
+    state.settings.awayColor,
+    homeClub.primaryColor,
+    awayClub.primaryColor,
+    awayClub.awayColor,
+  ]);
+
+  const homeInk = useMemo(
+    () => getContrastTextColor(resolvedKits.homeColor),
+    [resolvedKits.homeColor]
+  );
+  const awayInk = useMemo(
+    () => getContrastTextColor(resolvedKits.awayColor),
+    [resolvedKits.awayColor]
+  );
+  const homePattern: DtKitPattern =
+    userSide === 'home' ? state.settings.kitPattern ?? 'solid' : homeClub.kitPattern ?? 'solid';
+  const awayPattern: DtKitPattern =
+    userSide === 'away' ? state.settings.kitPattern ?? 'solid' : awayClub.kitPattern ?? 'solid';
+  const venueName =
+    userSide === 'home'
+      ? state.settings.stadiumName || homeClub.stadiumName || 'Cancha Campus Andrés Bello'
+      : homeClub.stadiumName || 'Cancha Campus Andrés Bello';
+  const activeFanChant =
+    state.settings.fanChant || userClub.fanChant || `¡Vamos ${userClub.sigla}!`;
 
   const userFullSquad = useMemo(
     () => state.players.filter((p) => p.teamId === userClub.id),
@@ -84,6 +162,45 @@ export function DtMatchdayView({
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0 });
   }, [stage]);
+
+  // Trigger optional Web Audio SFX on key live match transitions
+  useEffect(() => {
+    if (!sim || !soundOn) {
+      if (sim) {
+        prevAudioSnapRef.current = {
+          totalScore: sim.homeScore + sim.awayScore,
+          status: sim.status,
+          phase: sim.phase,
+          hasSave: Boolean(sim.saveFlash),
+        };
+      }
+      return;
+    }
+    const prev = prevAudioSnapRef.current;
+    const totalScore = sim.homeScore + sim.awayScore;
+    if (prev) {
+      if (totalScore > prev.totalScore) {
+        playGoalCelebrationSfx();
+      } else if (sim.status === 'FINISHED' && prev.status !== 'FINISHED') {
+        playMatchWhistle('long');
+      } else if (sim.status === 'PERIOD_BREAK' && prev.status === 'PLAYING') {
+        playMatchWhistle('double');
+      } else if (sim.saveFlash && !prev.hasSave) {
+        playSaveThud();
+      } else if (
+        (sim.phase === 'SHOT_FLIGHT' || sim.phase === 'PASS_FLIGHT') &&
+        prev.phase !== sim.phase
+      ) {
+        playBallKick();
+      }
+    }
+    prevAudioSnapRef.current = {
+      totalScore,
+      status: sim.status,
+      phase: sim.phase,
+      hasSave: Boolean(sim.saveFlash),
+    };
+  }, [sim, soundOn]);
 
   const startLiveMatch = () => {
     const homeStarters =
@@ -96,32 +213,56 @@ export function DtMatchdayView({
       sportType: meta.sportType,
       homeClub:
         userSide === 'home'
-          ? { ...homeClub, tactics: { ...homeClub.tactics, mentality: matchOnlyMentality } }
-          : homeClub,
+          ? {
+              ...homeClub,
+              primaryColor: resolvedKits.homeColor,
+              tactics: { ...homeClub.tactics, mentality: matchOnlyMentality },
+            }
+          : { ...homeClub, primaryColor: resolvedKits.homeColor },
       awayClub:
         userSide === 'away'
-          ? { ...awayClub, tactics: { ...awayClub.tactics, mentality: matchOnlyMentality } }
-          : awayClub,
+          ? {
+              ...awayClub,
+              primaryColor: resolvedKits.awayColor,
+              tactics: { ...awayClub.tactics, mentality: matchOnlyMentality },
+            }
+          : { ...awayClub, primaryColor: resolvedKits.awayColor },
       homeStarters,
       awayStarters,
       periodDurationSeconds: state.settings.periodDurationSeconds,
     });
+    prevAudioSnapRef.current = {
+      totalScore: 0,
+      status: 'PLAYING',
+      phase: initialSim.phase,
+      hasSave: false,
+    };
+    if (soundOn) playMatchWhistle('short');
     setSim(initialSim);
     setStage('live');
   };
 
-  // Smooth ~7.7 ticks/sec 2D tactical match simulation loop
+  // Smooth 1x (130ms) or 2x (65ms) 2D tactical match simulation loop
   useEffect(() => {
     if (stage !== 'live' || !sim || sim.status !== 'PLAYING' || showTacticModal) return;
     const effectiveHome: DtClub =
       userSide === 'home'
-        ? { ...homeClub, tactics: { ...homeClub.tactics, mentality: matchOnlyMentality } }
-        : homeClub;
+        ? {
+            ...homeClub,
+            primaryColor: resolvedKits.homeColor,
+            tactics: { ...homeClub.tactics, mentality: matchOnlyMentality },
+          }
+        : { ...homeClub, primaryColor: resolvedKits.homeColor };
     const effectiveAway: DtClub =
       userSide === 'away'
-        ? { ...awayClub, tactics: { ...awayClub.tactics, mentality: matchOnlyMentality } }
-        : awayClub;
+        ? {
+            ...awayClub,
+            primaryColor: resolvedKits.awayColor,
+            tactics: { ...awayClub.tactics, mentality: matchOnlyMentality },
+          }
+        : { ...awayClub, primaryColor: resolvedKits.awayColor };
 
+    const tickMs = simSpeed === 2 ? 65 : 130;
     const id = window.setInterval(() => {
       setSim((prev) => {
         if (!prev || prev.status !== 'PLAYING') return prev;
@@ -131,21 +272,39 @@ export function DtMatchdayView({
         }
         return next;
       });
-    }, 130);
+    }, tickMs);
 
     return () => window.clearInterval(id);
-  }, [stage, sim?.status, showTacticModal, homeClub, awayClub, userSide, matchOnlyMentality]);
+  }, [
+    stage,
+    sim?.status,
+    showTacticModal,
+    homeClub,
+    awayClub,
+    userSide,
+    matchOnlyMentality,
+    simSpeed,
+    resolvedKits.homeColor,
+    resolvedKits.awayColor,
+  ]);
 
   const handleSimToEnd = () => {
     if (!sim) return;
     const finished = finishLiveMatchInstantly(sim, homeClub, awayClub);
+    if (soundOn) playMatchWhistle('long');
     setSim(finished);
     setStage('post');
   };
 
   const handleContinueNextPeriod = () => {
     if (!sim) return;
+    if (soundOn) playMatchWhistle('short');
     setSim(resumeNextPeriod(sim));
+  };
+
+  const handleHalftimeTalk = (talk: HalftimeTalkType) => {
+    if (!sim || sim.halftimeTalkUsed) return;
+    setSim((prev) => (prev ? applyHalftimeTalk(prev, userSide, talk) : prev));
   };
 
   const handleInMatchSub = (outPlayerId: string, inPlayer: DtPlayer) => {
@@ -189,7 +348,7 @@ export function DtMatchdayView({
         <div className="min-w-0">
           <p className="text-xs font-medium text-white truncate">{club.nombre}</p>
           <p className="text-[10px] font-mono text-zinc-500 uppercase">
-            {align === 'right' ? 'Local' : 'Visita'}
+            {align === 'left' ? 'Local' : 'Visita'}
           </p>
         </div>
       </div>
@@ -551,22 +710,54 @@ export function DtMatchdayView({
               </div>
             </div>
 
-            {/* Match Metadata */}
+            {match.isClassic && (
+              <div className="rounded-2xl bg-amber-400/10 border border-amber-400/30 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-amber-200 font-medium">
+                  <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Clásico de Facultad · Impacto x2 en directiva e hinchada</span>
+                </div>
+                <span className="text-[10px] font-mono uppercase text-amber-300 shrink-0">
+                  ALTA TENSIÓN
+                </span>
+              </div>
+            )}
+
+            {/* Match Metadata + Non-Clashing Kit Preview */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center gap-3">
                 <Users className="w-4 h-4 text-[#a5b0ff] shrink-0" />
                 <div>
-                  <p className="text-zinc-500">Asistencia estimada</p>
+                  <p className="text-zinc-500">{venueName}</p>
                   <p className="text-white font-mono tabular-nums">
                     {match.attendance} personas en galería
                   </p>
                 </div>
               </div>
-              <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4">
-                <p className="text-zinc-500">Previa @notintercarreras</p>
-                <p className="text-zinc-200 mt-0.5">
-                  Ambiente encendido en la UFRO: ambos planteles salen con todo desde el primer minuto.
-                </p>
+              <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-zinc-500">Equipaciones confirmadas</p>
+                  <p className="text-zinc-200 mt-0.5">
+                    {resolvedKits.awayUsedAlternate
+                      ? `${awayClub.sigla} usa camiseta alternativa para evitar choque`
+                      : 'Contraste óptimo verificado'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className="w-6 h-6 rounded-full border border-white/40 flex items-center justify-center text-[9px] font-mono font-bold"
+                    style={{ backgroundColor: resolvedKits.homeColor, color: homeInk }}
+                    title={`Local: ${homeClub.sigla}`}
+                  >
+                    L
+                  </span>
+                  <span
+                    className="w-6 h-6 rounded-full border border-white/40 flex items-center justify-center text-[9px] font-mono font-bold"
+                    style={{ backgroundColor: resolvedKits.awayColor, color: awayInk }}
+                    title={`Visita: ${awayClub.sigla}`}
+                  >
+                    V
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -713,14 +904,76 @@ export function DtMatchdayView({
             </div>
           )}
 
+          {/* Post-Match Press Conference to @notintercarreras */}
+          {match.competition !== 'DESPEDIDA' && (
+            <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Mic className="w-4 h-4 text-[#a5b0ff]" />
+                  <p className="text-xs font-medium text-white">
+                    Zona Mixta · Declaración a @notintercarreras
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500 uppercase">
+                  Opcional · Publica noticia
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      tone: 'humble' as PressTone,
+                      title: 'Humilde y autocrítico',
+                      effect: '+Moral · +Directiva',
+                    },
+                    {
+                      tone: 'confident' as PressTone,
+                      title: 'Confiado y picante',
+                      effect: 'Viral si ganas · Riesgo si pierdes',
+                    },
+                    {
+                      tone: 'praise-fans' as PressTone,
+                      title: 'Dedicar a la barra',
+                      effect: '+Hinchada · +Moral',
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = selectedPressTone === item.tone;
+                  return (
+                    <button
+                      key={item.tone}
+                      type="button"
+                      id={`btn-dt-press-${item.tone}`}
+                      onClick={() =>
+                        setSelectedPressTone((prev) =>
+                          prev === item.tone ? null : item.tone
+                        )
+                      }
+                      className={`text-left rounded-xl p-3 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#707ef9]/22 border-[#707ef9] text-white'
+                          : 'bg-[#0c0c10] border-white/[0.08] hover:border-white/25 text-zinc-200'
+                      }`}
+                    >
+                      <p className="text-xs font-medium">{item.title}</p>
+                      <p className="text-[10px] text-zinc-400 mt-1">{item.effect}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <motion.button
             type="button"
             id="btn-dt-postmatch-continue"
             whileTap={{ scale: 0.985 }}
-            onClick={() => onFinishMatch(match.id, sim)}
+            onClick={() =>
+              onFinishMatch(match.id, sim, selectedPressTone ?? undefined)
+            }
             className="w-full min-h-[48px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium cursor-pointer"
           >
-            Continuar
+            {selectedPressTone ? 'Publicar declaración y continuar' : 'Continuar'}
           </motion.button>
         </div>
       </motion.div>
@@ -756,31 +1009,26 @@ export function DtMatchdayView({
   return (
     <div className="min-h-[82vh] bg-[#050507] text-zinc-100 py-5 px-4">
       <div className="max-w-[1380px] mx-auto space-y-4">
-        {/* Top Live Scoreboard */}
+        {/* Top Live Scoreboard + Speed & Audio Controls */}
         <div className="obsidian-card rounded-2xl px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+              style={{ backgroundColor: resolvedKits.homeColor }}
+            />
             <TeamCrest
-              escudo={awayClub.escudo}
-              sigla={awayClub.sigla}
-              nombre={awayClub.nombre}
+              escudo={homeClub.escudo}
+              sigla={homeClub.sigla}
+              nombre={homeClub.nombre}
               size="xs"
             />
-            <span className="text-xs sm:text-sm font-medium text-white truncate max-w-[120px] sm:max-w-[180px]">
-              {awayClub.sigla}
+            <span className="text-xs sm:text-sm font-medium text-white truncate max-w-[100px] sm:max-w-[160px]">
+              {homeClub.sigla}
             </span>
           </div>
 
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2 text-2xl sm:text-3xl font-mono font-semibold text-white tabular-nums">
-              <motion.span
-                key={`away-${sim.awayScore}`}
-                initial={{ scale: 1.35, color: '#c8ceff' }}
-                animate={{ scale: 1, color: '#ffffff' }}
-                transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
-              >
-                {sim.awayScore}
-              </motion.span>
-              <span className="text-zinc-500">—</span>
               <motion.span
                 key={`home-${sim.homeScore}`}
                 initial={{ scale: 1.35, color: '#c8ceff' }}
@@ -789,6 +1037,15 @@ export function DtMatchdayView({
               >
                 {sim.homeScore}
               </motion.span>
+              <span className="text-zinc-500">—</span>
+              <motion.span
+                key={`away-${sim.awayScore}`}
+                initial={{ scale: 1.35, color: '#c8ceff' }}
+                animate={{ scale: 1, color: '#ffffff' }}
+                transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+              >
+                {sim.awayScore}
+              </motion.span>
             </div>
             <div className="text-left border-l border-white/[0.12] pl-3">
               <p className="text-[11px] font-mono text-[#c8ceff] uppercase tabular-nums">
@@ -796,30 +1053,63 @@ export function DtMatchdayView({
               </p>
               <p className="text-xs font-mono text-zinc-400 tabular-nums">
                 {meta.sportType === 'voleibol'
-                  ? `Set ${sim.currentSetPoints.away}-${sim.currentSetPoints.home}`
+                  ? `Set ${sim.currentSetPoints.home}-${sim.currentSetPoints.away}`
                   : `00:${String(remainingSec).padStart(2, '0')}`}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-xs sm:text-sm font-medium text-white truncate max-w-[120px] sm:max-w-[180px]">
-              {homeClub.sigla}
+            <span className="text-xs sm:text-sm font-medium text-white truncate max-w-[100px] sm:max-w-[160px]">
+              {awayClub.sigla}
             </span>
             <TeamCrest
-              escudo={homeClub.escudo}
-              sigla={homeClub.sigla}
-              nombre={homeClub.nombre}
+              escudo={awayClub.escudo}
+              sigla={awayClub.sigla}
+              nombre={awayClub.nombre}
               size="xs"
             />
+            <span
+              className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+              style={{ backgroundColor: resolvedKits.awayColor }}
+            />
+            <div className="flex items-center gap-1.5 pl-2 border-l border-white/[0.1]">
+              <button
+                type="button"
+                id="btn-dt-sim-speed"
+                onClick={() => setSimSpeed((s) => (s === 1 ? 2 : 1))}
+                aria-label="Cambiar velocidad de simulación"
+                className={`h-8 px-2.5 rounded-full text-[11px] font-mono font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  simSpeed === 2
+                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                    : 'bg-[#111117] border-white/[0.12] text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Gauge className="w-3 h-3" />
+                <span>{simSpeed}x</span>
+              </button>
+              <button
+                type="button"
+                id="btn-dt-sim-sound"
+                onClick={() => setSoundOn((v) => !v)}
+                aria-label={soundOn ? 'Silenciar efectos' : 'Activar efectos de sonido'}
+                className={`w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+                  soundOn
+                    ? 'bg-[#111117] border-white/[0.16] text-zinc-200 hover:text-white'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* 3-Column Desktop Arena: Away (Left) | 2D Pitch (Center) | Home (Right) */}
+        {/* 3-Column Desktop Arena: Home (Left) | 2D Pitch (Center) | Away (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Desktop Left: Away Roster */}
+          {/* Desktop Left: Home Roster */}
           <div className="hidden lg:block lg:col-span-3">
-            {renderRosterColumn(awayClub, awayEntities, 'left')}
+            {renderRosterColumn(homeClub, homeEntities, 'left')}
           </div>
 
           {/* Center: 2D Animated Pitch + Live Banner + Controls */}
@@ -866,27 +1156,28 @@ export function DtMatchdayView({
                   );
                 })}
 
-                {/* Moving Player Dots */}
+                {/* Moving Player Dots with Non-Clashing Kits & Patterns */}
+                <defs>
+                  <clipPath id="dt-player-dot-clip">
+                    <circle r="2.85" />
+                  </clipPath>
+                </defs>
                 {sim.entities.map((e) => {
                   const cx = mapX(e.x);
                   const cy = mapY(e.y);
                   const isHome = e.side === 'home';
                   const hasBall = sim.ballOwnerId === e.playerId;
-                  const fill = isHome
-                    ? userSide === 'home'
-                      ? state.settings.primaryColor
-                      : homeClub.primaryColor
-                    : userSide === 'away'
-                      ? state.settings.primaryColor
-                      : '#e4e4e7';
-                  const textFill =
-                    !isHome && userSide !== 'away' ? '#050507' : '#ffffff';
+                  const fill = isHome ? resolvedKits.homeColor : resolvedKits.awayColor;
+                  const textFill = isHome ? homeInk : awayInk;
+                  const pattern = isHome ? homePattern : awayPattern;
+                  const accentStroke =
+                    textFill === '#ffffff' ? 'rgba(255,255,255,0.28)' : 'rgba(5,5,7,0.22)';
                   return (
                     <g
                       key={e.playerId}
                       style={{
                         transform: `translate(${cx}px, ${cy}px)`,
-                        transition: 'transform 125ms linear',
+                        transition: `transform ${simSpeed === 2 ? 62 : 125}ms linear`,
                       }}
                     >
                       {/* Subtle drop shadow */}
@@ -907,6 +1198,32 @@ export function DtMatchdayView({
                         stroke={hasBall ? '#fbbf24' : '#ffffff'}
                         strokeWidth={hasBall ? '0.6' : '0.45'}
                       />
+                      {pattern !== 'solid' && (
+                        <g clipPath="url(#dt-player-dot-clip)">
+                          {pattern === 'stripes' && (
+                            <>
+                              <rect x="-1.9" y="-3" width="0.8" height="6" fill={accentStroke} />
+                              <rect x="1.1" y="-3" width="0.8" height="6" fill={accentStroke} />
+                            </>
+                          )}
+                          {pattern === 'sash' && (
+                            <line
+                              x1="-3"
+                              y1="-3"
+                              x2="3"
+                              y2="3"
+                              stroke={accentStroke}
+                              strokeWidth="1.35"
+                            />
+                          )}
+                          {pattern === 'hoops' && (
+                            <>
+                              <rect x="-3" y="-1.7" width="6" height="0.75" fill={accentStroke} />
+                              <rect x="-3" y="0.95" width="6" height="0.75" fill={accentStroke} />
+                            </>
+                          )}
+                        </g>
+                      )}
                       <text
                         y="0.98"
                         textAnchor="middle"
@@ -1020,13 +1337,83 @@ export function DtMatchdayView({
               </AnimatePresence>
             </div>
 
-            {/* Live Commentary Ticker */}
-            <div className="obsidian-card rounded-xl px-4 py-3 text-xs sm:text-sm text-zinc-200 flex items-center justify-between gap-3">
-              <span className="font-medium truncate">{sim.lastBanner}</span>
-              <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-500 shrink-0">
-                {sim.possessionSide === 'home' ? homeClub.sigla : awayClub.sigla}
-              </span>
+            {/* Live Commentary Ticker + Barra Chant */}
+            <div className="obsidian-card rounded-xl px-4 py-3 space-y-1">
+              <div className="text-xs sm:text-sm text-zinc-200 flex items-center justify-between gap-3">
+                <span className="font-medium truncate">{sim.lastBanner}</span>
+                <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-500 shrink-0">
+                  {sim.possessionSide === 'home' ? homeClub.sigla : awayClub.sigla}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-500 truncate">
+                {state.settings.fanClubName}: “{activeFanChant}”
+              </p>
             </div>
+
+            {/* Halftime / Period Break Locker-Room Talk */}
+            <AnimatePresence>
+              {sim.status === 'PERIOD_BREAK' && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+                  className="obsidian-card rounded-2xl p-4 space-y-3 border border-[#707ef9]/35"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-white flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                      <span>Charla de Entretiempo · {meta.periodLabel} {sim.period}</span>
+                    </p>
+                    <span className="text-[10px] font-mono text-zinc-400">
+                      {sim.halftimeTalkUsed ? 'Charla aplicada' : 'Elige una indicación'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          type: 'MOTIVATE' as HalftimeTalkType,
+                          label: 'Motivar al límite',
+                          desc: '+Rendimiento y energía',
+                          icon: Flame,
+                        },
+                        {
+                          type: 'CALM' as HalftimeTalkType,
+                          label: 'Pedir calma y orden',
+                          desc: '+Físico y solidez',
+                          icon: Shield,
+                        },
+                        {
+                          type: 'PRESS' as HalftimeTalkType,
+                          label: 'Apretar arriba',
+                          desc: 'Presión intensa y posesión',
+                          icon: Zap,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      return (
+                        <button
+                          key={opt.type}
+                          type="button"
+                          id={`btn-dt-talk-${opt.type.toLowerCase()}`}
+                          disabled={Boolean(sim.halftimeTalkUsed)}
+                          onClick={() => handleHalftimeTalk(opt.type)}
+                          className="text-left rounded-xl p-3 bg-[#111117] border border-white/[0.1] hover:border-[#707ef9] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <p className="text-xs font-medium text-white flex items-center gap-1.5">
+                            <Icon className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+                            <span>{opt.label}</span>
+                          </p>
+                          <p className="text-[10px] text-zinc-400 mt-1">{opt.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Bottom Controls */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1067,9 +1454,9 @@ export function DtMatchdayView({
             </div>
           </div>
 
-          {/* Desktop Right: Home Roster */}
+          {/* Desktop Right: Away Roster */}
           <div className="hidden lg:block lg:col-span-3">
-            {renderRosterColumn(homeClub, homeEntities, 'right')}
+            {renderRosterColumn(awayClub, awayEntities, 'right')}
           </div>
         </div>
 
@@ -1100,8 +1487,8 @@ export function DtMatchdayView({
             </button>
           </div>
           {mobileRosterTab === 'home'
-            ? renderRosterColumn(homeClub, homeEntities, 'right')
-            : renderRosterColumn(awayClub, awayEntities, 'left')}
+            ? renderRosterColumn(homeClub, homeEntities, 'left')
+            : renderRosterColumn(awayClub, awayEntities, 'right')}
         </div>
       </div>
 

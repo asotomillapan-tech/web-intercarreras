@@ -149,9 +149,19 @@ export function DtCentralTab({
           </div>
         ) : nextMatch && homeClub && awayClub ? (
           <div className="space-y-6">
-            <div className="text-center">
+            <div className="text-center space-y-1">
+              {nextMatch.isClassic && (
+                <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-amber-300">
+                  Clásico de Facultad · Impacto x2
+                </p>
+              )}
               <p className="text-xs text-zinc-400">
                 {nextMatch.roundLabel} · <span className="font-mono tabular-nums">{nextMatch.time} hrs</span>
+              </p>
+              <p className="text-[11px] text-zinc-500 truncate">
+                {homeClub.id === state.userClubId
+                  ? state.settings.stadiumName || homeClub.stadiumName
+                  : homeClub.stadiumName}
               </p>
             </div>
 

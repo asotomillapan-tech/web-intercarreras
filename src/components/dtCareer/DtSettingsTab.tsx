@@ -1,10 +1,32 @@
 import { useState } from 'react';
-import { Check, Palette, RotateCcw, Timer } from 'lucide-react';
+import { motion } from 'motion/react';
+import {
+  AlertTriangle,
+  Check,
+  Gauge,
+  MapPin,
+  Megaphone,
+  Palette,
+  RotateCcw,
+  Shirt,
+  Timer,
+  Volume2,
+  VolumeX,
+  Wand2,
+} from 'lucide-react';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
+  type DtKitPattern,
   type DtSettings,
 } from '../../domain/dtCareer/types';
+import {
+  CLUB_COLOR_SWATCHES,
+  colorDistance,
+  getContrastTextColor,
+  pickContrastingAwayColor,
+} from '../../domain/dtCareer/clubValuation';
+import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 interface DtSettingsTabProps {
   state: DtCareerState;
@@ -12,137 +34,463 @@ interface DtSettingsTabProps {
   onResetCareer: () => void;
 }
 
-const COLOR_SWATCHES = [
-  '#707ef9', '#38bdf8', '#10b981', '#f59e0b',
-  '#ef4444', '#ec4899', '#8b5cf6', '#14b8a6',
+const KIT_PATTERNS: Array<{ id: DtKitPattern; label: string }> = [
+  { id: 'solid', label: 'Lisa clásica' },
+  { id: 'stripes', label: 'Franjas verticales' },
+  { id: 'sash', label: 'Banda diagonal' },
+  { id: 'hoops', label: 'Aros horizontales' },
 ];
+
+function MiniJerseyPreview({
+  label,
+  color,
+  pattern,
+  sigla,
+  dorsal,
+}: {
+  label: string;
+  color: string;
+  pattern: DtKitPattern;
+  sigla: string;
+  dorsal: string;
+}) {
+  const ink = getContrastTextColor(color);
+  const accent =
+    ink === '#ffffff' ? 'rgba(255,255,255,0.24)' : 'rgba(5,5,7,0.18)';
+
+  return (
+    <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 flex items-center gap-4">
+      <svg
+        viewBox="0 0 64 64"
+        className="w-16 h-16 shrink-0 drop-shadow-lg"
+        aria-label={`Vista previa camiseta ${label}`}
+      >
+        <defs>
+          <clipPath id={`jersey-clip-${label}`}>
+            <path d="M18 10 L25 8 Q32 13 39 8 L46 10 L58 22 L50 30 L45 25 L45 56 L19 56 L19 25 L14 30 L6 22 Z" />
+          </clipPath>
+        </defs>
+        <path
+          d="M18 10 L25 8 Q32 13 39 8 L46 10 L58 22 L50 30 L45 25 L45 56 L19 56 L19 25 L14 30 L6 22 Z"
+          fill={color}
+          stroke="rgba(255,255,255,0.35)"
+          strokeWidth="1.4"
+        />
+        {pattern !== 'solid' && (
+          <g clipPath={`url(#jersey-clip-${label})`}>
+            {pattern === 'stripes' && (
+              <>
+                <rect x="21" y="6" width="5" height="54" fill={accent} />
+                <rect x="30" y="6" width="5" height="54" fill={accent} />
+                <rect x="39" y="6" width="5" height="54" fill={accent} />
+              </>
+            )}
+            {pattern === 'sash' && (
+              <line
+                x1="12"
+                y1="10"
+                x2="52"
+                y2="56"
+                stroke={accent}
+                strokeWidth="10"
+              />
+            )}
+            {pattern === 'hoops' && (
+              <>
+                <rect x="6" y="18" width="52" height="6" fill={accent} />
+                <rect x="6" y="31" width="52" height="6" fill={accent} />
+                <rect x="6" y="44" width="52" height="6" fill={accent} />
+              </>
+            )}
+          </g>
+        )}
+        <text
+          x="32"
+          y="39"
+          textAnchor="middle"
+          fontSize="16"
+          fontWeight="700"
+          fontFamily="monospace"
+          fill={ink}
+        >
+          {dorsal}
+        </text>
+      </svg>
+
+      <div className="min-w-0">
+        <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-zinc-500">
+          {label}
+        </p>
+        <p className="text-sm font-medium text-white truncate">{sigla}</p>
+        <p className="text-[11px] font-mono text-zinc-400 uppercase">{color}</p>
+      </div>
+    </div>
+  );
+}
 
 export function DtSettingsTab({
   state,
   onUpdateSettings,
   onResetCareer,
 }: DtSettingsTabProps) {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const [fanClubName, setFanClubName] = useState(state.settings.fanClubName);
+  const [fanChant, setFanChant] = useState(
+    state.settings.fanChant || userClub?.fanChant || ''
+  );
+  const [stadiumName, setStadiumName] = useState(
+    state.settings.stadiumName || userClub?.stadiumName || ''
+  );
   const [primaryColor, setPrimaryColor] = useState(state.settings.primaryColor);
+  const [awayColor, setAwayColor] = useState(
+    state.settings.awayColor ||
+      userClub?.awayColor ||
+      pickContrastingAwayColor(state.settings.primaryColor)
+  );
+  const [kitPattern, setKitPattern] = useState<DtKitPattern>(
+    state.settings.kitPattern || userClub?.kitPattern || 'solid'
+  );
+  const [editingKit, setEditingKit] = useState<'home' | 'away'>('home');
   const [periodDuration, setPeriodDuration] = useState(
     state.settings.periodDurationSeconds
+  );
+  const [soundEnabled, setSoundEnabled] = useState(
+    state.settings.soundEnabled ?? true
+  );
+  const [defaultSimSpeed, setDefaultSimSpeed] = useState<1 | 2>(
+    state.settings.defaultSimSpeed ?? 1
   );
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const kitClashWarning = colorDistance(primaryColor, awayColor) < 110;
+  const activeColorValue = editingKit === 'home' ? primaryColor : awayColor;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateSettings({
       primaryColor,
+      awayColor,
+      kitPattern,
       fanClubName: fanClubName.trim() || state.settings.fanClubName,
+      fanChant: fanChant.trim() || userClub?.fanChant || `¡Vamos ${userClub?.sigla ?? 'UFRO'}!`,
+      stadiumName:
+        stadiumName.trim() || userClub?.stadiumName || 'Cancha Principal Campus Andrés Bello',
       periodDurationSeconds: periodDuration,
+      soundEnabled,
+      defaultSimSpeed,
     });
     setSavedFeedback(true);
-    window.setTimeout(() => setSavedFeedback(false), 2000);
+    window.setTimeout(() => setSavedFeedback(false), 2200);
   };
 
   return (
-    <div className="max-w-2xl space-y-5">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
+      className="max-w-4xl space-y-5"
+    >
       <form
         onSubmit={handleSave}
-        className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-6 space-y-6"
+        className="obsidian-card rounded-3xl p-6 sm:p-8 space-y-7"
       >
-        <div className="border-b border-white/[0.08] pb-3">
-          <h3 className="text-base font-medium text-white">Ajustes de la Carrera</h3>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Personaliza la identidad de tu club, el nombre de la barra y la duración de los partidos simulados.
+        <div className="border-b border-white/[0.08] pb-4 space-y-1.5">
+          <SectionKicker index="01" label="Identidad y Equipación del Club" />
+          <h3 className="text-xl font-medium text-white">
+            Personalización de{' '}
+            <span className="font-editorial text-[#c8ceff]">
+              {userClub?.nombre ?? 'tu equipo'}
+            </span>
+          </h3>
+          <p className="text-xs text-zinc-400">
+            Configura camiseta local y visitante (el simulador garantiza que nunca choquen los colores en cancha), patrón, barra, cántico, cancha local y preferencias del partido 2D.
           </p>
         </div>
 
-        {/* Club Primary Color */}
-        <div className="space-y-2.5">
-          <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
-            <Palette className="w-3.5 h-3.5 text-[#a5b0ff]" />
-            <span>Color principal del club en cancha</span>
-          </label>
-          <div className="flex flex-wrap gap-2.5">
-            {COLOR_SWATCHES.map((hex) => (
-              <button
-                key={hex}
-                type="button"
-                onClick={() => setPrimaryColor(hex)}
-                style={{ backgroundColor: hex }}
-                className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center cursor-pointer transition-transform ${
-                  primaryColor === hex
-                    ? 'border-white scale-110'
-                    : 'border-white/20 hover:scale-105'
-                }`}
-                aria-label={`Color ${hex}`}
-              >
-                {primaryColor === hex && <Check className="w-4 h-4 text-white" />}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Hinchada Name */}
-        <div className="space-y-1.5">
-          <label
-            htmlFor="dt-fanclub-name"
-            className="block text-xs font-medium text-zinc-300"
-          >
-            Nombre de la Hinchada / Barra
-          </label>
-          <input
-            id="dt-fanclub-name"
-            type="text"
-            value={fanClubName}
-            onChange={(e) => setFanClubName(e.target.value)}
-            maxLength={40}
-            className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-sm text-white"
+        {/* Live Dual Jersey Preview */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <MiniJerseyPreview
+            label="Camiseta Local"
+            color={primaryColor}
+            pattern={kitPattern}
+            sigla={userClub?.sigla ?? 'UFRO'}
+            dorsal="10"
+          />
+          <MiniJerseyPreview
+            label="Camiseta Visitante"
+            color={awayColor}
+            pattern={kitPattern}
+            sigla={userClub?.sigla ?? 'UFRO'}
+            dorsal="7"
           />
         </div>
 
-        {/* Period Duration */}
-        <div className="space-y-2">
-          <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
-            <Timer className="w-3.5 h-3.5 text-[#a5b0ff]" />
-            <span>
-              Duración visual por {meta.periodLabel.toLowerCase()} ({meta.periodsCount} {meta.periodLabel.toLowerCase()}s)
-            </span>
-          </label>
-          <div className="grid grid-cols-3 gap-2">
-            {[20, 30, 60].map((sec) => (
+        {kitClashWarning && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Tus colores local y visitante son muy parecidos. Elige un visitante con mayor contraste.
+              </span>
+            </div>
+            <button
+              type="button"
+              id="btn-dt-auto-contrast-away"
+              onClick={() => setAwayColor(pickContrastingAwayColor(primaryColor))}
+              className="min-h-[34px] px-3.5 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-100 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Auto-contrastar visitante</span>
+            </button>
+          </div>
+        )}
+
+        {/* Home / Away 24-Color Picker */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+              <Palette className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Paleta ampliada (24 colores oficiales)</span>
+            </label>
+            <div className="inline-flex items-center rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
               <button
-                key={sec}
                 type="button"
-                onClick={() => setPeriodDuration(sec)}
-                className={`min-h-[42px] rounded-xl text-xs font-mono border cursor-pointer ${
-                  periodDuration === sec
-                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                    : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                id="btn-dt-edit-kit-home"
+                onClick={() => setEditingKit('home')}
+                className={`px-3.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  editingKit === 'home'
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                {sec === 60 ? '1 min' : `${sec} seg`}
+                Local
+              </button>
+              <button
+                type="button"
+                id="btn-dt-edit-kit-away"
+                onClick={() => setEditingKit('away')}
+                className={`px-3.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  editingKit === 'away'
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Visitante
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-12 gap-2.5">
+            {CLUB_COLOR_SWATCHES.map((swatch) => {
+              const selected = activeColorValue.toLowerCase() === swatch.hex.toLowerCase();
+              const checkColor = getContrastTextColor(swatch.hex);
+              return (
+                <button
+                  key={swatch.hex}
+                  type="button"
+                  title={swatch.name}
+                  aria-label={`${editingKit === 'home' ? 'Local' : 'Visitante'}: ${swatch.name}`}
+                  onClick={() => {
+                    if (editingKit === 'home') {
+                      setPrimaryColor(swatch.hex);
+                    } else {
+                      setAwayColor(swatch.hex);
+                    }
+                  }}
+                  style={{ backgroundColor: swatch.hex }}
+                  className={`h-10 rounded-xl border-2 flex items-center justify-center cursor-pointer transition-transform ${
+                    selected
+                      ? 'border-white scale-110 ring-2 ring-[#707ef9]'
+                      : 'border-white/20 hover:scale-105'
+                  }`}
+                >
+                  {selected && (
+                    <Check className="w-4 h-4" style={{ color: checkColor }} />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Kit Pattern Selector */}
+        <div className="space-y-2.5">
+          <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+            <Shirt className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>Diseño / Patrón de camiseta</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {KIT_PATTERNS.map((pat) => (
+              <button
+                key={pat.id}
+                type="button"
+                id={`btn-dt-pattern-${pat.id}`}
+                onClick={() => setKitPattern(pat.id)}
+                className={`min-h-[40px] rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                  kitPattern === pat.id
+                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {pat.label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
+        {/* Club Identity Text Fields */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="dt-fanclub-name"
+              className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
+            >
+              <Megaphone className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Nombre de la Hinchada / Barra</span>
+            </label>
+            <input
+              id="dt-fanclub-name"
+              type="text"
+              value={fanClubName}
+              onChange={(e) => setFanClubName(e.target.value)}
+              maxLength={40}
+              className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-sm text-white"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="dt-stadium-name"
+              className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Nombre de la Cancha / Sede Local</span>
+            </label>
+            <input
+              id="dt-stadium-name"
+              type="text"
+              value={stadiumName}
+              onChange={(e) => setStadiumName(e.target.value)}
+              maxLength={55}
+              placeholder="Ej: Cancha Sintética Norte UFRO"
+              className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-sm text-white"
+            />
+          </div>
+
+          <div className="md:col-span-2 space-y-1.5">
+            <label
+              htmlFor="dt-fan-chant"
+              className="block text-xs font-medium text-zinc-300"
+            >
+              Cántico / Lema oficial de la hinchada (aparece en previas y en vivo)
+            </label>
+            <input
+              id="dt-fan-chant"
+              type="text"
+              value={fanChant}
+              onChange={(e) => setFanChant(e.target.value)}
+              maxLength={80}
+              placeholder="Ej: ¡Dale, dale que hoy ganamos en la UFRO!"
+              className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-sm text-white"
+            />
+          </div>
+        </div>
+
+        {/* Match Simulator Preferences */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-white/[0.08]">
+          <div className="space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              <Timer className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Duración ({meta.periodLabel.toLowerCase()})</span>
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[20, 30, 60].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setPeriodDuration(sec)}
+                  className={`min-h-[38px] rounded-full text-xs font-mono border cursor-pointer ${
+                    periodDuration === sec
+                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
+                >
+                  {sec === 60 ? '1m' : `${sec}s`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              <Gauge className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Velocidad inicial 2D</span>
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([1, 2] as const).map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setDefaultSimSpeed(sp)}
+                  className={`min-h-[38px] rounded-full text-xs font-mono border cursor-pointer ${
+                    defaultSimSpeed === sp
+                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
+                >
+                  {sp}x {sp === 1 ? 'Normal' : 'Rápido'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-zinc-500" />
+              )}
+              <span>Audio en cancha</span>
+            </label>
+            <button
+              type="button"
+              id="btn-dt-settings-audio"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className={`w-full min-h-[38px] rounded-full text-xs font-medium border cursor-pointer ${
+                soundEnabled
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+              }`}
+            >
+              {soundEnabled ? 'Sonido activado (silbato y gol)' : 'Silenciado por defecto'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
           {savedFeedback ? (
             <span className="text-xs text-emerald-400 flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" /> Cambios guardados
+              <Check className="w-3.5 h-3.5" /> Ajustes guardados y aplicados al club
             </span>
           ) : (
-            <span className="text-xs text-zinc-500">Guardado automático local activo</span>
+            <span className="text-xs text-zinc-500">
+              Guardado automático local activo · Protección anti-choque de colores siempre activa
+            </span>
           )}
-          <button
+          <motion.button
             type="submit"
-            className="min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+            id="btn-dt-save-settings"
+            whileTap={{ scale: 0.98 }}
+            className="min-h-[44px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
           >
             Guardar ajustes
-          </button>
+          </motion.button>
         </div>
       </form>
 
-      <div className="rounded-2xl bg-[#0c0c10] border border-rose-500/25 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="obsidian-card rounded-2xl border-rose-500/25 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-white">Reiniciar Modo Carrera</p>
           <p className="text-xs text-zinc-400">
@@ -152,12 +500,12 @@ export function DtSettingsTab({
         <button
           type="button"
           onClick={onResetCareer}
-          className="min-h-[40px] px-4 rounded-xl border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[40px] px-5 rounded-full border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Nueva carrera</span>
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

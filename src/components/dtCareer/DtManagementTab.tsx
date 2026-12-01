@@ -3,13 +3,17 @@ import { motion } from 'motion/react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Award,
   Briefcase,
   Building2,
+  Coins,
+  Crown,
   GitBranch,
   GraduationCap,
   Heart,
   Layers,
   ListOrdered,
+  Sparkles,
   Trophy,
 } from 'lucide-react';
 import {
@@ -17,6 +21,7 @@ import {
   EXPECTATION_LABELS,
   type DtCareerState,
   type DtClub,
+  type DtFundraiserType,
   type DtMatch,
   type DtStandingsRow,
 } from '../../domain/dtCareer/types';
@@ -30,6 +35,11 @@ import {
   computeStandings,
   formatCareerDateSpanish,
 } from '../../domain/dtCareer/seasonEngine';
+import {
+  computeSeasonAwards,
+  FUNDRAISER_CATALOG,
+  getFundraiserDaysRemaining,
+} from '../../domain/dtCareer/careerExtras';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
@@ -38,17 +48,25 @@ interface DtManagementTabProps {
   onApplyToClub: (clubId: string) => { accepted: boolean; message: string };
   onStartNextSeason: (targetClubId: string, enrollPostgrado: boolean) => void;
   onTriggerFarewell: () => void;
+  onRunFundraiser: (type: DtFundraiserType) => {
+    amountRaised: number;
+    message: string;
+    error?: string;
+  };
 }
 
-type CompetitionViewMode = 'standings' | 'playoffs' | 'cups';
+type CompetitionViewMode = 'standings' | 'playoffs' | 'cups' | 'toty';
 
 export function DtManagementTab({
   state,
   onApplyToClub,
   onStartNextSeason,
   onTriggerFarewell,
+  onRunFundraiser,
 }: DtManagementTabProps) {
   const [jobMessage, setJobMessage] = useState<string | null>(null);
+  const [fundraiserFeedback, setFundraiserFeedback] = useState<string | null>(null);
+  const [selectedAwardsYear, setSelectedAwardsYear] = useState<number | 'current'>('current');
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
 
@@ -131,6 +149,15 @@ export function DtManagementTab({
     .slice(0, 6);
 
   const summary = state.seasonSummary;
+  const currentLiveAwards = useMemo(
+    () => summary?.awards ?? computeSeasonAwards(state),
+    [summary?.awards, state]
+  );
+  const activeAwards =
+    selectedAwardsYear === 'current'
+      ? currentLiveAwards
+      : state.awardsHistory?.find((a) => a.seasonYear === selectedAwardsYear) ??
+        currentLiveAwards;
 
   const renderBracketMatchCard = (m: DtMatch, labelFallback: string) => {
     const home = clubMap.get(m.homeClubId);
@@ -412,6 +439,60 @@ export function DtManagementTab({
             </div>
           ) : null}
 
+          {/* Season-End TOTY & Gala Highlight */}
+          {summary.awards && (
+            <div className="rounded-xl bg-gradient-to-br from-amber-500/12 via-[#111117] to-[#111117] border border-amber-400/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-amber-300 flex items-center gap-1.5">
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Gala de Premios & TOTY {summary.awards.seasonYear}</span>
+                </p>
+                {summary.awards.userAwardBonusPoints > 0 && (
+                  <span className="text-[11px] font-mono text-emerald-400 tabular-nums">
+                    +{summary.awards.userAwardBonusPoints} pts Ranking Global
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                {summary.awards.mvp && (
+                  <div className="rounded-lg bg-[#0c0c10] border border-white/[0.08] px-3 py-2">
+                    <p className="text-[10px] font-mono text-amber-300 uppercase">MVP del Año</p>
+                    <p className="text-white font-medium truncate">{summary.awards.mvp.playerName}</p>
+                    <p className="text-[10px] text-zinc-500">
+                      {summary.awards.mvp.clubSigla} · Nota {summary.awards.mvp.avgRating.toFixed(1)}
+                    </p>
+                  </div>
+                )}
+                {summary.awards.topScorer && (
+                  <div className="rounded-lg bg-[#0c0c10] border border-white/[0.08] px-3 py-2">
+                    <p className="text-[10px] font-mono text-[#c8ceff] uppercase">Goleador / Anotador</p>
+                    <p className="text-white font-medium truncate">
+                      {summary.awards.topScorer.playerName}
+                    </p>
+                    <p className="text-[10px] text-zinc-500 font-mono tabular-nums">
+                      {summary.awards.topScorer.clubSigla} · {summary.awards.topScorer.goalsOrPoints} {meta.sportType === 'futbol7' ? 'goles' : 'pts'}
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-lg bg-[#0c0c10] border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-mono text-emerald-400 uppercase">Equipo del Año</p>
+                    <p className="text-white font-medium truncate">
+                      {summary.awards.toty.filter((t) => t.isUserClub).length} de tu club en el TOTY
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('toty')}
+                    className="shrink-0 px-3 py-1.5 rounded-full bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 text-[11px] font-medium cursor-pointer"
+                  >
+                    Ver TOTY
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-3">
             {summary.boardVerdict === 'RENOVADO' && (
               <motion.button
@@ -568,12 +649,13 @@ export function DtManagementTab({
               </div>
 
               {/* View Mode Switcher */}
-              <div className="inline-flex items-center rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
+              <div className="flex flex-wrap items-center rounded-2xl sm:rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
                 {(
                   [
                     { id: 'standings', label: 'Tabla', icon: ListOrdered },
                     { id: 'playoffs', label: 'Playoffs', icon: GitBranch },
                     { id: 'cups', label: 'Liguilla y Copas', icon: Layers },
+                    { id: 'toty', label: 'Gala & TOTY', icon: Crown },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -1043,10 +1125,265 @@ export function DtManagementTab({
                 </div>
               </motion.div>
             )}
+
+            {viewMode === 'toty' && (
+              <motion.div
+                key={`toty-${activeAwards.seasonYear}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                className="p-5 space-y-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-amber-300 flex items-center gap-1.5">
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>
+                        {state.seasonStage === 'FIN_TEMPORADA' || selectedAwardsYear !== 'current'
+                          ? `Gala Oficial Intercarreras ${activeAwards.seasonYear}`
+                          : `Proyección en Vivo · Gala & TOTY ${activeAwards.seasonYear}`}
+                      </span>
+                    </p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Equipo del Año (TOTY) y distinciones individuales según rendimiento oficial de la temporada.
+                    </p>
+                  </div>
+
+                  {state.awardsHistory && state.awardsHistory.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAwardsYear('current')}
+                        className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                          selectedAwardsYear === 'current'
+                            ? 'bg-white text-[#050507] border-white'
+                            : 'bg-[#111117] border-white/[0.1] text-zinc-400'
+                        }`}
+                      >
+                        {state.seasonYear}
+                      </button>
+                      {state.awardsHistory
+                        .filter((a) => a.seasonYear !== state.seasonYear)
+                        .map((a) => (
+                          <button
+                            key={a.seasonYear}
+                            type="button"
+                            onClick={() => setSelectedAwardsYear(a.seasonYear)}
+                            className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                              selectedAwardsYear === a.seasonYear
+                                ? 'bg-white text-[#050507] border-white'
+                                : 'bg-[#111117] border-white/[0.1] text-zinc-400'
+                            }`}
+                          >
+                            {a.seasonYear}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Individual Gala Awards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {(
+                    [
+                      { label: 'MVP del Año', entry: activeAwards.mvp, accent: 'text-amber-300' },
+                      {
+                        label: meta.sportType === 'futbol7' ? 'Goleador' : 'Máx. Anotador',
+                        entry: activeAwards.topScorer,
+                        accent: 'text-emerald-400',
+                      },
+                      { label: 'Mejor Defensa', entry: activeAwards.bestDefender, accent: 'text-sky-300' },
+                      { label: 'Revelación Sub-20', entry: activeAwards.bestYoungster, accent: 'text-[#c8ceff]' },
+                    ] as const
+                  ).map((aw) => (
+                    <div
+                      key={aw.label}
+                      className={`rounded-2xl border p-4 space-y-2 ${
+                        aw.entry?.isUserClub
+                          ? 'bg-[#707ef9]/14 border-[#707ef9]/45'
+                          : 'bg-[#111117] border-white/[0.08]'
+                      }`}
+                    >
+                      <p className={`text-[10px] font-mono uppercase tracking-[0.08em] ${aw.accent}`}>
+                        {aw.label}
+                      </p>
+                      {aw.entry ? (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <TeamCrest
+                              escudo={aw.entry.clubEscudo}
+                              sigla={aw.entry.clubSigla}
+                              nombre={aw.entry.clubName}
+                              size="xs"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-white truncate">
+                                {aw.entry.playerName}
+                              </p>
+                              <p className="text-[10px] text-zinc-500 truncate">
+                                {aw.entry.clubSigla} · {aw.entry.position}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] font-mono text-zinc-300 tabular-nums pt-1 border-t border-white/[0.06]">
+                            <span>OVR {aw.entry.ovr}</span>
+                            <span>Nota {aw.entry.avgRating.toFixed(1)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-xs text-zinc-500">Sin datos todavía</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Best Manager + User Bonus Points Strip */}
+                <div className="rounded-2xl bg-[#111117] border border-white/[0.08] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="text-zinc-400">Mejor DT del Año:</span>
+                    <span className="text-white font-medium">{activeAwards.bestManagerName}</span>
+                    <span className="text-zinc-500">({activeAwards.bestManagerClub})</span>
+                  </div>
+                  <span className="text-xs font-mono text-emerald-400 tabular-nums">
+                    Bono de tu club: +{activeAwards.userAwardBonusPoints} pts ranking
+                  </span>
+                </div>
+
+                {/* TOTY (Team of the Year) Cards Grid */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-white flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      <span>
+                        TOTY · Equipo Ideal {meta.shortLabel} ({activeAwards.toty.length} titulares)
+                      </span>
+                    </p>
+                    <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
+                      {activeAwards.toty.filter((t) => t.isUserClub).length} de tu club
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {activeAwards.toty.map((item, idx) => (
+                      <div
+                        key={`${item.playerId}-${idx}`}
+                        className={`rounded-2xl p-4 border relative overflow-hidden space-y-2.5 ${
+                          item.isUserClub
+                            ? 'bg-gradient-to-br from-amber-500/20 via-[#151520] to-[#0c0c10] border-amber-400/55'
+                            : 'bg-gradient-to-br from-amber-500/10 via-[#111117] to-[#0c0c10] border-amber-300/20'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-amber-300 font-semibold">
+                            TOTY · {item.slotLabel}
+                          </span>
+                          <span className="text-lg font-mono font-bold text-white tabular-nums">
+                            {item.ovr}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <TeamCrest
+                            escudo={item.clubEscudo}
+                            sigla={item.clubSigla}
+                            nombre={item.clubName}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-white truncate">
+                              {item.playerName}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {item.clubName}
+                              {item.isUserClub && (
+                                <span className="ml-1.5 text-amber-300 font-mono">· TU CLUB</span>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 tabular-nums pt-2 border-t border-white/[0.08]">
+                          <span>
+                            {meta.sportType === 'futbol7' ? 'Goles' : 'Pts'}:{' '}
+                            <strong className="text-white">{item.goalsOrPoints}</strong>
+                          </span>
+                          <span>
+                            Asist/Reb:{' '}
+                            <strong className="text-white">{item.assistsOrRebounds}</strong>
+                          </span>
+                          <span className="text-amber-300">★ {item.avgRating.toFixed(1)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            )}
         </div>
 
-        {/* Right: Expectations & Career Job Market */}
+        {/* Right: Autogestión UFRO, Expectations & Career Job Market */}
         <div className="lg:col-span-4 space-y-4">
+          {/* Campus Fundraisers Panel */}
+          <div className="obsidian-card rounded-2xl p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-white">
+                <Coins className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Autogestión y Auspicios UFRO</span>
+              </div>
+              {(state.fundraisers?.totalRaised ?? 0) > 0 && (
+                <span className="text-[10px] font-mono text-emerald-400 tabular-nums">
+                  Total: {formatClp(state.fundraisers?.totalRaised ?? 0)}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Genera presupuesto universitario real para costear fichajes y sueldos.
+            </p>
+            {fundraiserFeedback && (
+              <div className="rounded-xl bg-emerald-500/12 border border-emerald-400/30 px-3 py-2 text-xs text-emerald-200">
+                {fundraiserFeedback}
+              </div>
+            )}
+            <div className="space-y-2.5">
+              {FUNDRAISER_CATALOG.map((item) => {
+                const waitDays = getFundraiserDaysRemaining(state, item.type);
+                const ready = waitDays === 0;
+                return (
+                  <div
+                    key={item.type}
+                    className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-white">{item.title}</p>
+                        <p className="text-[11px] text-zinc-500 leading-snug mt-0.5">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-mono text-emerald-400 shrink-0 tabular-nums">
+                        {item.rangeLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] text-zinc-500 truncate">{item.tradeoff}</span>
+                      <button
+                        type="button"
+                        id={`btn-dt-fundraiser-${item.type.toLowerCase()}`}
+                        disabled={!ready}
+                        onClick={() => {
+                          const res = onRunFundraiser(item.type);
+                          setFundraiserFeedback(res.error ?? res.message);
+                        }}
+                        className="shrink-0 min-h-[30px] px-3 rounded-full bg-white hover:bg-zinc-200 disabled:bg-white/10 disabled:text-zinc-500 text-[#050507] text-[11px] font-medium cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {ready ? 'Organizar' : `En ${waitDays}d`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="obsidian-card rounded-2xl p-5 space-y-3">
             <h4 className="text-[11px] font-mono font-medium uppercase tracking-[0.1em] text-zinc-400">
               Exigencias Actuales

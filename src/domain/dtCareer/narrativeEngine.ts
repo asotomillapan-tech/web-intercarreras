@@ -1003,6 +1003,43 @@ export function applyChatReplyToState(
         }
         responseText =
           'Gracias por entender mi sueño de representar a la UFRO. Quedo como agente libre y les deseo lo mejor.';
+      } else if (chosen.tone === 'exam-allow') {
+        nextPlayers = nextPlayers.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                morale: Math.min(99, p.morale + 14),
+                fitness: Math.min(100, p.fitness + 8),
+                injuredDaysRemaining: Math.max(p.injuredDaysRemaining, 3),
+              }
+            : p
+        );
+        responseText =
+          '¡Muchas gracias, profe! Se pasó de buena onda. Me saco un 6,5 en el certamen y el próximo partido corro por dos.';
+      } else if (chosen.tone === 'exam-hybrid') {
+        nextPlayers = nextPlayers.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                morale: Math.min(98, p.morale + 6),
+                fitness: Math.max(60, p.fitness - 4),
+              }
+            : p
+        );
+        responseText =
+          'Súper justo, profe. Paso un rato a repasar la táctica y sigo disponible para el fin de semana.';
+      } else if (chosen.tone === 'exam-demand') {
+        nextPlayers = nextPlayers.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                morale: Math.max(20, p.morale - 14),
+                fitness: Math.max(48, p.fitness - 12),
+              }
+            : p
+        );
+        responseText =
+          'Voy a ir igual porque estoy comprometido con el equipo, pero voy a llegar trasnochado y con poca energía.';
       }
     }
   } else if (thread.senderRole === 'BARRA' && userClub) {
@@ -1245,6 +1282,11 @@ export function calculateCareerLeaderboardScore(state: DtCareerState): number {
   const totalMatches = m.totalWins + m.totalDraws + m.totalLosses;
   const winRate = totalMatches > 0 ? Math.round((m.totalWins / totalMatches) * 100) : 0;
 
+  const awardsBonus = (state.awardsHistory ?? []).reduce(
+    (sum, a) => sum + (a.userAwardBonusPoints || 0),
+    0
+  );
+
   return Math.round(
     m.titles.length * 450 +
       m.totalWins * 32 +
@@ -1252,7 +1294,8 @@ export function calculateCareerLeaderboardScore(state: DtCareerState): number {
       m.reputation * 12 +
       winRate * 5 +
       m.seasonsCompleted * 120 +
-      Math.round((club?.boardSatisfaction ?? 60) * 2)
+      Math.round((club?.boardSatisfaction ?? 60) * 2) +
+      awardsBonus
   );
 }
 

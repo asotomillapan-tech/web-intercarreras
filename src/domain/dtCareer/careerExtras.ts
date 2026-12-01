@@ -1,0 +1,746 @@
+import {
+  DT_DISCIPLINE_GROUP_MAP,
+  type DtCareerState,
+  type DtChatThread,
+  type DtClub,
+  type DtFundraiserType,
+  type DtMechonCandidate,
+  type DtMechonesTrial,
+  type DtNewsPost,
+  type DtPlayer,
+  type DtSeasonAwards,
+  type DtTotyEntry,
+} from './types';
+import {
+  formatClp,
+  generateFreshmanPlayer,
+  getClubAverageOvr,
+  getSportPositions,
+  validateSquadAddition,
+} from './clubValuation';
+
+function diffDays(fromISO: string, toISO: string): number {
+  const [y1, m1, d1] = fromISO.split('-').map(Number);
+  const [y2, m2, d2] = toISO.split('-').map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((t2 - t1) / 86_400_000);
+}
+
+// ---------------------------------------------------------------------------
+// 1. GALA DE PREMIOS & TOTY (TEAM OF THE YEAR)
+// ---------------------------------------------------------------------------
+
+function toTotyEntry(
+  player: DtPlayer,
+  slotLabel: string,
+  clubMap: Map<string, DtClub>,
+  userClubId: string
+): DtTotyEntry {
+  const club = clubMap.get(player.teamId);
+  const avgRating =
+    player.stats.pj > 0
+      ? Number((player.stats.ratingSum / player.stats.pj).toFixed(2))
+      : Number((6.2 + (player.ovr - 55) * 0.045).toFixed(2));
+  return {
+    slotLabel,
+    playerId: player.id,
+    playerName: player.name,
+    position: player.position,
+    clubId: club?.id ?? player.teamId,
+    clubName: club?.nombre ?? 'Club UFRO',
+    clubSigla: club?.sigla ?? 'UFRO',
+    clubEscudo: club?.escudo,
+    ovr: player.ovr,
+    goalsOrPoints: player.stats.goalsOrPoints,
+    assistsOrRebounds: player.stats.assistsOrRebounds,
+    avgRating,
+    isUserClub: player.teamId === userClubId,
+  };
+}
+
+function playerSeasonScore(p: DtPlayer): number {
+  const avgRating = p.stats.pj > 0 ? p.stats.ratingSum / p.stats.pj : 6.0;
+  return (
+    avgRating * 18 +
+    p.stats.goalsOrPoints * 4.5 +
+    p.stats.assistsOrRebounds * 2.5 +
+    p.stats.blocksOrAces * 2.2 +
+    p.stats.cleanSheets * 4.0 +
+    p.ovr * 0.65 +
+    Math.min(p.stats.pj, 12) * 1.2
+  );
+}
+
+/**
+ * Computes annual Awards Gala & TOTY (Team of the Year) for the current discipline.
+ * Can be called live mid-season for a projected TOTY or at season end for final awards.
+ */
+export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const clubMap = new Map(state.clubs.map((c) => [c.id, c]));
+  const activePlayers = state.players.filter(
+    (p) => p.teamId !== 'FREE_AGENT' && clubMap.has(p.teamId)
+  );
+
+  const ranked = [...activePlayers].sort((a, b) => playerSeasonScore(b) - playerSeasonScore(a));
+  const mvpPlayer = ranked[0] ?? null;
+
+  const scorerRanked = [...activePlayers].sort((a, b) => {
+    if (b.stats.goalsOrPoints !== a.stats.goalsOrPoints) {
+      return b.stats.goalsOrPoints - a.stats.goalsOrPoints;
+    }
+    return playerSeasonScore(b) - playerSeasonScore(a);
+  });
+  const topScorerPlayer = scorerRanked[0] ?? null;
+
+  const defPositions =
+    meta.sportType === 'futbol7'
+      ? new Set(['POR', 'DEF'])
+      : meta.sportType === 'voleibol'
+        ? new Set(['LIBERO', 'CENTRAL'])
+        : new Set(['PIVOT', 'ALA-PIV']);
+  const defPool = ranked.filter((p) => defPositions.has(p.position));
+  const bestDefPlayer =
+    [...(defPool.length > 0 ? defPool : ranked)].sort(
+      (a, b) =>
+        b.stats.cleanSheets * 6 +
+        b.stats.blocksOrAces * 3.5 +
+        playerSeasonScore(b) -
+        (a.stats.cleanSheets * 6 + a.stats.blocksOrAces * 3.5 + playerSeasonScore(a))
+    )[0] ?? null;
+
+  const youthPool = ranked.filter((p) => p.age <= 20);
+  const bestYoungPlayer = (youthPool.length > 0 ? youthPool : ranked)[0] ?? null;
+
+  // Build authentic sport-specific TOTY lineup
+  const totySlots: Array<{ label: string; preferredPositions: string[] }> =
+    meta.sportType === 'futbol7'
+      ? [
+          { label: 'POR', preferredPositions: ['POR'] },
+          { label: 'DEF', preferredPositions: ['DEF'] },
+          { label: 'DEF', preferredPositions: ['DEF'] },
+          { label: 'MED', preferredPositions: ['MED'] },
+          { label: 'MED', preferredPositions: ['MED'] },
+          { label: 'DEL', preferredPositions: ['DEL'] },
+          { label: 'DEL', preferredPositions: ['DEL'] },
+        ]
+      : meta.sportType === 'voleibol'
+        ? [
+            { label: 'ARMADOR', preferredPositions: ['ARMADOR'] },
+            { label: 'OPUESTO', preferredPositions: ['OPUESTO'] },
+            { label: 'PUNTA', preferredPositions: ['PUNTA'] },
+            { label: 'PUNTA', preferredPositions: ['PUNTA'] },
+            { label: 'CENTRAL', preferredPositions: ['CENTRAL'] },
+            { label: 'LIBERO', preferredPositions: ['LIBERO'] },
+          ]
+        : meta.sportType === 'basquetbol'
+          ? [
+              { label: 'BASE', preferredPositions: ['BASE'] },
+              { label: 'ESCOLTA', preferredPositions: ['ESCOLTA'] },
+              { label: 'ALERO', preferredPositions: ['ALERO'] },
+              { label: 'ALA-PIV', preferredPositions: ['ALA-PIV'] },
+              { label: 'PIVOT', preferredPositions: ['PIVOT'] },
+            ]
+          : [
+              { label: 'BASE', preferredPositions: ['BASE'] },
+              { label: 'ALERO', preferredPositions: ['ALERO'] },
+              { label: 'PIVOT', preferredPositions: ['PIVOT'] },
+            ];
+
+  const pickedIds = new Set<string>();
+  const toty: DtTotyEntry[] = [];
+  for (const slot of totySlots) {
+    const match =
+      ranked.find(
+        (p) => !pickedIds.has(p.id) && slot.preferredPositions.includes(p.position)
+      ) ?? ranked.find((p) => !pickedIds.has(p.id));
+    if (match) {
+      pickedIds.add(match.id);
+      toty.push(toTotyEntry(match, slot.label, clubMap, state.userClubId));
+    }
+  }
+
+  // Best manager determination
+  const userClub = clubMap.get(state.userClubId);
+  const topDivClub = [...state.clubs]
+    .filter((c) => c.divisionLevel === 1)
+    .sort((a, b) => b.strengthOvr - a.strengthOvr)[0];
+  const userWonTitleThisYear = state.manager.titles.some(
+    (t) => t.seasonYear === state.seasonYear
+  );
+  const userIsBestManager =
+    userWonTitleThisYear ||
+    (userClub ? userClub.boardSatisfaction >= 78 : false);
+
+  const bestManagerName = userIsBestManager
+    ? state.manager.name
+    : `DT de ${topDivClub?.sigla ?? 'UFRO'}`;
+  const bestManagerClub = userIsBestManager
+    ? userClub?.nombre ?? 'Club UFRO'
+    : topDivClub?.nombre ?? 'Primera División UFRO';
+
+  // Bonus leaderboard points earned by user's club this season
+  const userTotyCount = toty.filter((t) => t.isUserClub).length;
+  let userAwardBonusPoints = userTotyCount * 180;
+  if (mvpPlayer?.teamId === state.userClubId) userAwardBonusPoints += 300;
+  if (topScorerPlayer?.teamId === state.userClubId) userAwardBonusPoints += 220;
+  if (bestDefPlayer?.teamId === state.userClubId) userAwardBonusPoints += 160;
+  if (bestYoungPlayer?.teamId === state.userClubId) userAwardBonusPoints += 140;
+  if (userIsBestManager) userAwardBonusPoints += 250;
+
+  return {
+    seasonYear: state.seasonYear,
+    mvp: mvpPlayer ? toTotyEntry(mvpPlayer, 'MVP', clubMap, state.userClubId) : null,
+    topScorer: topScorerPlayer
+      ? toTotyEntry(topScorerPlayer, 'GOLEADOR', clubMap, state.userClubId)
+      : null,
+    bestDefender: bestDefPlayer
+      ? toTotyEntry(bestDefPlayer, 'DEFENSA', clubMap, state.userClubId)
+      : null,
+    bestYoungster: bestYoungPlayer
+      ? toTotyEntry(bestYoungPlayer, 'REVELACIÓN', clubMap, state.userClubId)
+      : null,
+    bestManagerName,
+    bestManagerClub,
+    toty,
+    userAwardBonusPoints,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. PRUEBAS DE MECHONES (FRESHMAN SCOUTING TRIALS)
+// ---------------------------------------------------------------------------
+
+const SCOUT_NOTES = [
+  'Llegó con todo el entusiasmo a las pruebas de marzo: mucha velocidad y proyección.',
+  'Destacó en los partidos de prueba por su lectura táctica y buena pegada.',
+  'Ex seleccionado escolar de La Araucanía; techo altísimo si suma minutos.',
+  'Muy disciplinado en la marca y con físico privilegiado para el ritmo universitario.',
+  'Talento crudo de primer año: puede explotar con entrenamiento específico.',
+];
+
+export function generateMechonesTrial(state: DtCareerState): DtMechonesTrial {
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const isFemale =
+    state.disciplineGroup === 'f7-m' ||
+    state.disciplineGroup === 'voley-m' ||
+    state.disciplineGroup === 'basquet-3x3-m';
+  const positions = getSportPositions(meta.sportType);
+  const usedDorsals = new Set(
+    state.players.filter((p) => p.teamId === state.userClubId).map((p) => p.dorsal)
+  );
+
+  const candidates: DtMechonCandidate[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    const pos = positions[i % positions.length];
+    const p = generateFreshmanPlayer({
+      id: `dtp-mechon-${state.seasonYear}-${userClub?.id ?? 'u'}-${i}`,
+      teamId: 'FREE_AGENT',
+      career: userClub?.carrera ?? state.manager.career,
+      facultad: userClub?.facultad ?? state.manager.facultad,
+      sportType: meta.sportType,
+      isFemale,
+      divisionLevel: userClub?.divisionLevel ?? 1,
+      usedDorsals,
+      position: pos,
+      seedKey: `mechon-${state.seasonYear}-${userClub?.id ?? 'u'}-${i}`,
+      isExternal: false,
+      isSeleccionadoUfro: false,
+    });
+    p.age = i % 2 === 0 ? 18 : 19;
+    p.yearsToGraduate = 5;
+    p.role = 'Promesa';
+    p.contractYearsLeft = 3;
+    p.salary = 15_000;
+    p.potential = Math.min(91, Math.max(p.ovr + 6, p.potential + (i === 2 ? 5 : 2)));
+
+    const lowHint = Math.max(p.ovr + 2, p.potential - 4);
+    const highHint = Math.min(93, p.potential + 3);
+
+    candidates.push({
+      id: `cand-${state.seasonYear}-${i}`,
+      player: p,
+      potentialHint: `${lowHint}–${highHint}`,
+      scoutNote: SCOUT_NOTES[i % SCOUT_NOTES.length],
+      signed: false,
+    });
+  }
+
+  return {
+    seasonYear: state.seasonYear,
+    candidates,
+    signedCount: 0,
+    maxSignings: 2,
+  };
+}
+
+export function signMechonCandidate(
+  state: DtCareerState,
+  candidateId: string
+): { state: DtCareerState; error?: string } {
+  const trial = state.mechonesTrial;
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!trial || !userClub) {
+    return { state, error: 'Prueba de mechones no disponible.' };
+  }
+  if (trial.signedCount >= trial.maxSignings) {
+    return {
+      state,
+      error: `Ya incorporaste el máximo de ${trial.maxSignings} mechones esta temporada.`,
+    };
+  }
+  const cand = trial.candidates.find((c) => c.id === candidateId);
+  if (!cand || cand.signed) {
+    return { state, error: 'Este mechón ya fue incorporado.' };
+  }
+
+  const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+  const check = validateSquadAddition(
+    state.disciplineGroup,
+    userClub,
+    userSquad,
+    cand.player
+  );
+  if (!check.valid) {
+    return { state, error: check.reason ?? 'Sin cupo disponible en la plantilla.' };
+  }
+
+  const usedDorsals = new Set(userSquad.map((p) => p.dorsal));
+  let dorsal = cand.player.dorsal;
+  while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+
+  const signedPlayer: DtPlayer = {
+    ...cand.player,
+    teamId: userClub.id,
+    dorsal,
+    morale: 86,
+    fitness: 95,
+  };
+
+  const nextPlayers = [...state.players, signedPlayer];
+  const nextClubs = state.clubs.map((c) =>
+    c.id === userClub.id
+      ? {
+          ...c,
+          strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+          tactics: {
+            ...c.tactics,
+            benchIds: [...c.tactics.benchIds, signedPlayer.id],
+          },
+        }
+      : c
+  );
+
+  const newsItem: DtNewsPost = {
+    id: `news-mechon-${signedPlayer.id}`,
+    type: 'INSTAGRAM',
+    handle: `@${userClub.sigla.toLowerCase()}.ufro`,
+    authorLabel: `${userClub.nombre} · Cantera Mechona`,
+    title: `¡Bienvenido mechón! ${signedPlayer.name} se suma al plantel`,
+    body: `Tras brillar en las pruebas de ingreso de ${userClub.carrera}, ${signedPlayer.name} (${signedPlayer.position}, ${signedPlayer.age} años, OVR ${signedPlayer.ovr}) firmó su primer registro oficial sin costo de traspaso.`,
+    dateISO: state.currentDateISO,
+    likes: 138,
+    commentsCount: 22,
+    tag: 'MECHÓN',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `POTENCIAL ${cand.potentialHint} · $0 TRASPASO`,
+    },
+    comments: [
+      {
+        handle: '@mechones.ufro27',
+        text: `¡Grande ${signedPlayer.name.split(' ')[0]}! A dejar bien parada a la generación 🔥`,
+        likes: 19,
+      },
+    ],
+  };
+
+  return {
+    state: {
+      ...state,
+      players: nextPlayers,
+      clubs: nextClubs,
+      newsFeed: [newsItem, ...state.newsFeed].slice(0, 42),
+      mechonesTrial: {
+        ...trial,
+        signedCount: trial.signedCount + 1,
+        candidates: trial.candidates.map((c) =>
+          c.id === candidateId ? { ...c, signed: true } : c
+        ),
+      },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. INGRESOS UNIVERSITARIOS (COMPLETADAS, RIFAS Y AUSPICIOS)
+// ---------------------------------------------------------------------------
+
+export interface FundraiserMeta {
+  type: DtFundraiserType;
+  title: string;
+  subtitle: string;
+  cooldownDays: number;
+  rangeLabel: string;
+  tradeoff: string;
+}
+
+export const FUNDRAISER_CATALOG: FundraiserMeta[] = [
+  {
+    type: 'COMPLETADA',
+    title: 'Completada en el Campus',
+    subtitle: 'Venta de completos con la barra afuera de las facultades',
+    cooldownDays: 21,
+    rangeLabel: '$65.000 – $110.000',
+    tradeoff: '+4% Hinchada · -3% físico al plantel por logística',
+  },
+  {
+    type: 'RIFA',
+    title: 'Rifa de Carrera UFRO',
+    subtitle: 'Talonarios entre compañeros, exalumnos y familiares',
+    cooldownDays: 35,
+    rangeLabel: '$95.000 – $160.000',
+    tradeoff: 'Escala según apoyo de la hinchada · +3% Hinchada',
+  },
+  {
+    type: 'AUSPICIO',
+    title: 'Auspicio Local Temuco',
+    subtitle: 'Alianza con pyme/cafetería cercana a Avenida Francisco Salazar',
+    cooldownDays: 60,
+    rangeLabel: '$140.000 – $250.000',
+    tradeoff: 'Escala con división y reputación · +4% Directiva',
+  },
+];
+
+export function getFundraiserDaysRemaining(
+  state: DtCareerState,
+  type: DtFundraiserType
+): number {
+  const meta = FUNDRAISER_CATALOG.find((f) => f.type === type);
+  const last = state.fundraisers?.lastUsedByType?.[type];
+  if (!meta || !last) return 0;
+  const elapsed = diffDays(last, state.currentDateISO);
+  return Math.max(0, meta.cooldownDays - elapsed);
+}
+
+export function runClubFundraiser(
+  state: DtCareerState,
+  type: DtFundraiserType,
+  rng: () => number = Math.random
+): { state: DtCareerState; amountRaised: number; message: string; error?: string } {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) {
+    return { state, amountRaised: 0, message: '', error: 'Club no encontrado.' };
+  }
+  const waitDays = getFundraiserDaysRemaining(state, type);
+  if (waitDays > 0) {
+    return {
+      state,
+      amountRaised: 0,
+      message: '',
+      error: `Disponible nuevamente en ${waitDays} día(s).`,
+    };
+  }
+
+  let rawAmount = 80_000;
+  let fanDelta = 0;
+  let boardDelta = 0;
+  let fitnessDelta = 0;
+  let title = '';
+  let body = '';
+
+  if (type === 'COMPLETADA') {
+    rawAmount = 65_000 + Math.round(rng() * 45_000);
+    fanDelta = 4;
+    fitnessDelta = -3;
+    title = `¡Éxito total! ${userClub.sigla} agotó stock en su completada pro-fondos`;
+    body = `Entre pan, palta y mayo casera, la ${userClub.fanClubName} y el plantel recaudaron fondos clave para la campaña ${state.seasonYear} en el campus Andrés Bello.`;
+  } else if (type === 'RIFA') {
+    const fanBonus = Math.round((userClub.fanSatisfaction / 100) * 40_000);
+    rawAmount = 85_000 + fanBonus + Math.round(rng() * 35_000);
+    fanDelta = 3;
+    title = `Rifa de ${userClub.carrera} impulsa las arcas de ${userClub.nombre}`;
+    body = `La comunidad estudiantil respondió con todo: los talonarios vendidos permiten reforzar el presupuesto para el próximo mercado de pases.`;
+  } else {
+    const divBonus = userClub.divisionLevel === 1 ? 55_000 : userClub.divisionLevel === 2 ? 25_000 : 0;
+    const repBonus = Math.round((state.manager.reputation / 100) * 45_000);
+    rawAmount = 120_000 + divBonus + repBonus + Math.round(rng() * 35_000);
+    boardDelta = 4;
+    title = `Nuevo auspicio local se suma a la camiseta de ${userClub.nombre}`;
+    body = `Gracias a la visibilidad del proyecto dirigido por ${state.manager.name}, un comercio local de Temuco aportará financiamiento directo al plantel.`;
+  }
+
+  const amountRaised = Math.round(rawAmount / 5_000) * 5_000;
+  const nextClubs = state.clubs.map((c) =>
+    c.id === userClub.id
+      ? {
+          ...c,
+          budget: c.budget + amountRaised,
+          fanSatisfaction: Math.min(100, c.fanSatisfaction + fanDelta),
+          boardSatisfaction: Math.min(100, c.boardSatisfaction + boardDelta),
+        }
+      : c
+  );
+
+  const nextPlayers =
+    fitnessDelta !== 0
+      ? state.players.map((p) =>
+          p.teamId === userClub.id
+            ? { ...p, fitness: Math.max(40, p.fitness + fitnessDelta) }
+            : p
+        )
+      : state.players;
+
+  const newsPost: DtNewsPost = {
+    id: `news-fund-${type}-${state.currentDateISO}`,
+    type: 'INSTAGRAM',
+    handle: `@${userClub.sigla.toLowerCase()}.ufro`,
+    authorLabel: `${userClub.nombre} · Autogestión`,
+    title,
+    body: `${body} Recaudación neta: ${formatClp(amountRaised)}.`,
+    dateISO: state.currentDateISO,
+    likes: 152 + Math.floor(rng() * 60),
+    commentsCount: 24,
+    tag: 'AUTOGESTIÓN',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `+${formatClp(amountRaised)} EN CAJA`,
+    },
+    comments: [
+      {
+        handle: '@campus.andresbello',
+        text: 'Así se sostiene el deporte universitario, tremendo esfuerzo de todo el equipo 🙌',
+        likes: 21,
+      },
+    ],
+  };
+
+  const prevFund = state.fundraisers ?? { lastUsedByType: {}, totalRaised: 0 };
+  return {
+    amountRaised,
+    message: `¡Recaudaste ${formatClp(amountRaised)} para ${userClub.nombre}!`,
+    state: {
+      ...state,
+      clubs: nextClubs,
+      players: nextPlayers,
+      newsFeed: [newsPost, ...state.newsFeed].slice(0, 42),
+      fundraisers: {
+        lastUsedByType: {
+          ...prevFund.lastUsedByType,
+          [type]: state.currentDateISO,
+        },
+        totalRaised: prevFund.totalRaised + amountRaised,
+      },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. DECLARACIONES POST-PARTIDO A @notintercarreras
+// ---------------------------------------------------------------------------
+
+export type PressTone = 'humble' | 'confident' | 'praise-fans';
+
+export function applyPostMatchPressReply(
+  state: DtCareerState,
+  matchId: string,
+  tone: PressTone
+): DtCareerState {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const match = state.matches.find((m) => m.id === matchId);
+  if (!userClub || !match) return state;
+
+  const isHome = match.homeClubId === userClub.id;
+  const rival = state.clubs.find(
+    (c) => c.id === (isHome ? match.awayClubId : match.homeClubId)
+  );
+  const ownScore = isHome ? match.homeScore : match.awayScore;
+  const oppScore = isHome ? match.awayScore : match.homeScore;
+  const won = ownScore > oppScore;
+
+  let moraleDelta = 0;
+  let fanDelta = 0;
+  let boardDelta = 0;
+  let repDelta = 0;
+  let quote = '';
+  let headline = '';
+
+  if (tone === 'humble') {
+    moraleDelta = 4;
+    boardDelta = 3;
+    fanDelta = 1;
+    quote = won
+      ? `"Contento por el triunfo ante ${rival?.sigla ?? 'el rival'}, pero con los pies en la tierra: todavía tenemos detalles tácticos que pulir en los entrenamientos."`
+      : `"Asumo toda la responsabilidad. No estuvimos finos hoy y debemos trabajar el doble esta semana para darle la vuelta."`;
+    headline = `${state.manager.name} tras el ${ownScore}-${oppScore}: autocrítica y mesura en ${userClub.sigla}`;
+  } else if (tone === 'confident') {
+    moraleDelta = won ? 7 : -3;
+    fanDelta = won ? 5 : -4;
+    repDelta = won ? 2 : 0;
+    quote = won
+      ? `"Cuando ${userClub.nombre} sale enchufado así, nadie en esta división nos sigue el ritmo. Vamos por el título y que se preparen."`
+      : `"El marcador no refleja lo que pasó en cancha. En la revancha vamos a demostrar quién manda en la UFRO."`;
+    headline = `¡Declaración picante! ${state.manager.name} calienta el torneo en micrófonos de @notintercarreras`;
+  } else {
+    moraleDelta = 5;
+    fanDelta = 7;
+    quote = `"Esto es para la ${userClub.fanClubName}, que se quedó alentando con lluvia y frío. Mis jugadores dejaron la vida por esta camiseta."`;
+    headline = `${state.manager.name} dedica el partido a la ${userClub.fanClubName}`;
+  }
+
+  const nextClubs = state.clubs.map((c) =>
+    c.id === userClub.id
+      ? {
+          ...c,
+          fanSatisfaction: Math.max(5, Math.min(100, c.fanSatisfaction + fanDelta)),
+          boardSatisfaction: Math.max(5, Math.min(100, c.boardSatisfaction + boardDelta)),
+        }
+      : c
+  );
+
+  const nextPlayers = state.players.map((p) =>
+    p.teamId === userClub.id
+      ? { ...p, morale: Math.max(15, Math.min(99, p.morale + moraleDelta)) }
+      : p
+  );
+
+  const pressPost: DtNewsPost = {
+    id: `news-press-${match.id}-${tone}`,
+    type: 'NOTICIA',
+    handle: '@notintercarreras',
+    authorLabel: 'Zona Mixta · @notintercarreras',
+    title: headline,
+    body: quote,
+    dateISO: state.currentDateISO,
+    likes: 184 + (tone === 'confident' ? 75 : 25),
+    commentsCount: 38 + (tone === 'confident' ? 24 : 8),
+    tag: 'ZONA MIXTA',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      rivalSigla: rival?.sigla,
+      rivalEscudo: rival?.escudo,
+      scoreLabel: `${match.homeScore} - ${match.awayScore}`,
+      statHighlight: `DT ${state.manager.name.toUpperCase()}`,
+    },
+    comments: [
+      {
+        handle: '@notintercarreras.fans',
+        text:
+          tone === 'confident'
+            ? 'Jajaja le puso picante el profe, se va a encender la próxima fecha 🔥'
+            : tone === 'praise-fans'
+              ? `Aguante la ${userClub.fanClubName} siempre presente 🙌`
+              : 'Muy correctas las palabras del DT, enfoque total en el campeonato.',
+        likes: 27,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    clubs: nextClubs,
+    players: nextPlayers,
+    manager: {
+      ...state.manager,
+      reputation: Math.max(10, Math.min(100, state.manager.reputation + repDelta)),
+    },
+    newsFeed: [pressPost, ...state.newsFeed].slice(0, 42),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. EVENTOS UNIVERSITARIOS REALES (CERTÁMENES Y SEMANAS CRÍTICAS)
+// ---------------------------------------------------------------------------
+
+const UFRO_EXAMS = [
+  'Cálculo Multivariable',
+  'Anatomía Humana',
+  'Derecho Procesal',
+  'Macroeconomía II',
+  'Fisiología del Ejercicio',
+  'Estructura de Datos',
+  'Bioquímica General',
+  'Resistencia de Materiales',
+];
+
+export function maybeGenerateExamEventThread(
+  state: DtCareerState,
+  rng: () => number = Math.random,
+  forceTrigger = false
+): DtCareerState {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  // Avoid spamming unresolved exam threads
+  const hasOpenExam = state.threads.some(
+    (t) => t.id.startsWith('thr-exam-') && !t.resolved
+  );
+  if (hasOpenExam) return state;
+
+  if (!forceTrigger && rng() > 0.085) return state;
+
+  const starters = state.players.filter(
+    (p) =>
+      p.teamId === userClub.id &&
+      p.injuredDaysRemaining === 0 &&
+      userClub.tactics.starterIds.includes(p.id)
+  );
+  const candidate = starters[Math.floor(rng() * starters.length)];
+  if (!candidate) return state;
+
+  const subjectName = UFRO_EXAMS[Math.floor(rng() * UFRO_EXAMS.length)];
+
+  const examThread: DtChatThread = {
+    id: `thr-exam-${candidate.id}-${state.currentDateISO}`,
+    senderRole: 'JUGADOR',
+    senderName: `${candidate.name} (${candidate.position})`,
+    subject: `Semana de certámenes: ${subjectName}`,
+    relatedPlayerId: candidate.id,
+    unread: true,
+    resolved: false,
+    messages: [
+      {
+        id: `m-exam-${candidate.id}-${state.currentDateISO}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `Profe, disculpe la hora: esta semana tengo certamen pesado de ${subjectName} y entrega de laboratorio en ${candidate.career}. ¿Me da permiso para faltar al entrenamiento de esta semana y descansar para el estudio?`,
+      },
+    ],
+    replyOptions: [
+      {
+        id: 'exam-allow',
+        label: 'Dar permiso completo para estudiar',
+        tone: 'exam-allow',
+        previewText:
+          'Primero los estudios en la UFRO. Tómate estos días tranquilo para tu certamen y vuelve con las pilas cargadas.',
+      },
+      {
+        id: 'exam-hybrid',
+        label: 'Plan flexible: solo activación liviana',
+        tone: 'exam-hybrid',
+        previewText:
+          'Estudia fuerte, pero pásate 20 minutos a soltar piernas y repasar la pelota parada para no perder ritmo.',
+      },
+      {
+        id: 'exam-demand',
+        label: 'Exigir asistencia normal al entrenamiento',
+        tone: 'exam-demand',
+        previewText:
+          'Todos tienen pruebas esta semana y nos jugamos puntos clave. Te necesito entrenando a la par del grupo.',
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    threads: [examThread, ...state.threads].slice(0, 45),
+  };
+}

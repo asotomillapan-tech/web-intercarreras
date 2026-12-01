@@ -82,6 +82,7 @@ export interface LiveMatchSimState {
   highlights: DtMatchHighlight[];
   lastBanner: string;
   tickCount: number;
+  halftimeTalkUsed?: boolean;
 }
 
 function getFormationAnchors(
@@ -971,6 +972,56 @@ export function stepLiveMatchSim(
   };
 }
 
+export type HalftimeTalkType = 'MOTIVATE' | 'CALM' | 'PRESS';
+
+export function applyHalftimeTalk(
+  sim: LiveMatchSimState,
+  userSide: 'home' | 'away',
+  talkType: HalftimeTalkType
+): LiveMatchSimState {
+  if (sim.status !== 'PERIOD_BREAK' || sim.halftimeTalkUsed) return sim;
+
+  const updatedEntities = sim.entities.map((e) => {
+    if (e.side !== userSide) return e;
+    if (talkType === 'MOTIVATE') {
+      return {
+        ...e,
+        fitness: Math.min(100, e.fitness + 7),
+        rating: Math.min(10, Number((e.rating + 0.25).toFixed(1))),
+      };
+    }
+    if (talkType === 'CALM') {
+      const isDef = e.position === 'POR' || e.position === 'DEF' || e.position === 'LIBERO' || e.position === 'PIVOT';
+      return {
+        ...e,
+        fitness: Math.min(100, e.fitness + 11),
+        rating: Math.min(10, Number((e.rating + (isDef ? 0.35 : 0.15)).toFixed(1))),
+      };
+    }
+    // PRESS
+    const isAtt = e.position === 'DEL' || e.position === 'MED' || e.position === 'OPUESTO' || e.position === 'BASE' || e.position === 'ALERO';
+    return {
+      ...e,
+      fitness: Math.max(35, e.fitness - 3),
+      rating: Math.min(10, Number((e.rating + (isAtt ? 0.4 : 0.1)).toFixed(1))),
+    };
+  });
+
+  const bannerMap: Record<HalftimeTalkType, string> = {
+    MOTIVATE: 'Charla de camarín: el equipo sale encendido y con energía renovada.',
+    CALM: 'Charla de camarín: orden defensivo, aire fresco y control de ritmo.',
+    PRESS: 'Charla de camarín: presión alta total en busca del golpe inmediato.',
+  };
+
+  return {
+    ...sim,
+    entities: updatedEntities,
+    possessionSide: talkType === 'PRESS' ? userSide : sim.possessionSide,
+    halftimeTalkUsed: true,
+    lastBanner: bannerMap[talkType],
+  };
+}
+
 export function resumeNextPeriod(sim: LiveMatchSimState): LiveMatchSimState {
   if (sim.status !== 'PERIOD_BREAK') return sim;
   const nextPeriod = sim.period + 1;
@@ -999,6 +1050,7 @@ export function resumeNextPeriod(sim: LiveMatchSimState): LiveMatchSimState {
     possessionSide: nextSide,
     goalEvent: null,
     saveFlash: null,
+    halftimeTalkUsed: false,
     lastBanner: `¡Arranca el periodo ${nextPeriod}!`,
   };
 }

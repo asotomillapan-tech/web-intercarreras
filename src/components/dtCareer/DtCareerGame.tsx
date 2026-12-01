@@ -49,7 +49,17 @@ import {
   calculateCareerLeaderboardScore,
   getIsoWeekKey,
 } from '../../domain/dtCareer/narrativeEngine';
-import { formatClp } from '../../domain/dtCareer/clubValuation';
+import {
+  formatClp,
+  pickContrastingAwayColor,
+} from '../../domain/dtCareer/clubValuation';
+import {
+  applyPostMatchPressReply,
+  generateMechonesTrial,
+  runClubFundraiser,
+  signMechonCandidate,
+  type PressTone,
+} from '../../domain/dtCareer/careerExtras';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
 import { TeamCrest } from '../TeamCrest';
 import { DtSetupView } from './DtSetupView';
@@ -83,7 +93,43 @@ function loadSavedCareer(): DtCareerState | null {
     if (!parsed || !parsed.id || !parsed.userClubId || !Array.isArray(parsed.clubs)) {
       return null;
     }
-    return parsed;
+    // Hydrate backward-compatible defaults for older localStorage saves
+    const hydratedClubs = parsed.clubs.map((c) => ({
+      ...c,
+      awayColor: c.awayColor || pickContrastingAwayColor(c.primaryColor),
+      kitPattern: c.kitPattern || 'solid',
+      stadiumName: c.stadiumName || 'Cancha Principal Campus Andrés Bello',
+      fanChant: c.fanChant || `¡Vamos ${c.sigla}, orgullo de la UFRO!`,
+    }));
+    const uClub =
+      hydratedClubs.find((c) => c.id === parsed.userClubId) ?? hydratedClubs[0];
+    const hydrated: DtCareerState = {
+      ...parsed,
+      clubs: hydratedClubs,
+      settings: {
+        primaryColor: parsed.settings?.primaryColor ?? uClub?.primaryColor ?? '#707ef9',
+        awayColor:
+          parsed.settings?.awayColor ??
+          uClub?.awayColor ??
+          pickContrastingAwayColor(parsed.settings?.primaryColor ?? '#707ef9'),
+        kitPattern: parsed.settings?.kitPattern ?? uClub?.kitPattern ?? 'solid',
+        fanClubName: parsed.settings?.fanClubName ?? uClub?.fanClubName ?? 'Barra UFRO',
+        fanChant: parsed.settings?.fanChant ?? uClub?.fanChant ?? '¡Vamos UFRO!',
+        stadiumName:
+          parsed.settings?.stadiumName ??
+          uClub?.stadiumName ??
+          'Cancha Principal Campus Andrés Bello',
+        periodDurationSeconds: parsed.settings?.periodDurationSeconds ?? 30,
+        soundEnabled: parsed.settings?.soundEnabled ?? true,
+        defaultSimSpeed: parsed.settings?.defaultSimSpeed ?? 1,
+      },
+      fundraisers: parsed.fundraisers ?? { lastUsedByType: {}, totalRaised: 0 },
+      awardsHistory: parsed.awardsHistory ?? [],
+    };
+    if (!hydrated.mechonesTrial) {
+      hydrated.mechonesTrial = generateMechonesTrial(hydrated);
+    }
+    return hydrated;
   } catch {
     return null;
   }
@@ -247,9 +293,16 @@ export function DtCareerGame({
     });
   };
 
-  const handleFinishLiveMatch = (matchId: string, finalSim: LiveMatchSimState) => {
+  const handleFinishLiveMatch = (
+    matchId: string,
+    finalSim: LiveMatchSimState,
+    pressTone?: PressTone
+  ) => {
     updateCareer((prev) => {
-      const updated = applyMatchResultToState(prev, matchId, finalSim);
+      let updated = applyMatchResultToState(prev, matchId, finalSim);
+      if (pressTone) {
+        updated = applyPostMatchPressReply(updated, matchId, pressTone);
+      }
       const wasFarewell = prev.farewellMatchId === matchId;
       return {
         ...updated,
@@ -630,6 +683,15 @@ export function DtCareerGame({
                 ),
               }))
             }
+            onSignMechon={(candidateId) => {
+              let out: { error?: string } = {};
+              updateCareer((prev) => {
+                const res = signMechonCandidate(prev, candidateId);
+                out = { error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
           />
         )}
 
@@ -665,6 +727,9 @@ export function DtCareerGame({
               });
               return out;
             }}
+            onOpenMechones={() =>
+              updateCareer((prev) => ({ ...prev, activeTab: 'plantilla' }))
+            }
           />
         )}
 
@@ -689,7 +754,11 @@ export function DtCareerGame({
                 settings: {
                   ...prev.settings,
                   primaryColor: target.primaryColor,
+                  awayColor: target.awayColor,
+                  kitPattern: target.kitPattern,
                   fanClubName: target.fanClubName,
+                  fanChant: target.fanChant ?? `¡Vamos ${target.sigla}, hoy se gana en la UFRO!`,
+                  stadiumName: target.stadiumName ?? 'Complejo Deportivo UFRO',
                 },
                 manager: {
                   ...prev.manager,
@@ -716,6 +785,22 @@ export function DtCareerGame({
             onTriggerFarewell={() =>
               updateCareer((prev) => prepareFarewellMatch(prev))
             }
+            onRunFundraiser={(type) => {
+              let out: { amountRaised: number; message: string; error?: string } = {
+                amountRaised: 0,
+                message: '',
+              };
+              updateCareer((prev) => {
+                const res = runClubFundraiser(prev, type);
+                out = {
+                  amountRaised: res.amountRaised,
+                  message: res.message,
+                  error: res.error,
+                };
+                return res.state;
+              });
+              return out;
+            }}
           />
         )}
 
@@ -740,7 +825,11 @@ export function DtCareerGame({
                     ? {
                         ...c,
                         primaryColor: nextSettings.primaryColor,
+                        awayColor: nextSettings.awayColor,
+                        kitPattern: nextSettings.kitPattern,
                         fanClubName: nextSettings.fanClubName,
+                        fanChant: nextSettings.fanChant,
+                        stadiumName: nextSettings.stadiumName,
                       }
                     : c
                 ),

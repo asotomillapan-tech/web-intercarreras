@@ -36,6 +36,11 @@ import {
   buildPostMatchNews,
 } from './narrativeEngine';
 import { quickSimMatch, type LiveMatchSimState } from './matchSimEngine';
+import {
+  computeSeasonAwards,
+  generateMechonesTrial,
+  maybeGenerateExamEventThread,
+} from './careerExtras';
 
 const SPANISH_DAYS = [
   'DOMINGO',
@@ -150,13 +155,18 @@ export function generateTieredLeagueFixtures(params: {
           if (!a || !b) continue;
           const home = (r + i) % 2 === 0 ? a : b;
           const away = (r + i) % 2 === 0 ? b : a;
+          const isClassic =
+            home.rivalClubId === away.id || away.rivalClubId === home.id;
+          const baseAtt = 85 + ((i * 37 + r * 19) % 140);
           matches.push({
             id: `m-${seasonYear}-d${div}-r${r + 1}-${home.id}-${away.id}`,
             seasonYear,
             dateISO,
             time: `${14 + (i % 5)}:00`,
             competition: 'LIGA',
-            roundLabel: `Fecha ${r + 1} · Liga 3x3`,
+            roundLabel: isClassic
+              ? `Fecha ${r + 1} · Clásico 3x3`
+              : `Fecha ${r + 1} · Liga 3x3`,
             divisionLevel: div,
             homeClubId: home.id,
             awayClubId: away.id,
@@ -164,9 +174,10 @@ export function generateTieredLeagueFixtures(params: {
             homeScore: 0,
             awayScore: 0,
             periodScores: [],
-            attendance: 85 + ((i * 37 + r * 19) % 140),
+            attendance: isClassic ? Math.round(baseAtt * 1.45) : baseAtt,
             highlights: [],
             isUserMatch: home.id === userClubId || away.id === userClubId,
+            isClassic,
           });
         }
         const last = padded.pop()!;
@@ -246,13 +257,18 @@ export function generateTieredLeagueFixtures(params: {
         const home = (r + i) % 2 === 0 ? clubA : clubB;
         const away = (r + i) % 2 === 0 ? clubB : clubA;
 
+        const isClassic =
+          home.rivalClubId === away.id || away.rivalClubId === home.id;
+        const baseAtt = 120 + ((i * 43 + r * 29) % 260);
         matches.push({
           id: `m-${seasonYear}-d${div}-r${r + 1}-${home.id}-${away.id}`,
           seasonYear,
           dateISO,
           time: `${12 + ((i + r) % 7)}:30`,
           competition: 'LIGA',
-          roundLabel: `Fecha ${r + 1} · Fase Liga`,
+          roundLabel: isClassic
+            ? `Fecha ${r + 1} · Clásico de Facultad`
+            : `Fecha ${r + 1} · Fase Liga`,
           divisionLevel: div,
           homeClubId: home.id,
           awayClubId: away.id,
@@ -260,9 +276,10 @@ export function generateTieredLeagueFixtures(params: {
           homeScore: 0,
           awayScore: 0,
           periodScores: [],
-          attendance: 120 + ((i * 43 + r * 29) % 260),
+          attendance: isClassic ? Math.round(baseAtt * 1.45) : baseAtt,
           highlights: [],
           isUserMatch: home.id === userClubId || away.id === userClubId,
+          isClassic,
         });
       }
     }
@@ -782,7 +799,7 @@ export function createNewCareerState(params: {
   const newsFeed = buildInitialNewsFeed(manager, userClub, clubs, startDateISO);
   const calendarEvents = buildSeasonCalendarEvents(seasonYear, matches, userClub.id, clubs);
 
-  return {
+  const draftState: DtCareerState = {
     id: `dt-career-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     version: 1,
     phase: 'signing',
@@ -803,8 +820,14 @@ export function createNewCareerState(params: {
     calendarEvents,
     settings: {
       primaryColor: userClub.primaryColor,
+      awayColor: userClub.awayColor,
+      kitPattern: userClub.kitPattern,
       fanClubName: userClub.fanClubName,
+      fanChant: userClub.fanChant ?? `¡Vamos ${userClub.sigla}, deja el alma en la cancha!`,
+      stadiumName: userClub.stadiumName ?? 'Complejo Deportivo UFRO',
       periodDurationSeconds: meta.defaultPeriodSeconds,
+      soundEnabled: true,
+      defaultSimSpeed: 1,
     },
     activeMatchId: null,
     seasonStage: 'SEMESTRE_1',
@@ -812,6 +835,16 @@ export function createNewCareerState(params: {
     farewellMatchId: null,
     farewellMatchPlayed: false,
     savedToLeaderboard: false,
+    fundraisers: {
+      lastUsedByType: {},
+      totalRaised: 0,
+    },
+    awardsHistory: [],
+  };
+
+  return {
+    ...draftState,
+    mechonesTrial: generateMechonesTrial(draftState),
   };
 }
 
@@ -1340,9 +1373,17 @@ export function applyMatchResultToState(
     if (userClub) {
       const expFactor = 1 + userClub.expectations.sporting * 0.25;
       const fanFactor = 1 + userClub.expectations.fans * 0.25;
-      const boardDelta = won ? 5 : draw ? 0 : Math.round(-5 * expFactor);
-      const fanDelta = won ? 6 : draw ? -1 : Math.round(-5 * fanFactor);
-      const prizeMoney = won ? 25_000 : draw ? 10_000 : 0;
+      const classicMult = match.isClassic ? 2 : 1;
+      const boardDelta = (won ? 5 : draw ? 0 : Math.round(-5 * expFactor)) * classicMult;
+      const fanDelta = (won ? 6 : draw ? -1 : Math.round(-5 * fanFactor)) * classicMult;
+      const prizeMoney = (won ? 25_000 : draw ? 10_000 : 0) + (match.isClassic && won ? 15_000 : 0);
+
+      if (match.isClassic && won) {
+        nextManager = {
+          ...nextManager,
+          reputation: Math.min(100, nextManager.reputation + 2),
+        };
+      }
 
       nextClubs = nextClubs.map((c) =>
         c.id === userClub.id
@@ -1998,6 +2039,8 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
       message: `Buscamos un proyecto serio para ${state.seasonYear + 1}. Tu trabajo en el campus nos convenció.`,
     }));
 
+  const awards = computeSeasonAwards(state);
+
   const summary: DtSeasonSummary = {
     seasonYear: state.seasonYear,
     clubName: userClub.nombre,
@@ -2012,31 +2055,38 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
     jobOffers,
     divisionMovements: movements,
     championsByDivision,
+    awards,
   };
 
   const endNews: DtNewsPost = {
     id: `news-season-end-${state.seasonYear}`,
     type: 'NOTICIA',
     handle: '@notintercarreras',
-    authorLabel: 'NotiIntercarreras · Balance Anual',
-    title: `Cierre de Temporada ${state.seasonYear}: campeones, ascensos y descensos`,
-    body: `${championsByDivision.map((c) => `${getDivisionLabel(c.divisionLevel, state.disciplineGroup === 'f7-h')}: ${c.clubName}`).join(' · ')}.${movements.length > 0 ? ` Se confirmaron ${movements.length} movimientos entre divisiones para ${state.seasonYear + 1}.` : ''}`,
+    authorLabel: 'NotiIntercarreras · Gala y Balance Anual',
+    title: `Gala Intercarreras ${state.seasonYear}: campeones, TOTY y ascensos`,
+    body: `${championsByDivision.map((c) => `${getDivisionLabel(c.divisionLevel, state.disciplineGroup === 'f7-h')}: ${c.clubName}`).join(' · ')}.${awards.mvp ? ` MVP del año: ${awards.mvp.playerName} (${awards.mvp.clubSigla}).` : ''}${movements.length > 0 ? ` Se confirmaron ${movements.length} movimientos entre divisiones para ${state.seasonYear + 1}.` : ''}`,
     dateISO: state.currentDateISO,
-    likes: 389,
-    commentsCount: 72,
-    tag: 'BALANCE ANUAL',
+    likes: 412,
+    commentsCount: 84,
+    tag: 'GALA TOTY',
     visualMeta: {
       clubSigla: userClub.sigla,
       clubEscudo: userClub.escudo,
       clubColor: userClub.primaryColor,
-      statHighlight: `CIERRE ${state.seasonYear} · ${movements.length} ASCENSOS/DESCENSOS`,
+      statHighlight: `GALA ${state.seasonYear} · ${awards.toty.length} ELEGIDOS AL TOTY`,
     },
   };
+
+  const prevHistory = state.awardsHistory ?? [];
+  const nextAwardsHistory = prevHistory.some((a) => a.seasonYear === awards.seasonYear)
+    ? prevHistory.map((a) => (a.seasonYear === awards.seasonYear ? awards : a))
+    : [...prevHistory, awards];
 
   return {
     ...state,
     seasonStage: 'FIN_TEMPORADA',
     seasonSummary: summary,
+    awardsHistory: nextAwardsHistory,
     newsFeed: [endNews, ...state.newsFeed].slice(0, 42),
     manager: {
       ...state.manager,
@@ -2215,6 +2265,61 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
 
   // 5. Incoming transfer offers for transfer-listed user players (evaluated daily!)
   nextState = generateIncomingTransferOffer(nextState);
+
+  // 5b. Real UFRO university exam weeks (Mondays & Tuesdays)
+  if (dayOfWeek === 1 || dayOfWeek === 2) {
+    nextState = maybeGenerateExamEventThread(nextState);
+  }
+
+  // 5c. Pre-match Clásico hype post (1-2 days before a Clásico)
+  const upcomingClassic = nextState.matches.find(
+    (m) =>
+      m.isUserMatch &&
+      m.isClassic &&
+      !m.played &&
+      diffDaysISO(nextDateISO, m.dateISO) >= 1 &&
+      diffDaysISO(nextDateISO, m.dateISO) <= 2
+  );
+  if (upcomingClassic) {
+    const hypeId = `news-classic-hype-${upcomingClassic.id}`;
+    if (!nextState.newsFeed.some((n) => n.id === hypeId)) {
+      const hClub = nextState.clubs.find((c) => c.id === upcomingClassic.homeClubId);
+      const aClub = nextState.clubs.find((c) => c.id === upcomingClassic.awayClubId);
+      if (hClub && aClub) {
+        const classicPost: DtNewsPost = {
+          id: hypeId,
+          type: 'INSTAGRAM',
+          handle: '@notintercarreras',
+          authorLabel: 'Previa Clásico UFRO · @notintercarreras',
+          title: `¡SE VIENE EL CLÁSICO! ${hClub.sigla} vs ${aClub.sigla} paraliza el campus`,
+          body: `Las barras de ${hClub.nombre} y ${aClub.nombre} ya calientan el ambiente en redes. Se espera galería llena (${upcomingClassic.attendance} personas) y el doble de orgullo en juego.`,
+          dateISO: nextDateISO,
+          likes: 312,
+          commentsCount: 64,
+          tag: 'CLÁSICO',
+          visualMeta: {
+            clubSigla: hClub.sigla,
+            clubEscudo: hClub.escudo,
+            clubColor: hClub.primaryColor,
+            rivalSigla: aClub.sigla,
+            rivalEscudo: aClub.escudo,
+            statHighlight: `CLÁSICO DE FACULTAD · ${upcomingClassic.attendance} EN GALERÍA`,
+          },
+          comments: [
+            {
+              handle: `@${hClub.sigla.toLowerCase()}.barra`,
+              text: `${hClub.fanChant} 🔥`,
+              likes: 41,
+            },
+          ],
+        };
+        nextState = {
+          ...nextState,
+          newsFeed: [classicPost, ...nextState.newsFeed].slice(0, 42),
+        };
+      }
+    }
+  }
 
   // 6. Periodic interactive player minutes concern
   if (dayOfWeek === 3 && Math.random() < 0.24) {
@@ -2609,7 +2714,7 @@ export function startNextSeason(
   const newsFeed = buildInitialNewsFeed(nextManager, userClub, nextClubs, startDateISO);
   const calendarEvents = buildSeasonCalendarEvents(nextYear, matches, userClub.id, nextClubs);
 
-  return {
+  const nextDraft: DtCareerState = {
     ...state,
     phase: 'hub',
     activeTab: 'central',
@@ -2626,9 +2731,23 @@ export function startNextSeason(
     newsFeed,
     pendingTransfers: [],
     calendarEvents,
+    settings: {
+      ...state.settings,
+      primaryColor: userClub.primaryColor,
+      awayColor: userClub.awayColor,
+      kitPattern: userClub.kitPattern,
+      fanClubName: userClub.fanClubName,
+      fanChant: userClub.fanChant ?? state.settings.fanChant,
+      stadiumName: userClub.stadiumName ?? state.settings.stadiumName,
+    },
     seasonStage: 'SEMESTRE_1',
     copaFacultadChampionId: undefined,
     seasonSummary: null,
+  };
+
+  return {
+    ...nextDraft,
+    mechonesTrial: generateMechonesTrial(nextDraft),
   };
 }
 
@@ -2711,7 +2830,11 @@ export function prepareFarewellMatch(state: DtCareerState): DtCareerState {
     clubValue: 0,
     expectations: { sporting: 2, fans: 4, financial: 0 },
     primaryColor: '#c8ceff',
+    awayColor: '#1e1b4b',
+    kitPattern: 'sash',
     fanClubName: `Hinchada de ${state.manager.name}`,
+    fanChant: `¡Gracias profe ${state.manager.name}, leyenda UFRO!`,
+    stadiumName: 'Cancha Principal Campus Andrés Bello',
     boardSatisfaction: 100,
     fanSatisfaction: 100,
     strengthOvr: getClubAverageOvr(farewellPlayers, farewellClubId),

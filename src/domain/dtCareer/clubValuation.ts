@@ -11,6 +11,7 @@ import {
   type ClubExpectations,
   type DtClub,
   type DtDisciplineGroup,
+  type DtKitPattern,
   type DtPlayer,
   type DtPlayerRole,
   type DtTactics,
@@ -151,9 +152,133 @@ export function clampExpectation(val: number): ExpectationLevel {
   return n as ExpectationLevel;
 }
 
-const CLUB_COLOR_PALETTE = [
-  '#707ef9', '#38bdf8', '#10b981', '#f59e0b', '#ef4444',
-  '#ec4899', '#8b5cf6', '#14b8a6', '#f97316', '#6366f1',
+export interface ClubColorSwatch {
+  hex: string;
+  name: string;
+}
+
+export const CLUB_COLOR_SWATCHES: ClubColorSwatch[] = [
+  { hex: '#707ef9', name: 'Índigo UFRO' },
+  { hex: '#2563eb', name: 'Azul Rey' },
+  { hex: '#1e3a8a', name: 'Azul Marino' },
+  { hex: '#38bdf8', name: 'Celeste' },
+  { hex: '#06b6d4', name: 'Cian' },
+  { hex: '#14b8a6', name: 'Turquesa' },
+  { hex: '#10b981', name: 'Esmeralda' },
+  { hex: '#15803d', name: 'Verde Bosque' },
+  { hex: '#84cc16', name: 'Lima' },
+  { hex: '#eab308', name: 'Dorado' },
+  { hex: '#f59e0b', name: 'Ámbar' },
+  { hex: '#f97316', name: 'Naranjo' },
+  { hex: '#ef4444', name: 'Rojo Intenso' },
+  { hex: '#b91c1c', name: 'Carmesí' },
+  { hex: '#881337', name: 'Granate' },
+  { hex: '#ec4899', name: 'Fucsia' },
+  { hex: '#d946ef', name: 'Magenta' },
+  { hex: '#8b5cf6', name: 'Violeta' },
+  { hex: '#6d28d9', name: 'Púrpura' },
+  { hex: '#f8fafc', name: 'Blanco Puro' },
+  { hex: '#fef3c7', name: 'Crema' },
+  { hex: '#94a3b8', name: 'Acero' },
+  { hex: '#334155', name: 'Grafito' },
+  { hex: '#18181b', name: 'Negro Carbón' },
+];
+
+const CLUB_COLOR_PALETTE = CLUB_COLOR_SWATCHES.map((s) => s.hex);
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = (hex || '#707ef9').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 0;
+  const g = parseInt(full.slice(2, 4), 16) || 0;
+  const b = parseInt(full.slice(4, 6), 16) || 0;
+  return [r, g, b];
+}
+
+/** Weighted perceptual color distance (0..~765). Values < 155 are visually too close on a 2D pitch. */
+export function colorDistance(hexA: string, hexB: string): number {
+  const [r1, g1, b1] = parseHexRgb(hexA);
+  const [r2, g2, b2] = parseHexRgb(hexB);
+  const rMean = (r1 + r2) / 2;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return Math.sqrt(
+    (2 + rMean / 256) * dr * dr +
+      4 * dg * dg +
+      (2 + (255 - rMean) / 256) * db * db
+  );
+}
+
+/** Returns crisp dark or white ink color depending on kit luminance. */
+export function getContrastTextColor(hex: string): '#050507' | '#ffffff' {
+  const [r, g, b] = parseHexRgb(hex);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? '#050507' : '#ffffff';
+}
+
+/** Picks a high-contrast default away kit color given a club's home primaryColor. */
+export function pickContrastingAwayColor(primaryHex: string, seed = 0): string {
+  const preferred = ['#f8fafc', '#18181b', '#eab308', '#38bdf8', '#ef4444', '#10b981'];
+  const rotated = [...preferred.slice(seed % preferred.length), ...preferred.slice(0, seed % preferred.length)];
+  for (const candidate of rotated) {
+    if (colorDistance(primaryHex, candidate) >= 220) {
+      return candidate;
+    }
+  }
+  return getContrastTextColor(primaryHex) === '#050507' ? '#18181b' : '#f8fafc';
+}
+
+/**
+ * Guarantees that Home and Away teams NEVER wear clashing colors in a match simulation.
+ * Home always keeps its home color; Away uses home color if clear, switches to awayColor on clash,
+ * or falls back to a maximum-contrast third jersey if both clash.
+ */
+export function resolveNonClashingKitColors(params: {
+  homePrimary: string;
+  awayPrimary: string;
+  awayAlternate?: string;
+  awaySecondary?: string;
+}): { homeColor: string; awayColor: string; awayUsedAlternate: boolean } {
+  const CLASH_THRESHOLD = 165;
+  const homeColor = params.homePrimary || '#707ef9';
+  const awayPrimary = params.awayPrimary || '#e4e4e7';
+  const awaySecondary =
+    params.awayAlternate || params.awaySecondary || pickContrastingAwayColor(awayPrimary);
+
+  if (colorDistance(homeColor, awayPrimary) >= CLASH_THRESHOLD) {
+    return { homeColor, awayColor: awayPrimary, awayUsedAlternate: false };
+  }
+  if (colorDistance(homeColor, awaySecondary) >= CLASH_THRESHOLD) {
+    return { homeColor, awayColor: awaySecondary, awayUsedAlternate: true };
+  }
+  // Third-kit emergency high-contrast fallback
+  const fallbacks = ['#f8fafc', '#18181b', '#eab308', '#06b6d4', '#ef4444'];
+  let best = '#f8fafc';
+  let bestDist = -1;
+  for (const fb of fallbacks) {
+    const d = colorDistance(homeColor, fb);
+    if (d > bestDist) {
+      bestDist = d;
+      best = fb;
+    }
+  }
+  return { homeColor, awayColor: best, awayUsedAlternate: true };
+}
+
+const DEFAULT_KIT_PATTERNS: DtKitPattern[] = ['solid', 'stripes', 'sash', 'hoops'];
+const DEFAULT_STADIUMS = [
+  'Cancha Sintética UFRO 1',
+  'Cancha Sintética UFRO 2',
+  'Estadio Campus Andrés Bello',
+  'Gimnasio Olímpico UFRO',
+  'Cancha Norte Campus Integrado',
 ];
 
 function computeTeamPerformanceScore(
@@ -631,12 +756,20 @@ export function buildDisciplineUniverse(
     );
 
     const tactics = buildDefaultTactics(squad, meta.sportType);
-    const color = CLUB_COLOR_PALETTE[hashSeed(team.id) % CLUB_COLOR_PALETTE.length];
+    const hSeed = hashSeed(team.id + team.nombre);
+    const color = CLUB_COLOR_PALETTE[hSeed % CLUB_COLOR_PALETTE.length];
+    const awayColor = pickContrastingAwayColor(color, hSeed);
+    const kitPattern = DEFAULT_KIT_PATTERNS[hSeed % DEFAULT_KIT_PATTERNS.length];
+    const siglaClean = team.sigla || team.nombre.slice(0, 3).toUpperCase();
+    const stadiumName =
+      meta.sportType === 'futbol7'
+        ? DEFAULT_STADIUMS[hSeed % 3]
+        : 'Gimnasio Olímpico UFRO';
 
     clubs.push({
       id: team.id,
       nombre: team.nombre,
-      sigla: team.sigla || team.nombre.slice(0, 3).toUpperCase(),
+      sigla: siglaClean,
       escudo: team.escudo,
       disciplineId: team.disciplineId,
       divisionLevel: div,
@@ -647,6 +780,10 @@ export function buildDisciplineUniverse(
       clubValue,
       expectations,
       primaryColor: color,
+      awayColor,
+      kitPattern,
+      stadiumName,
+      fanChant: `¡Dale ${siglaClean}, deja el alma en la cancha!`,
       fanClubName: `Barra ${team.sigla || team.nombre.split(' ')[0]}`,
       boardSatisfaction: 72,
       fanSatisfaction: 70,
@@ -654,6 +791,24 @@ export function buildDisciplineUniverse(
       tactics,
     });
     dtPlayers.push(...squad);
+  }
+
+  // Assign deterministic clásico rival for each club (prefer same facultad in same division, else closest OVR in same division)
+  for (const club of clubs) {
+    const sameDiv = clubs.filter(
+      (other) => other.id !== club.id && other.divisionLevel === club.divisionLevel
+    );
+    if (sameDiv.length === 0) continue;
+    const sameFac = sameDiv.filter((other) => other.facultad === club.facultad);
+    const pool = sameFac.length > 0 ? sameFac : sameDiv;
+    const rival = [...pool].sort(
+      (a, b) =>
+        Math.abs(a.strengthOvr - club.strengthOvr) -
+        Math.abs(b.strengthOvr - club.strengthOvr)
+    )[0];
+    if (rival) {
+      club.rivalClubId = rival.id;
+    }
   }
 
   // 3. Build Free Agents pool (18 realistic UFRO free agents across careers)

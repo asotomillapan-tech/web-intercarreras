@@ -247,6 +247,8 @@ export interface DtTactics {
   specialTasks: DtSpecialTask[];
 }
 
+export type DtKitPattern = 'solid' | 'stripes' | 'sash' | 'hoops';
+
 export interface DtClub {
   id: string;
   nombre: string;
@@ -261,6 +263,11 @@ export interface DtClub {
   clubValue: number;
   expectations: ClubExpectations;
   primaryColor: string;
+  awayColor: string;
+  kitPattern: DtKitPattern;
+  rivalClubId?: string;
+  stadiumName?: string;
+  fanChant?: string;
   fanClubName: string;
   boardSatisfaction: number; // 0-100
   fanSatisfaction: number; // 0-100
@@ -309,6 +316,7 @@ export interface DtMatch {
   highlights: DtMatchHighlight[];
   mvpPlayerName?: string;
   isUserMatch: boolean;
+  isClassic?: boolean;
 }
 
 export interface DtStandingsRow {
@@ -347,7 +355,10 @@ export interface DtReplyOption {
     | 'keep'
     | 'accept-offer'
     | 'counter-offer'
-    | 'reject-offer';
+    | 'reject-offer'
+    | 'exam-allow'
+    | 'exam-demand'
+    | 'exam-hybrid';
   previewText: string;
 }
 
@@ -438,8 +449,64 @@ export interface DtJobOffer {
 
 export interface DtSettings {
   primaryColor: string;
+  awayColor: string;
+  kitPattern: DtKitPattern;
   fanClubName: string;
+  fanChant: string;
+  stadiumName: string;
   periodDurationSeconds: number;
+  soundEnabled: boolean;
+  defaultSimSpeed: 1 | 2;
+}
+
+export type DtFundraiserType = 'COMPLETADA' | 'RIFA' | 'AUSPICIO';
+
+export interface DtFundraiserState {
+  lastUsedByType: Partial<Record<DtFundraiserType, string>>;
+  totalRaised: number;
+}
+
+export interface DtMechonCandidate {
+  id: string;
+  player: DtPlayer;
+  potentialHint: string;
+  scoutNote: string;
+  signed?: boolean;
+}
+
+export interface DtMechonesTrial {
+  seasonYear: number;
+  candidates: DtMechonCandidate[];
+  signedCount: number;
+  maxSignings: number;
+}
+
+export interface DtTotyEntry {
+  slotLabel: string;
+  playerId: string;
+  playerName: string;
+  position: string;
+  clubId: string;
+  clubName: string;
+  clubSigla: string;
+  clubEscudo?: string;
+  ovr: number;
+  goalsOrPoints: number;
+  assistsOrRebounds: number;
+  avgRating: number;
+  isUserClub: boolean;
+}
+
+export interface DtSeasonAwards {
+  seasonYear: number;
+  mvp: DtTotyEntry | null;
+  topScorer: DtTotyEntry | null;
+  bestDefender: DtTotyEntry | null;
+  bestYoungster: DtTotyEntry | null;
+  bestManagerName: string;
+  bestManagerClub: string;
+  toty: DtTotyEntry[];
+  userAwardBonusPoints: number;
 }
 
 export type DtPhase =
@@ -482,6 +549,7 @@ export interface DtSeasonSummary {
   jobOffers: DtJobOffer[];
   divisionMovements?: DtDivisionMovement[];
   championsByDivision?: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }>;
+  awards?: DtSeasonAwards;
 }
 
 export interface DtCareerState {
@@ -511,6 +579,9 @@ export interface DtCareerState {
   farewellMatchId?: string | null;
   farewellMatchPlayed?: boolean;
   savedToLeaderboard?: boolean;
+  fundraisers?: DtFundraiserState;
+  mechonesTrial?: DtMechonesTrial;
+  awardsHistory?: DtSeasonAwards[];
 }
 
 export interface SquadLimitValidation {

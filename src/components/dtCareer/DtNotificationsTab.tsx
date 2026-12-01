@@ -318,9 +318,9 @@ export function DtNotificationsTab({
                       }`}
                     >
                       {activeThread.replyOptions.map((opt) => {
-                        const isAccept = opt.tone === 'accept-offer';
-                        const isCounter = opt.tone === 'counter-offer';
-                        const isReject = opt.tone === 'reject-offer';
+                        const isAccept = opt.tone === 'accept-offer' || opt.tone === 'exam-allow';
+                        const isCounter = opt.tone === 'counter-offer' || opt.tone === 'exam-hybrid';
+                        const isReject = opt.tone === 'reject-offer' || opt.tone === 'exam-demand';
                         const toneClass = isAccept
                           ? 'bg-emerald-500/15 border-emerald-400/40 hover:border-emerald-300 text-emerald-50'
                           : isCounter

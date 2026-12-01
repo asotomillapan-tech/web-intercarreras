@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronUp,
+  GraduationCap,
   Handshake,
   Minus,
   Plus,
@@ -34,14 +37,23 @@ interface DtTransfersTabProps {
     salary: number;
     role: DtPlayerRole;
   }) => { error?: string; immediate: boolean };
+  onOpenMechones?: () => void;
 }
 
-export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProps) {
+type TransferSortKey = 'ovr' | 'potential' | 'marketValue' | 'salary' | 'age' | 'name';
+
+export function DtTransfersTab({
+  state,
+  onCompleteTransfer,
+  onOpenMechones,
+}: DtTransfersTabProps) {
   const [expandSuggestions, setExpandSuggestions] = useState(false);
   const [expandSearch, setExpandSearch] = useState(true);
   const [query, setQuery] = useState('');
   const [posFilter, setPosFilter] = useState('ALL');
   const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
+  const [sortKey, setSortKey] = useState<TransferSortKey>('ovr');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   // Negotiation modal state
   const [targetPlayer, setTargetPlayer] = useState<DtPlayer | null>(null);
@@ -77,10 +89,39 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
     [state.players, state.userClubId, pendingIds]
   );
 
-  // Curated smart suggestions: affordable + fits career or high value
+  const sortPlayers = (list: DtPlayer[]) => {
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'ovr':
+          cmp = a.ovr - b.ovr;
+          break;
+        case 'potential':
+          cmp = a.potential - b.potential;
+          break;
+        case 'marketValue':
+          cmp = a.marketValue - b.marketValue;
+          break;
+        case 'salary':
+          cmp = a.salary - b.salary;
+          break;
+        case 'age':
+          cmp = a.age - b.age;
+          break;
+        case 'name':
+          cmp = a.name.localeCompare(b.name);
+          break;
+      }
+      if (cmp !== 0) return cmp * mult;
+      return b.ovr - a.ovr;
+    });
+  };
+
+  // Curated smart suggestions: affordable + fits career or high value, then sorted by active variable
   const suggestions = useMemo(() => {
     if (!userClub) return [];
-    return [...marketPool]
+    const base = [...marketPool]
       .filter((p) => p.marketValue <= Math.max(userClub.budget * 1.4, 220_000))
       .sort((a, b) => {
         const aScore =
@@ -94,25 +135,24 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
         return bScore - aScore;
       })
       .slice(0, 14);
-  }, [marketPool, userClub]);
+    return sortPlayers(base);
+  }, [marketPool, userClub, sortKey, sortDir]);
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return marketPool
-      .filter((p) => {
-        if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
-        if (posFilter !== 'ALL' && p.position !== posFilter) return false;
-        if (!q) return true;
-        const clubName = clubMap.get(p.teamId)?.nombre ?? 'Agente Libre';
-        return (
-          p.name.toLowerCase().includes(q) ||
-          clubName.toLowerCase().includes(q) ||
-          p.career.toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => b.ovr - a.ovr)
-      .slice(0, 24);
-  }, [marketPool, query, posFilter, onlyFreeAgents, clubMap]);
+    const filtered = marketPool.filter((p) => {
+      if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
+      if (posFilter !== 'ALL' && p.position !== posFilter) return false;
+      if (!q) return true;
+      const clubName = clubMap.get(p.teamId)?.nombre ?? 'Agente Libre';
+      return (
+        p.name.toLowerCase().includes(q) ||
+        clubName.toLowerCase().includes(q) ||
+        p.career.toLowerCase().includes(q)
+      );
+    });
+    return sortPlayers(filtered).slice(0, 30);
+  }, [marketPool, query, posFilter, onlyFreeAgents, clubMap, sortKey, sortDir]);
 
   const positions = getSportPositions(meta.sportType);
   const inWindow = isInTransferWindow(state);
@@ -280,7 +320,7 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
         <div className="flex items-center gap-3 shrink-0">
           <div className="text-right">
             <p className="text-xs font-mono font-semibold text-white tabular-nums">
-              OVR {p.ovr}
+              OVR {p.ovr} <span className="text-[#a5b0ff] font-normal">· P{p.potential}</span>
             </p>
             <p className="text-[11px] font-mono text-emerald-400 tabular-nums">
               {isFree ? 'Libre' : formatClp(p.marketValue)}
@@ -289,7 +329,7 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
           <button
             type="button"
             onClick={() => openNegotiation(p)}
-            className="min-h-[38px] px-3 rounded-lg bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+            className="min-h-[36px] px-3.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
           >
             Negociar
           </button>
@@ -300,17 +340,62 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
 
   return (
     <div className="space-y-5">
-      {/* Budget & Window Status Strip */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Budget, Window Status & Interactive Market Sort Bar */}
+      <div className="obsidian-card rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-500">
+          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
             Caja de Traspasos
           </p>
           <p className="text-xl font-mono font-semibold text-emerald-400 tabular-nums">
             {formatClp(userClub?.budget ?? 0)}
           </p>
         </div>
-        <div className="text-xs text-zinc-400">
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] text-zinc-400">Ordenar mercado:</span>
+          {(
+            [
+              ['ovr', 'OVR'],
+              ['potential', 'Potencial'],
+              ['marketValue', 'Valor'],
+              ['salary', 'Salario'],
+              ['age', 'Edad'],
+              ['name', 'Nombre'],
+            ] as Array<[TransferSortKey, string]>
+          ).map(([key, label]) => {
+            const active = sortKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                id={`dt-transfers-sort-${key}`}
+                onClick={() => {
+                  if (sortKey === key) {
+                    setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                  } else {
+                    setSortKey(key);
+                    setSortDir(key === 'name' || key === 'age' ? 'asc' : 'desc');
+                  }
+                }}
+                className={`min-h-[32px] px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-white text-[#050507] border-white'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                }`}
+              >
+                <span>{label}</span>
+                {active &&
+                  (sortDir === 'asc' ? (
+                    <ArrowUp className="w-3 h-3" />
+                  ) : (
+                    <ArrowDown className="w-3 h-3" />
+                  ))}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs text-zinc-400">
           {inWindow ? (
             <span className="text-emerald-400 font-medium">
               Ventana abierta: los fichajes llegan de inmediato
@@ -321,6 +406,21 @@ export function DtTransfersTab({ state, onCompleteTransfer }: DtTransfersTabProp
               <span className="font-mono text-zinc-200">{state.transferWindowStartISO}</span> (Agentes Libres al instante)
             </span>
           )}
+          {onOpenMechones &&
+            state.mechonesTrial &&
+            state.mechonesTrial.signedCount < state.mechonesTrial.maxSignings && (
+              <button
+                type="button"
+                onClick={onOpenMechones}
+                className="text-[#c8ceff] hover:text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>
+                  Ver Pruebas de Mechones ($0 ·{' '}
+                  {state.mechonesTrial.maxSignings - state.mechonesTrial.signedCount} cupos)
+                </span>
+              </button>
+            )}
         </div>
       </div>
 

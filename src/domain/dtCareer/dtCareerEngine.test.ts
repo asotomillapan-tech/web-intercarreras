@@ -4,7 +4,10 @@ import type { Match, Player, Team } from '../../types/tournament';
 import {
   applyDivisionSwap,
   buildDisciplineUniverse,
+  CLUB_COLOR_SWATCHES,
+  colorDistance,
   estimateClubExpectations,
+  resolveNonClashingKitColors,
   validateSquadAddition,
 } from './clubValuation';
 import {
@@ -27,12 +30,20 @@ import {
   evaluatePlayerContractOffer,
 } from './narrativeEngine';
 import {
+  applyHalftimeTalk,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   quickSimMatch,
   resumeNextPeriod,
   stepLiveMatchSim,
 } from './matchSimEngine';
+import {
+  applyPostMatchPressReply,
+  computeSeasonAwards,
+  maybeGenerateExamEventThread,
+  runClubFundraiser,
+  signMechonCandidate,
+} from './careerExtras';
 
 function makeMockTeams(): Team[] {
   const careers = [
@@ -484,5 +495,161 @@ describe('DT Career Domain Engine', () => {
 
     assert.ok(sawPassOrShot, 'Should transition through pass or shot flight phases');
     assert.ok(sawGoalEvent || sim.highlights.length > 0, 'Should generate visual events/highlights');
+  });
+
+  it('guarantees non-clashing Home and Away kit colors across 24 club swatches', () => {
+    assert.ok(CLUB_COLOR_SWATCHES.length >= 24, 'Should offer at least 24 colors');
+
+    // Identical primary colors -> away switches to its alternate color
+    const res1 = resolveNonClashingKitColors({
+      homePrimary: '#707ef9',
+      awayPrimary: '#707ef9',
+      awayAlternate: '#f8fafc',
+    });
+    assert.equal(res1.homeColor, '#707ef9');
+    assert.equal(res1.awayColor, '#f8fafc');
+    assert.equal(res1.awayUsedAlternate, true);
+    assert.ok(colorDistance(res1.homeColor, res1.awayColor) >= 120);
+
+    // Even if both away primary AND away alternate clash with home -> picks contrasting 3rd fallback
+    const res2 = resolveNonClashingKitColors({
+      homePrimary: '#dc2626',
+      awayPrimary: '#ef4444',
+      awayAlternate: '#b91c1c',
+    });
+    assert.equal(res2.awayUsedAlternate, true);
+    assert.ok(colorDistance(res2.homeColor, res2.awayColor) >= 120);
+
+    // Distinct primary colors -> keeps away primary
+    const res3 = resolveNonClashingKitColors({
+      homePrimary: '#2563eb',
+      awayPrimary: '#eab308',
+      awayAlternate: '#f8fafc',
+    });
+    assert.equal(res3.awayColor, '#eab308');
+    assert.equal(res3.awayUsedAlternate, false);
+  });
+
+  it('applies halftime locker-room talk once per break and resets on next period', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const home = clubs[0];
+    const away = clubs[1];
+    const homeStarters = players.filter((p) => p.teamId === home.id).slice(0, 7);
+    const awayStarters = players.filter((p) => p.teamId === away.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: {
+        id: 'm-talk-test',
+        seasonYear: 2027,
+        dateISO: '2027-03-14',
+        time: '15:00',
+        competition: 'LIGA',
+        roundLabel: 'Fecha 1',
+        divisionLevel: 1,
+        homeClubId: home.id,
+        awayClubId: away.id,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        periodScores: [],
+        attendance: 200,
+        highlights: [],
+        isUserMatch: true,
+      },
+      sportType: 'futbol7',
+      homeClub: home,
+      awayClub: away,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 10,
+    });
+
+    for (let i = 0; i < 12 && sim.status === 'PLAYING'; i += 1) {
+      sim = stepLiveMatchSim(sim, 1, home, away);
+    }
+    assert.equal(sim.status, 'PERIOD_BREAK');
+    const beforeRating = sim.entities.find((e) => e.side === 'home')!.rating;
+    const talked = applyHalftimeTalk(sim, 'home', 'MOTIVATE');
+    assert.equal(talked.halftimeTalkUsed, true);
+    assert.ok(talked.entities.find((e) => e.side === 'home')!.rating >= beforeRating);
+
+    const resumed = resumeNextPeriod(talked);
+    assert.equal(resumed.halftimeTalkUsed, false);
+  });
+
+  it('runs campus fundraisers with cooldowns and signs $0 freshmen in Pruebas de Mechones', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Valeria Díaz',
+      gender: 'Femenino',
+      career: 'Kinesiología',
+      facultad: 'Facultad de Medicina',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const startBudget = career.clubs.find((c) => c.id === 't-d1-0')!.budget;
+    const fund1 = runClubFundraiser(career, 'COMPLETADA', () => 0.5);
+    assert.equal(fund1.error, undefined);
+    assert.ok(fund1.amountRaised >= 65_000);
+    assert.equal(
+      fund1.state.clubs.find((c) => c.id === 't-d1-0')!.budget,
+      startBudget + fund1.amountRaised
+    );
+
+    // Repeating immediately should be blocked by cooldown
+    const fund2 = runClubFundraiser(fund1.state, 'COMPLETADA', () => 0.5);
+    assert.ok(fund2.error, 'Fundraiser should enforce cooldown');
+
+    // Mechones scouting trial: 5 candidates, sign 2 for $0, 3rd blocked
+    career = fund1.state;
+    assert.ok(career.mechonesTrial && career.mechonesTrial.candidates.length === 5);
+    const s1 = signMechonCandidate(career, career.mechonesTrial!.candidates[0].id);
+    assert.equal(s1.error, undefined);
+    const s2 = signMechonCandidate(s1.state, s1.state.mechonesTrial!.candidates[1].id);
+    assert.equal(s2.error, undefined);
+    const s3 = signMechonCandidate(s2.state, s2.state.mechonesTrial!.candidates[2].id);
+    assert.ok(s3.error, 'Should cap mechones signings at maxSignings (2)');
+  });
+
+  it('computes season-end Gala Awards & TOTY (7-man F7 lineup), press replies, and exam threads', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Tomás Fuentes',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // University exam thread + reply
+    career = maybeGenerateExamEventThread(career, () => 0.1, true);
+    const examThread = career.threads.find((t) => t.id.startsWith('thr-exam-'));
+    assert.ok(examThread, 'Should generate an exam week thread');
+    career = applyChatReplyToState(career, examThread!.id, 'exam-allow');
+    assert.equal(career.threads.find((t) => t.id === examThread!.id)!.resolved, true);
+
+    // Post-match press reply publishes @notintercarreras news
+    const firstMatch = career.matches.find((m) => m.isUserMatch)!;
+    const beforeNews = career.newsFeed.length;
+    career = applyPostMatchPressReply(career, firstMatch.id, 'praise-fans');
+    assert.ok(career.newsFeed.length >= beforeNews);
+    assert.equal(career.newsFeed[0].tag, 'ZONA MIXTA');
+
+    // Simulate full season -> verify TOTY & Awards Gala
+    career = simulateUntilDate(career, '2027-11-28');
+    const awards = career.seasonSummary?.awards ?? computeSeasonAwards(career);
+    assert.ok(awards.mvp, 'Season Awards must include MVP');
+    assert.ok(awards.topScorer, 'Season Awards must include Top Scorer');
+    assert.equal(awards.toty.length, 7, 'F7 TOTY must have 7 starting slots');
+    assert.equal(career.awardsHistory?.length, 1, 'Awards history must store completed season Gala');
   });
 });

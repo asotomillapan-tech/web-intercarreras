@@ -1,10 +1,17 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
   Dumbbell,
   FileSignature,
+  GraduationCap,
   Hash,
   Minus,
   Plus,
+  Sparkles,
   Tag,
   X,
 } from 'lucide-react';
@@ -21,17 +28,48 @@ import {
   getSportPositions,
 } from '../../domain/dtCareer/clubValuation';
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
+import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 
 interface DtSquadTabProps {
   state: DtCareerState;
-  onAssignTraining: (playerId: string, focus: DtTrainingFocus, targetPosition?: string) => void;
+  onAssignTraining: (
+    playerId: string,
+    focus: DtTrainingFocus,
+    targetPosition?: string
+  ) => void;
   onToggleTransferList: (playerId: string) => void;
   onChangeDorsal: (playerId: string, newDorsal: number) => void;
   onRenewContract: (playerId: string, salary: number, role: DtPlayerRole) => void;
   onReleasePlayer: (playerId: string) => void;
+  onSignMechon: (candidateId: string) => { error?: string };
 }
 
 type SquadViewMode = 'estado' | 'estadisticas' | 'contrato';
+
+type SquadSortKey =
+  | 'dorsal'
+  | 'position'
+  | 'name'
+  | 'ovr'
+  | 'potential'
+  | 'age'
+  | 'role'
+  | 'morale'
+  | 'pj'
+  | 'goalsOrPoints'
+  | 'assistsOrRebounds'
+  | 'extraStat'
+  | 'avgRating'
+  | 'contractYearsLeft'
+  | 'marketValue'
+  | 'salary';
+
+const ROLE_ORDER: Record<DtPlayerRole, number> = {
+  Estrella: 4,
+  Titular: 3,
+  Rotación: 2,
+  Promesa: 1,
+};
 
 export function DtSquadTab({
   state,
@@ -40,12 +78,19 @@ export function DtSquadTab({
   onChangeDorsal,
   onRenewContract,
   onReleasePlayer,
+  onSignMechon,
 }: DtSquadTabProps) {
   const [viewMode, setViewMode] = useState<SquadViewMode>('estado');
+  const [sortKey, setSortKey] = useState<SquadSortKey>('ovr');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<
     'menu' | 'training' | 'dorsal' | 'renew'
   >('menu');
+
+  // Mechones trial modal state
+  const [showMechonesModal, setShowMechonesModal] = useState(false);
+  const [mechonFeedback, setMechonFeedback] = useState<string | null>(null);
 
   // Training form state
   const [trainingFocus, setTrainingFocus] = useState<DtTrainingFocus>('DEFINICION');
@@ -63,13 +108,80 @@ export function DtSquadTab({
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
-  const squad = useMemo(
-    () =>
-      state.players
-        .filter((p) => p.teamId === state.userClubId)
-        .sort((a, b) => b.ovr - a.ovr),
-    [state.players, state.userClubId]
-  );
+
+  const handleSort = (key: SquadSortKey, defaultDir: 'asc' | 'desc' = 'desc') => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(defaultDir);
+    }
+  };
+
+  const squad = useMemo(() => {
+    const raw = state.players.filter((p) => p.teamId === state.userClubId);
+    const mult = sortDir === 'asc' ? 1 : -1;
+    const avgOf = (p: DtPlayer) =>
+      p.stats.pj > 0 ? p.stats.ratingSum / p.stats.pj : 0;
+    const extraOf = (p: DtPlayer) =>
+      meta.sportType === 'futbol7' ? p.stats.cleanSheets : p.stats.blocksOrAces;
+
+    return [...raw].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'dorsal':
+          cmp = a.dorsal - b.dorsal;
+          break;
+        case 'position':
+          cmp = a.position.localeCompare(b.position);
+          break;
+        case 'name':
+          cmp = a.name.localeCompare(b.name);
+          break;
+        case 'ovr':
+          cmp = a.ovr - b.ovr;
+          break;
+        case 'potential':
+          cmp = a.potential - b.potential;
+          break;
+        case 'age':
+          cmp = a.age - b.age;
+          break;
+        case 'role':
+          cmp = (ROLE_ORDER[a.role] ?? 0) - (ROLE_ORDER[b.role] ?? 0);
+          break;
+        case 'morale':
+          cmp = a.morale - b.morale;
+          break;
+        case 'pj':
+          cmp = a.stats.pj - b.stats.pj;
+          break;
+        case 'goalsOrPoints':
+          cmp = a.stats.goalsOrPoints - b.stats.goalsOrPoints;
+          break;
+        case 'assistsOrRebounds':
+          cmp = a.stats.assistsOrRebounds - b.stats.assistsOrRebounds;
+          break;
+        case 'extraStat':
+          cmp = extraOf(a) - extraOf(b);
+          break;
+        case 'avgRating':
+          cmp = avgOf(a) - avgOf(b);
+          break;
+        case 'contractYearsLeft':
+          cmp = a.contractYearsLeft - b.contractYearsLeft;
+          break;
+        case 'marketValue':
+          cmp = a.marketValue - b.marketValue;
+          break;
+        case 'salary':
+          cmp = a.salary - b.salary;
+          break;
+      }
+      if (cmp !== 0) return cmp * mult;
+      return b.ovr - a.ovr;
+    });
+  }, [state.players, state.userClubId, sortKey, sortDir, meta.sportType]);
 
   const avgOvr = getClubAverageOvr(state.players, state.userClubId);
   const externalsCount = userClub
@@ -77,6 +189,7 @@ export function DtSquadTab({
     : 0;
   const ufroCount = squad.filter((p) => p.isSeleccionadoUfro).length;
   const selectedPlayer = squad.find((p) => p.id === selectedPlayerId) ?? null;
+  const trial = state.mechonesTrial;
 
   const positions = getSportPositions(meta.sportType);
   const usedDorsals = new Set(squad.map((p) => p.dorsal));
@@ -141,13 +254,45 @@ export function DtSquadTab({
   const moraleLabel = (m: number) =>
     m >= 78 ? 'Muy conforme' : m >= 58 ? 'Conforme' : m >= 40 ? 'Inquieto' : 'Descontento';
 
+  const renderSortTh = (
+    key: SquadSortKey,
+    label: string,
+    opts?: { align?: 'left' | 'right'; defaultDir?: 'asc' | 'desc'; className?: string }
+  ) => {
+    const isActive = sortKey === key;
+    const align = opts?.align ?? 'left';
+    return (
+      <th className={opts?.className ?? 'py-3.5 px-2 font-medium'}>
+        <button
+          type="button"
+          id={`dt-squad-sort-${key}`}
+          onClick={() => handleSort(key, opts?.defaultDir ?? 'desc')}
+          className={`inline-flex items-center gap-1 uppercase tracking-[0.06em] transition-colors cursor-pointer ${
+            align === 'right' ? 'ml-auto flex-row-reverse' : ''
+          } ${isActive ? 'text-[#c8ceff]' : 'text-zinc-500 hover:text-zinc-200'}`}
+        >
+          <span>{label}</span>
+          {isActive ? (
+            sortDir === 'asc' ? (
+              <ArrowUp className="w-3 h-3 shrink-0" />
+            ) : (
+              <ArrowDown className="w-3 h-3 shrink-0" />
+            )
+          ) : (
+            <ArrowUpDown className="w-3 h-3 opacity-40 shrink-0" />
+          )}
+        </button>
+      </th>
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Header Bar: Avg OVR + Board/Fan Satisfaction + Mode Switcher */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="obsidian-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="flex flex-wrap items-center gap-6">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-500">
+            <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
               Media del Plantel
             </p>
             <div className="flex items-baseline gap-2.5 mt-0.5">
@@ -177,63 +322,173 @@ export function DtSquadTab({
           </div>
         </div>
 
-        {/* 3 View Mode Buttons: Estado | Estadísticas | Contrato */}
-        <div className="flex items-center gap-2">
-          {(
-            [
-              ['estado', 'Estado'],
-              ['estadisticas', 'Estadísticas'],
-              ['contrato', 'Contrato'],
-            ] as Array<[SquadViewMode, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
+        {/* 3 View Mode Buttons + Pruebas de Mechones CTA */}
+        <div className="flex flex-wrap items-center gap-2">
+          {trial && (
+            <motion.button
               type="button"
-              onClick={() => setViewMode(id)}
-              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                viewMode === id
-                  ? 'bg-white text-[#050507] border-white'
-                  : 'bg-[#111117] text-zinc-300 border-white/[0.08] hover:border-white/25'
-              }`}
+              id="btn-dt-open-mechones"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => {
+                setMechonFeedback(null);
+                setShowMechonesModal(true);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-full bg-[#707ef9]/20 hover:bg-[#707ef9]/30 border border-[#707ef9]/45 text-xs font-medium text-[#c8ceff] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {label}
-            </button>
-          ))}
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>
+                Pruebas de Mechones ({trial.maxSignings - trial.signedCount} cupos)
+              </span>
+            </motion.button>
+          )}
+          <div className="inline-flex items-center rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
+            {(
+              [
+                ['estado', 'Estado'],
+                ['estadisticas', 'Estadísticas'],
+                ['contrato', 'Contrato'],
+              ] as Array<[SquadViewMode, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setViewMode(id)}
+                className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === id
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile / Quick Sort Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <p className="text-[11px] text-zinc-500">
+          Haz clic en cualquier encabezado de columna para ordenar ascendente o descendente.
+        </p>
+        <div className="flex items-center gap-2">
+          <label htmlFor="dt-squad-mobile-sort" className="text-[11px] text-zinc-400">
+            Ordenar por:
+          </label>
+          <select
+            id="dt-squad-mobile-sort"
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as SquadSortKey)}
+            className="min-h-[34px] rounded-full bg-[#111117] border border-white/[0.1] px-3 text-xs text-white"
+          >
+            <option value="ovr" className="bg-[#111117]">OVR</option>
+            <option value="potential" className="bg-[#111117]">Potencial</option>
+            <option value="age" className="bg-[#111117]">Edad</option>
+            <option value="name" className="bg-[#111117]">Nombre</option>
+            <option value="dorsal" className="bg-[#111117]">Dorsal (#)</option>
+            <option value="position" className="bg-[#111117]">Posición</option>
+            <option value="morale" className="bg-[#111117]">Conformidad</option>
+            <option value="goalsOrPoints" className="bg-[#111117]">{statLabels.primary}</option>
+            <option value="avgRating" className="bg-[#111117]">Val. Media</option>
+            <option value="marketValue" className="bg-[#111117]">Valor de mercado</option>
+            <option value="salary" className="bg-[#111117]">Salario</option>
+          </select>
+          <button
+            type="button"
+            id="btn-dt-squad-sort-dir"
+            onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+            className="min-h-[34px] px-3 rounded-full bg-[#111117] border border-white/[0.1] text-xs font-mono text-[#c8ceff] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+            <span>{sortDir === 'asc' ? 'Asc' : 'Desc'}</span>
+          </button>
         </div>
       </div>
 
       {/* Squad Table */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+      <div className="obsidian-card rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-white/[0.08] text-[11px] uppercase tracking-[0.06em] text-zinc-500">
-                <th className="py-3.5 pl-5 pr-2 font-medium w-12">#</th>
-                <th className="py-3.5 px-2 font-medium w-20">Pos</th>
-                <th className="py-3.5 px-2 font-medium">Nombre</th>
+              <tr className="border-b border-white/[0.08] text-[11px] bg-[#0a0a0e]">
+                {renderSortTh('dorsal', '#', {
+                  defaultDir: 'asc',
+                  className: 'py-3.5 pl-5 pr-2 font-medium w-14',
+                })}
+                {renderSortTh('position', 'Pos', {
+                  defaultDir: 'asc',
+                  className: 'py-3.5 px-2 font-medium w-24',
+                })}
+                {renderSortTh('name', 'Nombre', {
+                  defaultDir: 'asc',
+                  className: 'py-3.5 px-2 font-medium',
+                })}
                 {viewMode === 'estado' && (
                   <>
-                    <th className="py-3.5 px-2 font-medium text-right">OVR</th>
-                    <th className="py-3.5 px-2 font-medium text-right">Edad</th>
-                    <th className="py-3.5 px-2 font-medium">Rol</th>
-                    <th className="py-3.5 pl-2 pr-5 font-medium text-right">Conformidad</th>
+                    {renderSortTh('ovr', 'OVR', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('potential', 'Pot.', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('age', 'Edad', {
+                      align: 'right',
+                      defaultDir: 'asc',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('role', 'Rol', {
+                      className: 'py-3.5 px-2 font-medium',
+                    })}
+                    {renderSortTh('morale', 'Conformidad', {
+                      align: 'right',
+                      className: 'py-3.5 pl-2 pr-5 font-medium text-right',
+                    })}
                   </>
                 )}
                 {viewMode === 'estadisticas' && (
                   <>
-                    <th className="py-3.5 px-2 font-medium text-right">PJ</th>
-                    <th className="py-3.5 px-2 font-medium text-right">{statLabels.primary}</th>
-                    <th className="py-3.5 px-2 font-medium text-right">{statLabels.secondary}</th>
-                    <th className="py-3.5 px-2 font-medium text-right">{statLabels.extra}</th>
-                    <th className="py-3.5 pl-2 pr-5 font-medium text-right">Val. Media</th>
+                    {renderSortTh('pj', 'PJ', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('goalsOrPoints', statLabels.primary, {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('assistsOrRebounds', statLabels.secondary, {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('extraStat', statLabels.extra, {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('avgRating', 'Val. Media', {
+                      align: 'right',
+                      className: 'py-3.5 pl-2 pr-5 font-medium text-right',
+                    })}
                   </>
                 )}
                 {viewMode === 'contrato' && (
                   <>
-                    <th className="py-3.5 px-2 font-medium text-right">Restante</th>
-                    <th className="py-3.5 px-2 font-medium text-right">Valor</th>
-                    <th className="py-3.5 px-2 font-medium text-right">Salario</th>
-                    <th className="py-3.5 pl-2 pr-5 font-medium text-right">Conformidad</th>
+                    {renderSortTh('contractYearsLeft', 'Restante', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('marketValue', 'Valor', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('salary', 'Salario', {
+                      align: 'right',
+                      className: 'py-3.5 px-2 font-medium text-right',
+                    })}
+                    {renderSortTh('morale', 'Conformidad', {
+                      align: 'right',
+                      className: 'py-3.5 pl-2 pr-5 font-medium text-right',
+                    })}
                   </>
                 )}
               </tr>
@@ -278,6 +533,9 @@ export function DtSquadTab({
                       <>
                         <td className="py-3.5 px-2 text-right font-mono font-semibold text-white tabular-nums">
                           {p.ovr}
+                        </td>
+                        <td className="py-3.5 px-2 text-right font-mono text-[#a5b0ff] tabular-nums">
+                          {p.potential}
                         </td>
                         <td className="py-3.5 px-2 text-right font-mono text-zinc-400 tabular-nums">
                           {p.age}
@@ -354,328 +612,442 @@ export function DtSquadTab({
         </div>
       </div>
 
-      {/* Player Action Modal */}
-      {selectedPlayer && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-mono text-[#a5b0ff]">
-                  #{selectedPlayer.dorsal} · {selectedPlayer.position} · OVR {selectedPlayer.ovr}
-                </p>
-                <h3 className="text-base font-medium text-white">{selectedPlayer.name}</h3>
-                <p className="text-xs text-zinc-400">
-                  {selectedPlayer.career} · {selectedPlayer.age} años
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPlayerId(null)}
-                className="p-1.5 text-zinc-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              {activeAction === 'menu' && (
-                <div className="grid grid-cols-1 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveAction('training')}
-                    className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 text-sm text-white">
-                      <Dumbbell className="w-4 h-4 text-[#a5b0ff]" />
-                      <span>Asignar entrenamiento especial</span>
-                    </span>
-                    <span className="text-xs text-zinc-500">
-                      {selectedPlayer.training.focus === 'NINGUNO'
-                        ? 'Sin plan'
-                        : `${selectedPlayer.training.weeksRemaining} sem.`}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveAction('renew')}
-                    className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 text-sm text-white">
-                      <FileSignature className="w-4 h-4 text-emerald-400" />
-                      <span>Renovar / Renegociar contrato</span>
-                    </span>
-                    <span className="text-xs font-mono text-zinc-400 tabular-nums">
-                      {formatClp(selectedPlayer.salary)}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveAction('dorsal')}
-                    className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 text-sm text-white">
-                      <Hash className="w-4 h-4 text-sky-400" />
-                      <span>Cambiar número de camiseta</span>
-                    </span>
-                    <span className="text-xs font-mono text-zinc-400">
-                      #{selectedPlayer.dorsal}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleTransferList(selectedPlayer.id);
-                      setSelectedPlayerId(null);
-                    }}
-                    className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 text-sm text-white">
-                      <Tag className="w-4 h-4 text-amber-400" />
-                      <span>
-                        {selectedPlayer.transferListed
-                          ? 'Quitar de la lista de transferibles'
-                          : 'Poner en venta (transferible)'}
+      {/* Pruebas de Mechones Modal */}
+      <AnimatePresence>
+        {showMechonesModal && trial && (
+          <ModalBackdrop onClose={() => setShowMechonesModal(false)} className="z-50 p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+              className="w-full max-w-2xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl"
+            >
+              <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-[#a5b0ff]" />
+                  <div>
+                    <h3 className="text-sm font-medium text-white">
+                      Pruebas de Mechones · Temporada {trial.seasonYear}
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Estudiantes de 1° año de {userClub?.carrera} · Traspaso $0 · Cupos usados:{' '}
+                      <span className="font-mono text-[#c8ceff] tabular-nums">
+                        {trial.signedCount}/{trial.maxSignings}
                       </span>
-                    </span>
-                  </button>
-
-                  {squad.length > meta.startersCount + 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onReleasePlayer(selectedPlayer.id);
-                        setSelectedPlayerId(null);
-                      }}
-                      className="min-h-[42px] rounded-xl border border-rose-500/25 hover:border-rose-400 text-rose-300 text-xs font-medium px-4 py-2.5 mt-1 cursor-pointer"
-                    >
-                      Liberar jugador (pasa a Agentes Libres)
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {activeAction === 'training' && (
-                <div className="space-y-4">
-                  <p className="text-xs text-zinc-400">
-                    Elige el foco de entrenamiento. Al completar las semanas, el jugador ganará +1 OVR o cambiará de posición.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {(
-                      [
-                        ['DEFINICION', 'Definición / Tiro (4 sem.)'],
-                        ['PASE_VISION', 'Pase y Visión (4 sem.)'],
-                        ['DEFENSA', 'Marca y Defensa (4 sem.)'],
-                        ['FISICO', 'Resistencia Física (3 sem.)'],
-                        ['CAMBIO_POSICION', 'Cambio de Posición (6 sem.)'],
-                      ] as Array<[DtTrainingFocus, string]>
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setTrainingFocus(key)}
-                        className={`min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-medium border text-left cursor-pointer ${
-                          trainingFocus === key
-                            ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
-                            : 'bg-[#111117] border-white/[0.08] text-zinc-300'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  {trainingFocus === 'CAMBIO_POSICION' && (
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">
-                        Nueva posición objetivo
-                      </label>
-                      <select
-                        value={targetPos}
-                        onChange={(e) => setTargetPos(e.target.value)}
-                        className="w-full min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3 text-sm text-white"
-                      >
-                        {positions.map((pos) => (
-                          <option key={pos} value={pos} className="bg-[#111117]">
-                            {pos}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveAction('menu')}
-                      className="min-h-[40px] px-4 rounded-xl border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
-                    >
-                      Volver
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAssignTraining(
-                          selectedPlayer.id,
-                          trainingFocus,
-                          trainingFocus === 'CAMBIO_POSICION' ? targetPos : undefined
-                        );
-                        setSelectedPlayerId(null);
-                      }}
-                      className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
-                    >
-                      Asignar plan
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {activeAction === 'dorsal' && (
-                <div className="space-y-4">
-                  <p className="text-xs text-zinc-400">
-                    Elige un número disponible (1 al 99) que no pertenezca a otro compañero.
-                  </p>
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={dorsalInput}
-                    onChange={(e) => setDorsalInput(Number(e.target.value))}
-                    className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-4 text-sm font-mono text-white"
-                  />
-                  {dorsalInput !== selectedPlayer.dorsal && usedDorsals.has(dorsalInput) && (
-                    <p className="text-xs text-rose-400">
-                      El dorsal #{dorsalInput} ya está asignado a otro jugador del plantel.
                     </p>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveAction('menu')}
-                      className="min-h-[40px] px-4 rounded-xl border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
-                    >
-                      Volver
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        dorsalInput < 1 ||
-                        dorsalInput > 99 ||
-                        (dorsalInput !== selectedPlayer.dorsal && usedDorsals.has(dorsalInput))
-                      }
-                      onClick={() => {
-                        onChangeDorsal(selectedPlayer.id, dorsalInput);
-                        setSelectedPlayerId(null);
-                      }}
-                      className="min-h-[40px] px-5 rounded-xl bg-white disabled:opacity-40 text-[#050507] text-xs font-medium cursor-pointer"
-                    >
-                      Guardar dorsal
-                    </button>
                   </div>
                 </div>
-              )}
+                <button
+                  type="button"
+                  aria-label="Cerrar"
+                  onClick={() => setShowMechonesModal(false)}
+                  className="p-1.5 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              {activeAction === 'renew' && (
-                <div className="space-y-4">
-                  <div className="max-h-48 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
-                    {negLog.map((entry, idx) => (
-                      <div
-                        key={idx}
-                        className={`flex ${entry.from === 'DT' ? 'justify-end' : 'justify-start'}`}
-                      >
-                        <div
-                          className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
-                            entry.from === 'DT'
-                              ? 'bg-[#707ef9] text-white'
-                              : 'bg-[#14141c] text-zinc-200 border border-white/[0.08]'
-                          }`}
-                        >
-                          {entry.text}
-                        </div>
-                      </div>
-                    ))}
+              <div className="p-5 space-y-3 max-h-[70vh] overflow-y-auto">
+                {mechonFeedback && (
+                  <div className="rounded-xl bg-[#707ef9]/15 border border-[#707ef9]/40 px-4 py-2.5 text-xs text-[#c8ceff]">
+                    {mechonFeedback}
                   </div>
+                )}
 
-                  {negDone === 'none' ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-3.5 py-2.5">
-                        <div>
-                          <p className="text-[11px] text-zinc-400">Salario ofrecido</p>
-                          <p className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
-                            {formatClp(offerSalary)}
+                {trial.candidates.map((cand) => {
+                  const p = cand.player;
+                  const canSign = !cand.signed && trial.signedCount < trial.maxSignings;
+                  return (
+                    <div
+                      key={cand.id}
+                      className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-mono text-[#c8ceff]">
+                            {p.position}
+                          </span>
+                          <span className="text-sm font-medium text-white">{p.name}</span>
+                          <span className="text-[11px] font-mono text-zinc-400">
+                            {p.age} años
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 leading-relaxed">{cand.scoutNote}</p>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right font-mono tabular-nums">
+                          <p className="text-xs font-semibold text-white">OVR {p.ovr}</p>
+                          <p className="text-[11px] text-emerald-400">
+                            Pot. {cand.potentialHint}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5">
+
+                        {cand.signed ? (
+                          <span className="min-h-[36px] px-3.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-medium inline-flex items-center gap-1">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Fichado</span>
+                          </span>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
-                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                            id={`btn-dt-sign-mechon-${cand.id}`}
+                            disabled={!canSign}
+                            onClick={() => {
+                              const res = onSignMechon(cand.id);
+                              setMechonFeedback(
+                                res.error
+                                  ? res.error
+                                  : `¡${p.name} se incorporó a tu plantel sin costo de traspaso!`
+                              );
+                            }}
+                            className="min-h-[36px] px-4 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-[#050507] text-xs font-medium cursor-pointer"
                           >
-                            <Minus className="w-3.5 h-3.5" />
+                            Incorporar ($0)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </ModalBackdrop>
+        )}
+      </AnimatePresence>
+
+      {/* Player Action Modal */}
+      <AnimatePresence>
+        {selectedPlayer && (
+          <ModalBackdrop onClose={() => setSelectedPlayerId(null)} className="z-50 p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+              className="w-full max-w-lg rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl"
+            >
+              <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-mono text-[#a5b0ff] tabular-nums">
+                    #{selectedPlayer.dorsal} · {selectedPlayer.position} · OVR {selectedPlayer.ovr} · POT {selectedPlayer.potential}
+                  </p>
+                  <h3 className="text-base font-medium text-white">{selectedPlayer.name}</h3>
+                  <p className="text-xs text-zinc-400">
+                    {selectedPlayer.career} · {selectedPlayer.age} años
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cerrar"
+                  onClick={() => setSelectedPlayerId(null)}
+                  className="p-1.5 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4">
+                {activeAction === 'menu' && (
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveAction('training')}
+                      className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 text-sm text-white">
+                        <Dumbbell className="w-4 h-4 text-[#a5b0ff]" />
+                        <span>Asignar entrenamiento especial</span>
+                      </span>
+                      <span className="text-xs text-zinc-500">
+                        {selectedPlayer.training.focus === 'NINGUNO'
+                          ? 'Sin plan'
+                          : `${selectedPlayer.training.weeksRemaining} sem.`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveAction('renew')}
+                      className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 text-sm text-white">
+                        <FileSignature className="w-4 h-4 text-emerald-400" />
+                        <span>Renovar / Renegociar contrato</span>
+                      </span>
+                      <span className="text-xs font-mono text-zinc-400 tabular-nums">
+                        {formatClp(selectedPlayer.salary)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveAction('dorsal')}
+                      className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 text-sm text-white">
+                        <Hash className="w-4 h-4 text-sky-400" />
+                        <span>Cambiar número de camiseta</span>
+                      </span>
+                      <span className="text-xs font-mono text-zinc-400">
+                        #{selectedPlayer.dorsal}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleTransferList(selectedPlayer.id);
+                        setSelectedPlayerId(null);
+                      }}
+                      className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 text-sm text-white">
+                        <Tag className="w-4 h-4 text-amber-400" />
+                        <span>
+                          {selectedPlayer.transferListed
+                            ? 'Quitar de la lista de transferibles'
+                            : 'Poner en venta (transferible)'}
+                        </span>
+                      </span>
+                    </button>
+
+                    {squad.length > meta.startersCount + 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onReleasePlayer(selectedPlayer.id);
+                          setSelectedPlayerId(null);
+                        }}
+                        className="min-h-[42px] rounded-full border border-rose-500/25 hover:border-rose-400 text-rose-300 text-xs font-medium px-4 py-2.5 mt-1 cursor-pointer"
+                      >
+                        Liberar jugador (pasa a Agentes Libres)
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {activeAction === 'training' && (
+                  <div className="space-y-4">
+                    <p className="text-xs text-zinc-400">
+                      Elige el foco de entrenamiento. Al completar las semanas, el jugador ganará +1 OVR o cambiará de posición.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['DEFINICION', 'Definición / Tiro (4 sem.)'],
+                          ['PASE_VISION', 'Pase y Visión (4 sem.)'],
+                          ['DEFENSA', 'Marca y Defensa (4 sem.)'],
+                          ['FISICO', 'Resistencia Física (3 sem.)'],
+                          ['CAMBIO_POSICION', 'Cambio de Posición (6 sem.)'],
+                        ] as Array<[DtTrainingFocus, string]>
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setTrainingFocus(key)}
+                          className={`min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-medium border text-left cursor-pointer ${
+                            trainingFocus === key
+                              ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
+                              : 'bg-[#111117] border-white/[0.08] text-zinc-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {trainingFocus === 'CAMBIO_POSICION' && (
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1.5">
+                          Nueva posición objetivo
+                        </label>
+                        <select
+                          value={targetPos}
+                          onChange={(e) => setTargetPos(e.target.value)}
+                          className="w-full min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3 text-sm text-white"
+                        >
+                          {positions.map((pos) => (
+                            <option key={pos} value={pos} className="bg-[#111117]">
+                              {pos}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveAction('menu')}
+                        className="min-h-[40px] px-4 rounded-full border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Volver
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAssignTraining(
+                            selectedPlayer.id,
+                            trainingFocus,
+                            trainingFocus === 'CAMBIO_POSICION' ? targetPos : undefined
+                          );
+                          setSelectedPlayerId(null);
+                        }}
+                        className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                      >
+                        Asignar plan
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeAction === 'dorsal' && (
+                  <div className="space-y-4">
+                    <p className="text-xs text-zinc-400">
+                      Elige un número disponible (1 al 99) que no pertenezca a otro compañero.
+                    </p>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      value={dorsalInput}
+                      onChange={(e) => setDorsalInput(Number(e.target.value))}
+                      className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-4 text-sm font-mono text-white"
+                    />
+                    {dorsalInput !== selectedPlayer.dorsal && usedDorsals.has(dorsalInput) && (
+                      <p className="text-xs text-rose-400">
+                        El dorsal #{dorsalInput} ya está asignado a otro jugador del plantel.
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveAction('menu')}
+                        className="min-h-[40px] px-4 rounded-full border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Volver
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          dorsalInput < 1 ||
+                          dorsalInput > 99 ||
+                          (dorsalInput !== selectedPlayer.dorsal && usedDorsals.has(dorsalInput))
+                        }
+                        onClick={() => {
+                          onChangeDorsal(selectedPlayer.id, dorsalInput);
+                          setSelectedPlayerId(null);
+                        }}
+                        className="min-h-[40px] px-5 rounded-full bg-white disabled:opacity-40 text-[#050507] text-xs font-medium cursor-pointer"
+                      >
+                        Guardar dorsal
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeAction === 'renew' && (
+                  <div className="space-y-4">
+                    <div className="max-h-48 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
+                      {negLog.map((entry, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex ${entry.from === 'DT' ? 'justify-end' : 'justify-start'}`}
+                        >
+                          <div
+                            className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                              entry.from === 'DT'
+                                ? 'bg-[#707ef9] text-white'
+                                : 'bg-[#14141c] text-zinc-200 border border-white/[0.08]'
+                            }`}
+                          >
+                            {entry.text}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {negDone === 'none' ? (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-3.5 py-2.5">
+                          <div>
+                            <p className="text-[11px] text-zinc-400">Salario ofrecido</p>
+                            <p className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
+                              {formatClp(offerSalary)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
+                              className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOfferSalary((s) => s + 5_000)}
+                              className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
+                            (r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                onClick={() => setOfferRole(r)}
+                                className={`min-h-[38px] rounded-full text-xs border cursor-pointer ${
+                                  offerRole === r
+                                    ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
+                                    : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                                }`}
+                              >
+                                {r}
+                              </button>
+                            )
+                          )}
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction('menu')}
+                            className="min-h-[40px] px-4 rounded-full border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                          >
+                            Cancelar
                           </button>
                           <button
                             type="button"
-                            onClick={() => setOfferSalary((s) => s + 5_000)}
-                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                            onClick={handleSubmitRenewalOffer}
+                            className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            Enviar oferta
                           </button>
                         </div>
                       </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
-                          (r) => (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => setOfferRole(r)}
-                              className={`min-h-[38px] rounded-lg text-xs border cursor-pointer ${
-                                offerRole === r
-                                  ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
-                                  : 'bg-[#111117] border-white/[0.08] text-zinc-400'
-                              }`}
-                            >
-                              {r}
-                            </button>
-                          )
-                        )}
-                      </div>
-
-                      <div className="flex justify-end gap-2 pt-1">
+                    ) : (
+                      <div className="flex justify-end">
                         <button
                           type="button"
-                          onClick={() => setActiveAction('menu')}
-                          className="min-h-[40px] px-4 rounded-xl border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                          onClick={() => setSelectedPlayerId(null)}
+                          className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
                         >
-                          Cancelar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSubmitRenewalOffer}
-                          className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
-                        >
-                          Enviar oferta
+                          Cerrar
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPlayerId(null)}
-                        className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
-                      >
-                        Cerrar
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </ModalBackdrop>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
