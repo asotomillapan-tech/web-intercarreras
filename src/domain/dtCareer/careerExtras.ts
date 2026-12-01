@@ -562,7 +562,15 @@ export function applyPostMatchPressReply(
   );
   const ownScore = isHome ? match.homeScore : match.awayScore;
   const oppScore = isHome ? match.awayScore : match.homeScore;
-  const won = ownScore > oppScore;
+  const penWinner = match.penaltyShootout?.winnerSide;
+  const won =
+    ownScore > oppScore ||
+    (ownScore === oppScore &&
+      Boolean(penWinner) &&
+      ((isHome && penWinner === 'home') || (!isHome && penWinner === 'away')));
+  const scoreSummary = match.penaltyShootout
+    ? `${ownScore}-${oppScore} (${isHome ? match.penaltyShootout.homeScore : match.penaltyShootout.awayScore}-${isHome ? match.penaltyShootout.awayScore : match.penaltyShootout.homeScore} pen.)`
+    : `${ownScore}-${oppScore}`;
 
   let moraleDelta = 0;
   let fanDelta = 0;
@@ -578,7 +586,7 @@ export function applyPostMatchPressReply(
     quote = won
       ? `"Contento por el triunfo ante ${rival?.sigla ?? 'el rival'}, pero con los pies en la tierra: todavía tenemos detalles tácticos que pulir en los entrenamientos."`
       : `"Asumo toda la responsabilidad. No estuvimos finos hoy y debemos trabajar el doble esta semana para darle la vuelta."`;
-    headline = `${state.manager.name} tras el ${ownScore}-${oppScore}: autocrítica y mesura en ${userClub.sigla}`;
+    headline = `${state.manager.name} tras el ${scoreSummary}: autocrítica y mesura en ${userClub.sigla}`;
   } else if (tone === 'confident') {
     moraleDelta = won ? 7 : -3;
     fanDelta = won ? 5 : -4;

@@ -284,13 +284,46 @@ export type DtCompetitionType =
   | 'FINAL_FOUR'
   | 'DESPEDIDA';
 
+export type PenaltyDirection = 'LEFT' | 'CENTER' | 'RIGHT';
+
+export interface DtPenaltyKickRecord {
+  round: number; // 1-based (1..5 regular, 6+ sudden death)
+  side: 'home' | 'away';
+  takerId: string;
+  takerName: string;
+  takerDorsal: number;
+  keeperName: string;
+  aim: PenaltyDirection;
+  keeperDive: PenaltyDirection;
+  outcome: 'GOAL' | 'SAVED' | 'POST';
+  scored: boolean;
+}
+
+export interface DtPenaltyShootoutSummary {
+  homeScore: number;
+  awayScore: number;
+  winnerSide: 'home' | 'away';
+  kicks: DtPenaltyKickRecord[];
+  suddenDeath: boolean;
+}
+
 export interface DtMatchHighlight {
   minute: number;
   period: number;
   teamId: string;
   playerId?: string;
   playerName: string;
-  type: 'SCORE' | 'ASSIST' | 'SAVE' | 'BLOCK' | 'TRIPLE' | 'ACE' | 'CARD' | 'INJURY' | 'SUB';
+  type:
+    | 'SCORE'
+    | 'ASSIST'
+    | 'SAVE'
+    | 'BLOCK'
+    | 'TRIPLE'
+    | 'ACE'
+    | 'CARD'
+    | 'INJURY'
+    | 'SUB'
+    | 'PENALTY';
   points: number;
   text: string;
 }
@@ -311,6 +344,7 @@ export interface DtMatch {
   played: boolean;
   homeScore: number;
   awayScore: number;
+  penaltyShootout?: DtPenaltyShootoutSummary;
   periodScores: Array<{ home: number; away: number }>;
   attendance: number;
   highlights: DtMatchHighlight[];

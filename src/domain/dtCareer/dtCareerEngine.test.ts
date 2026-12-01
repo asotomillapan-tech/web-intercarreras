@@ -18,6 +18,7 @@ import {
   formatCareerDateSpanish,
   generateIncomingTransferOffer,
   generateTieredLeagueFixtures,
+  getMatchWinnerId,
   prepareFarewellMatch,
   registerTransferDeal,
   simulateUntilDate,
@@ -33,9 +34,13 @@ import {
   applyHalftimeTalk,
   createLiveMatchSim,
   finishLiveMatchInstantly,
+  finishPenaltyShootoutInstantly,
+  isKnockoutMatch,
+  isShootoutMathematicallyOver,
   quickSimMatch,
   resumeNextPeriod,
   stepLiveMatchSim,
+  takePenaltyKick,
 } from './matchSimEngine';
 import {
   applyPostMatchPressReply,
@@ -651,5 +656,128 @@ describe('DT Career Domain Engine', () => {
     assert.ok(awards.topScorer, 'Season Awards must include Top Scorer');
     assert.equal(awards.toty.length, 7, 'F7 TOTY must have 7 starting slots');
     assert.equal(career.awardsHistory?.length, 1, 'Awards history must store completed season Gala');
+  });
+
+  it('enforces IFAB 5-kick & sudden-death penalty shootout rules and resolves tied Playoffs without draws', () => {
+    // 1. Knockout classification
+    assert.equal(isKnockoutMatch({ competition: 'PLAYOFFS' }), true);
+    assert.equal(isKnockoutMatch({ competition: 'FINAL_FOUR' }), true);
+    assert.equal(isKnockoutMatch({ competition: 'COPA_FACULTAD' }), true);
+    assert.equal(isKnockoutMatch({ competition: 'LIGA' }), false);
+    assert.equal(isKnockoutMatch({ competition: 'LIGUILLA' }), false);
+
+    // 2. Mathematical clinch & sudden death checks
+    assert.equal(isShootoutMathematicallyOver(3, 0, 3, 3), 'home'); // 3-0 after 3 each -> clinched
+    assert.equal(isShootoutMathematicallyOver(2, 0, 2, 2), null); // 3 kicks left for away -> alive
+    assert.equal(isShootoutMathematicallyOver(4, 4, 5, 5), null); // tied after 5 -> sudden death
+    assert.equal(isShootoutMathematicallyOver(5, 4, 6, 5), null); // away still gets round 6 kick
+    assert.equal(isShootoutMathematicallyOver(5, 4, 6, 6), 'home'); // round 6 finished -> home wins
+    assert.equal(isShootoutMathematicallyOver(4, 5, 6, 6), 'away'); // away wins sudden death
+
+    // 3. Live tied Playoff Final transitions to PENALTY_SHOOTOUT -> awards winner & trophy
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Diego Valdés',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const homeClub = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const awayClub = career.clubs.find((c) => c.id === 't-d1-1')!;
+    const playoffFinal = {
+      id: 'po-final-test-1',
+      seasonYear: 2027,
+      dateISO: career.currentDateISO,
+      time: '18:00',
+      competition: 'PLAYOFFS' as const,
+      roundLabel: 'Final Playoffs 1ª División',
+      divisionLevel: 1 as const,
+      bracketRound: 'FINAL' as const,
+      homeClubId: homeClub.id,
+      awayClubId: awayClub.id,
+      played: false,
+      homeScore: 0,
+      awayScore: 0,
+      periodScores: [],
+      attendance: 420,
+      highlights: [],
+      isUserMatch: true,
+    };
+    career = { ...career, matches: [playoffFinal, ...career.matches] };
+
+    const homeStarters = career.players.filter((p) => p.teamId === homeClub.id).slice(0, 7);
+    const awayStarters = career.players.filter((p) => p.teamId === awayClub.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: playoffFinal,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 10,
+    });
+    assert.equal(sim.allowDraw, false, 'Playoff match must forbid draws automatically');
+
+    // Force end of 2nd half at 1-1 draw -> must enter PENALTY_SHOOTOUT
+    sim = {
+      ...sim,
+      period: 2,
+      elapsedInPeriod: 9.9,
+      homeScore: 1,
+      awayScore: 1,
+      periodScores: [
+        { home: 1, away: 0 },
+        { home: 0, away: 1 },
+      ],
+    };
+    sim = stepLiveMatchSim(sim, 0.5, homeClub, awayClub, () => 0.99, true);
+    assert.equal(sim.status, 'PENALTY_SHOOTOUT', 'Tied F7 playoff must enter PENALTY_SHOOTOUT');
+    assert.ok(sim.penaltyShootout, 'Penalty shootout state must be initialized');
+
+    // Take an interactive kick with user directional choice, then finish shootout
+    sim = takePenaltyKick(sim, homeClub, awayClub, { aim: 'LEFT', keeperDive: 'RIGHT' }, () => 0.5);
+    assert.equal(sim.penaltyShootout!.kicks.length, 1);
+    assert.equal(sim.penaltyShootout!.kicks[0].scored, true);
+    assert.equal(sim.penaltyShootout!.homeScore, 1);
+
+    sim = finishPenaltyShootoutInstantly(sim, homeClub, awayClub, () => 0.42);
+    assert.equal(sim.status, 'FINISHED');
+    assert.ok(sim.penaltyShootout!.winnerSide === 'home' || sim.penaltyShootout!.winnerSide === 'away');
+    assert.notEqual(sim.penaltyShootout!.homeScore, sim.penaltyShootout!.awayScore);
+
+    // Apply result -> verify Match persists penaltyShootout & getMatchWinnerId honors away wins too
+    career = applyMatchResultToState(career, playoffFinal.id, sim);
+    const savedMatch = career.matches.find((m) => m.id === playoffFinal.id)!;
+    assert.ok(savedMatch.penaltyShootout, 'Saved playoff match must retain penaltyShootout summary');
+    const expectedWinnerId =
+      savedMatch.penaltyShootout!.winnerSide === 'home' ? homeClub.id : awayClub.id;
+    assert.equal(getMatchWinnerId(savedMatch), expectedWinnerId);
+    if (savedMatch.penaltyShootout!.winnerSide === 'home') {
+      assert.ok(
+        career.manager.titles.some((t) => t.title.includes('Campeón Intercarreras')),
+        'Winning Playoff Final on penalties must award the championship trophy'
+      );
+    }
+
+    // 4. Full season simulation: ZERO knockout matches can finish unresolved in a draw
+    const fullSeason = simulateUntilDate(career, '2027-11-28');
+    const playedKnockouts = fullSeason.matches.filter(
+      (m) => m.played && isKnockoutMatch(m)
+    );
+    assert.ok(playedKnockouts.length > 0, 'Season must include played knockout matches');
+    for (const km of playedKnockouts) {
+      const hasClearWinner = km.homeScore !== km.awayScore || Boolean(km.penaltyShootout?.winnerSide);
+      assert.ok(
+        hasClearWinner,
+        `Knockout match ${km.id} (${km.competition}) ended in an unresolved tie ${km.homeScore}-${km.awayScore}`
+      );
+    }
   });
 });

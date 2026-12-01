@@ -34,6 +34,7 @@ import {
   computeLiguillaStandings,
   computeStandings,
   formatCareerDateSpanish,
+  getMatchWinnerId,
 } from '../../domain/dtCareer/seasonEngine';
 import {
   computeSeasonAwards,
@@ -118,11 +119,7 @@ export function DtManagementTab({
   const finalMatch = finalMatches[0];
   const divisionChampion =
     finalMatch && finalMatch.played
-      ? clubMap.get(
-          finalMatch.homeScore >= finalMatch.awayScore
-            ? finalMatch.homeClubId
-            : finalMatch.awayClubId
-        ) ?? null
+      ? clubMap.get(getMatchWinnerId(finalMatch)) ?? null
       : null;
 
   // Liguilla & Copa Facultad
@@ -163,10 +160,12 @@ export function DtManagementTab({
     const home = clubMap.get(m.homeClubId);
     const away = clubMap.get(m.awayClubId);
     if (!home || !away) return null;
-    const homeWon = m.played && m.homeScore >= m.awayScore;
-    const awayWon = m.played && m.awayScore > m.homeScore;
+    const winnerId = m.played ? getMatchWinnerId(m) : null;
+    const homeWon = m.played && winnerId === m.homeClubId;
+    const awayWon = m.played && winnerId === m.awayClubId;
     const involvesUser =
       m.homeClubId === userClub.id || m.awayClubId === userClub.id;
+    const pen = m.penaltyShootout;
 
     return (
       <div
@@ -177,10 +176,10 @@ export function DtManagementTab({
             : 'bg-[#111117] border-white/[0.08]'
         }`}
       >
-        <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+        <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 gap-2">
           <span className="truncate">{m.roundLabel || labelFallback}</span>
           <span className="shrink-0 tabular-nums">
-            {m.played ? 'Final' : m.dateISO.slice(5)}
+            {m.played ? (pen ? `Pen. ${pen.homeScore}-${pen.awayScore}` : 'Final') : m.dateISO.slice(5)}
           </span>
         </div>
 
@@ -204,7 +203,16 @@ export function DtManagementTab({
                 homeWon ? 'text-emerald-400' : 'text-zinc-400'
               }`}
             >
-              {m.played ? m.homeScore : '–'}
+              {m.played ? (
+                <>
+                  {m.homeScore}
+                  {pen && (
+                    <span className="text-[10px] text-[#a5b0ff] ml-1">({pen.homeScore})</span>
+                  )}
+                </>
+              ) : (
+                '–'
+              )}
             </span>
           </div>
 
@@ -227,7 +235,16 @@ export function DtManagementTab({
                 awayWon ? 'text-emerald-400' : 'text-zinc-400'
               }`}
             >
-              {m.played ? m.awayScore : '–'}
+              {m.played ? (
+                <>
+                  {m.awayScore}
+                  {pen && (
+                    <span className="text-[10px] text-[#a5b0ff] ml-1">({pen.awayScore})</span>
+                  )}
+                </>
+              ) : (
+                '–'
+              )}
             </span>
           </div>
         </div>
@@ -843,7 +860,9 @@ export function DtManagementTab({
                                 {m.homeScore} — {m.awayScore}
                               </p>
                               <p className="text-[10px] font-mono text-zinc-500">
-                                {m.dateISO.slice(5)}
+                                {m.penaltyShootout
+                                  ? `(${m.penaltyShootout.homeScore}-${m.penaltyShootout.awayScore} pen.)`
+                                  : m.dateISO.slice(5)}
                               </p>
                             </div>
                             <div className="flex items-center gap-2 min-w-0 justify-end">
@@ -1113,7 +1132,11 @@ export function DtManagementTab({
                             <div className="flex items-center justify-between text-xs gap-2">
                               <span className="text-zinc-200 truncate">{h.sigla}</span>
                               <span className="font-mono font-semibold text-white tabular-nums">
-                                {m.played ? `${m.homeScore} — ${m.awayScore}` : 'VS'}
+                                {m.played
+                                  ? m.penaltyShootout
+                                    ? `${m.homeScore} — ${m.awayScore} (${m.penaltyShootout.homeScore}-${m.penaltyShootout.awayScore} pen.)`
+                                    : `${m.homeScore} — ${m.awayScore}`
+                                  : 'VS'}
                               </span>
                               <span className="text-zinc-200 truncate">{a.sigla}</span>
                             </div>

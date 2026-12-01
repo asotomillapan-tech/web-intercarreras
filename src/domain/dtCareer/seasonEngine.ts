@@ -597,8 +597,14 @@ export function computeLiguillaStandings(
     });
 }
 
-function getMatchWinnerId(m: DtMatch): string {
-  return m.homeScore >= m.awayScore ? m.homeClubId : m.awayClubId;
+export function getMatchWinnerId(m: DtMatch): string {
+  if (m.homeScore !== m.awayScore) {
+    return m.homeScore > m.awayScore ? m.homeClubId : m.awayClubId;
+  }
+  if (m.penaltyShootout?.winnerSide) {
+    return m.penaltyShootout.winnerSide === 'home' ? m.homeClubId : m.awayClubId;
+  }
+  return m.homeClubId;
 }
 
 /**
@@ -1298,6 +1304,15 @@ export function applyMatchResultToState(
     played: true,
     homeScore: simResult.homeScore,
     awayScore: simResult.awayScore,
+    penaltyShootout: simResult.penaltyShootout?.winnerSide
+      ? {
+          homeScore: simResult.penaltyShootout.homeScore,
+          awayScore: simResult.penaltyShootout.awayScore,
+          winnerSide: simResult.penaltyShootout.winnerSide,
+          kicks: simResult.penaltyShootout.kicks,
+          suddenDeath: simResult.penaltyShootout.suddenDeath,
+        }
+      : undefined,
     periodScores: simResult.periodScores,
     highlights: simResult.highlights,
     mvpPlayerName: bestEntity?.name,
@@ -1335,8 +1350,13 @@ export function applyMatchResultToState(
     const isHome = match.homeClubId === state.userClubId;
     const own = isHome ? updatedMatch.homeScore : updatedMatch.awayScore;
     const opp = isHome ? updatedMatch.awayScore : updatedMatch.homeScore;
-    const won = own > opp;
-    const draw = own === opp;
+    const penWinnerSide = updatedMatch.penaltyShootout?.winnerSide;
+    const won =
+      own > opp ||
+      (own === opp &&
+        Boolean(penWinnerSide) &&
+        ((isHome && penWinnerSide === 'home') || (!isHome && penWinnerSide === 'away')));
+    const draw = own === opp && !penWinnerSide;
 
     nextManager = {
       ...nextManager,

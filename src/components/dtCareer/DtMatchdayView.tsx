@@ -25,14 +25,18 @@ import {
   type DtKitPattern,
   type DtMatch,
   type DtPlayer,
+  type PenaltyDirection,
 } from '../../domain/dtCareer/types';
 import {
   applyHalftimeTalk,
   applyLiveSubstitution,
   createLiveMatchSim,
   finishLiveMatchInstantly,
+  finishPenaltyShootoutInstantly,
+  isKnockoutMatch,
   resumeNextPeriod,
   stepLiveMatchSim,
+  takePenaltyKick,
   type HalftimeTalkType,
   type LiveMatchSimState,
   type SimEntity,
@@ -51,6 +55,7 @@ import type { PressTone } from '../../domain/dtCareer/careerExtras';
 import { formatCareerDateSpanish } from '../../domain/dtCareer/seasonEngine';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, ModalBackdrop, SectionKicker } from '../MotionPrimitives';
+import { DtPenaltyShootoutPanel } from './DtPenaltyShootoutPanel';
 
 interface DtMatchdayViewProps {
   state: DtCareerState;
@@ -230,6 +235,7 @@ export function DtMatchdayView({
       homeStarters,
       awayStarters,
       periodDurationSeconds: state.settings.periodDurationSeconds,
+      allowDraw: !isKnockoutMatch(match),
     });
     prevAudioSnapRef.current = {
       totalScore: 0,
@@ -290,10 +296,29 @@ export function DtMatchdayView({
 
   const handleSimToEnd = () => {
     if (!sim) return;
-    const finished = finishLiveMatchInstantly(sim, homeClub, awayClub);
+    const finished = finishLiveMatchInstantly(sim, homeClub, awayClub, Math.random, true);
+    if (finished.status === 'PENALTY_SHOOTOUT') {
+      if (soundOn) playMatchWhistle('double');
+      setSim(finished);
+      return;
+    }
     if (soundOn) playMatchWhistle('long');
     setSim(finished);
     setStage('post');
+  };
+
+  const handlePenaltyKick = (choice: { aim?: PenaltyDirection; keeperDive?: PenaltyDirection }) => {
+    setSim((prev) => {
+      if (!prev || prev.status !== 'PENALTY_SHOOTOUT') return prev;
+      return takePenaltyKick(prev, homeClub, awayClub, choice);
+    });
+  };
+
+  const handleSimRemainingPenalties = () => {
+    setSim((prev) => {
+      if (!prev || prev.status !== 'PENALTY_SHOOTOUT') return prev;
+      return finishPenaltyShootoutInstantly(prev, homeClub, awayClub);
+    });
   };
 
   const handleContinueNextPeriod = () => {
@@ -722,6 +747,24 @@ export function DtMatchdayView({
               </div>
             )}
 
+            {isKnockoutMatch(match) && (
+              <div className="rounded-2xl bg-[#707ef9]/10 border border-[#707ef9]/35 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-[#c8ceff] font-medium">
+                  <Trophy className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                  <span>
+                    {meta.sportType === 'futbol7'
+                      ? 'Eliminación directa · Definición por penales en caso de empate'
+                      : meta.sportType === 'voleibol'
+                        ? 'Eliminación directa · Al mejor de 3 sets'
+                        : 'Eliminación directa · Prórroga en caso de empate'}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono uppercase text-[#a5b0ff] shrink-0">
+                  SIN EMPATE
+                </span>
+              </div>
+            )}
+
             {/* Match Metadata + Non-Clashing Kit Preview */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center gap-3">
@@ -858,6 +901,22 @@ export function DtMatchdayView({
               </div>
             </div>
 
+            {sim.penaltyShootout?.winnerSide && (
+              <div className="rounded-2xl bg-[#707ef9]/14 border border-[#707ef9]/40 px-4 py-3 inline-flex flex-col items-center gap-1 mx-auto">
+                <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#c8ceff]">
+                  Definición por Penales{sim.penaltyShootout.suddenDeath ? ' · Muerte súbita' : ''}
+                </p>
+                <p className="text-lg font-mono font-semibold text-white tabular-nums">
+                  {homeClub.sigla} {sim.penaltyShootout.homeScore} — {sim.penaltyShootout.awayScore}{' '}
+                  {awayClub.sigla}
+                </p>
+                <p className="text-xs text-emerald-300">
+                  Avanza{' '}
+                  {sim.penaltyShootout.winnerSide === 'home' ? homeClub.nombre : awayClub.nombre}
+                </p>
+              </div>
+            )}
+
             {sim.periodScores.length > 0 && (
               <div className="flex items-center justify-center gap-3 text-xs font-mono text-zinc-400 tabular-nums">
                 {sim.periodScores.map((ps, idx) => (
@@ -980,8 +1039,27 @@ export function DtMatchdayView({
     );
   }
 
-  // STAGE 2: LIVE 2D VISUAL MATCH SIMULATOR
+  // STAGE 2: LIVE 2D VISUAL MATCH SIMULATOR (OR PENALTY SHOOTOUT)
   if (!sim) return null;
+
+  if (sim.status === 'PENALTY_SHOOTOUT' || (stage === 'live' && sim.penaltyShootout?.finished)) {
+    return (
+      <DtPenaltyShootoutPanel
+        sim={sim}
+        homeClub={homeClub}
+        awayClub={awayClub}
+        homeColor={resolvedKits.homeColor}
+        awayColor={resolvedKits.awayColor}
+        userSide={userSide}
+        roundLabel={match.roundLabel}
+        soundOn={soundOn}
+        onTakeKick={handlePenaltyKick}
+        onSimulateRest={handleSimRemainingPenalties}
+        onProceedToPost={() => setStage('post')}
+      />
+    );
+  }
+
   const homeEntities = sim.entities.filter((e) => e.side === 'home');
   const awayEntities = sim.entities.filter((e) => e.side === 'away');
   const currentStartersForModal = userFullSquad.filter((p) =>

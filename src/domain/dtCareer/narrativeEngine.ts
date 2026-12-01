@@ -451,33 +451,53 @@ export function buildPostMatchNews(
   away: DtClub,
   userClubId: string
 ): DtNewsPost[] {
+  const pen = match.penaltyShootout;
+  const winnerSide: 'home' | 'away' | null =
+    match.homeScore > match.awayScore
+      ? 'home'
+      : match.awayScore > match.homeScore
+        ? 'away'
+        : pen?.winnerSide ?? null;
+  const draw = winnerSide === null;
+  const winner = winnerSide === 'away' ? away : home;
+  const loser = winnerSide === 'away' ? home : away;
   const userWon =
-    (match.homeClubId === userClubId && match.homeScore > match.awayScore) ||
-    (match.awayClubId === userClubId && match.awayScore > match.homeScore);
-  const draw = match.homeScore === match.awayScore;
-  const winner = match.homeScore >= match.awayScore ? home : away;
-  const loser = match.homeScore >= match.awayScore ? away : home;
-  const scoreLabel = `${match.homeScore} - ${match.awayScore}`;
+    (winnerSide === 'home' && match.homeClubId === userClubId) ||
+    (winnerSide === 'away' && match.awayClubId === userClubId);
+  const penTag = pen ? ` (${pen.homeScore}-${pen.awayScore} pen.)` : '';
+  const scoreLabel = `${match.homeScore} - ${match.awayScore}${penTag}`;
 
-  const headline = draw
-    ? `Reparto de puntos: ${home.sigla} ${match.homeScore}-${match.awayScore} ${away.sigla}`
-    : `${winner.nombre} se impone ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`;
+  const headline = pen
+    ? `¡INFARTO EN PENALES! ${winner.nombre} supera a ${loser.sigla} ${match.homeScore}-${match.awayScore} (${pen.homeScore}-${pen.awayScore} pen.)`
+    : draw
+      ? `Reparto de puntos: ${home.sigla} ${match.homeScore}-${match.awayScore} ${away.sigla}`
+      : `${winner.nombre} se impone ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`;
 
-  const formalBody = draw
-    ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes en las galerías de la UFRO, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
-    : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura del compromiso.` : ''}`;
+  const formalBody = pen
+    ? `Dramática definición desde los doce pasos en ${match.roundLabel} ante ${match.attendance} personas en la UFRO. Tras igualar ${match.homeScore}-${match.awayScore} en el tiempo reglamentario, ${winner.nombre} mantuvo la calma en la tanda (${pen.homeScore}-${pen.awayScore}${pen.suddenDeath ? ' en muerte súbita' : ''}) para avanzar de fase.`
+    : draw
+      ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes en las galerías de la UFRO, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
+      : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura del compromiso.` : ''}`;
 
   const igBody = draw
     ? `¡Final del partido en la UFRO! Empate ${scoreLabel} ante ${home.id === userClubId ? away.nombre : home.nombre} en un duelo sumamente parejo. Gracias a las ${match.attendance} personas que acompañaron. #Intercarreras2027`
     : userWon
-      ? `¡TRIUNFAZO DE ${winner.sigla.toUpperCase()}! 🔥 Victoria ${scoreLabel} en ${match.roundLabel}. Gran entrega del plantel${match.mvpPlayerName ? ` con ${match.mvpPlayerName} desatado` : ''} y fiesta total con la hinchada. #VamosUFRO`
-      : `Final en cancha (${scoreLabel}). No se nos dio hoy frente a ${winner.nombre}, pero levantamos cabeza de inmediato pensando en la próxima fecha. ¡Gracias por el aguante! #Intercarreras`;
+      ? pen
+        ? `¡CLASIFICAMOS EN PENALES! 🧤🔥 Empatamos ${match.homeScore}-${match.awayScore} y lo ganamos ${pen.homeScore}-${pen.awayScore} desde el punto penal en ${match.roundLabel}. ¡Locura total en la UFRO! #VamosUFRO`
+        : `¡TRIUNFAZO DE ${winner.sigla.toUpperCase()}! 🔥 Victoria ${scoreLabel} en ${match.roundLabel}. Gran entrega del plantel${match.mvpPlayerName ? ` con ${match.mvpPlayerName} desatado` : ''} y fiesta total con la hinchada. #VamosUFRO`
+      : pen
+        ? `Final cruel desde los penales (${scoreLabel}) frente a ${winner.nombre}. Dejamos todo en cancha y agradecemos a la barra por alentar hasta el último disparo. #Intercarreras`
+        : `Final en cancha (${scoreLabel}). No se nos dio hoy frente a ${winner.nombre}, pero levantamos cabeza de inmediato pensando en la próxima fecha. ¡Gracias por el aguante! #Intercarreras`;
 
   const informalBody = userWon
-    ? `"LOCURA TOTAL en la cancha 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica${match.mvpPlayerName ? ` y ${match.mvpPlayerName} jugó desnudo` : ''}. ¡Se ilusiona la carrera entera!"`
+    ? pen
+      ? `"NO APTO PARA CARDÍACOS 😱🔥 Qué definición por penales de ${winner.sigla}, la galería se vino abajo en el último remate. ¡A seguir soñando!"`
+      : `"LOCURA TOTAL en la cancha 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica${match.mvpPlayerName ? ` y ${match.mvpPlayerName} jugó desnudo` : ''}. ¡Se ilusiona la carrera entera!"`
     : draw
       ? `"Partido durísimo hoy entre ${home.sigla} y ${away.sigla}, estuvo para cualquiera en el cierre 😅. Cada punto va a valer oro cuando se cierre la tabla."`
-      : `"Duro tropiezo hoy para ${loser.sigla}... la barra salió pidiendo más garra y cambios antes para la próxima fecha. Igual queda torneo para dar vuelta esto."`;
+      : pen
+        ? `"Qué manera más dura de quedar fuera en penales para ${loser.sigla} 😭. Igual dejaron el alma en la cancha."`
+        : `"Duro tropiezo hoy para ${loser.sigla}... la barra salió pidiendo más garra y cambios antes para la próxima fecha. Igual queda torneo para dar vuelta esto."`;
 
   const baseComments: DtNewsComment[] = userWon
     ? [
