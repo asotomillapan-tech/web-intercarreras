@@ -1,4 +1,4 @@
-import type { Match, Player, Team } from '../../types/tournament';
+import type { DisciplineId, Match, Player, Team } from '../../types/tournament';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type ClubExpectations,
@@ -7,6 +7,7 @@ import {
   type DtChatThread,
   type DtClub,
   type DtDisciplineGroup,
+  type DtDivisionMovement,
   type DtJobOffer,
   type DtManagerProfile,
   type DtMatch,
@@ -21,12 +22,15 @@ import {
 import {
   buildDefaultTactics,
   buildDisciplineUniverse,
+  formatClp,
   generateFreshmanPlayer,
   getCareerYearsTotal,
   getClubAverageOvr,
+  getDivisionLabel,
   validateSquadAddition,
 } from './clubValuation';
 import {
+  buildDailyCampusPulsePost,
   buildInitialNewsFeed,
   buildInitialThreads,
   buildPostMatchNews,
@@ -90,11 +94,20 @@ export function formatCareerDateSpanish(iso: string): string {
   return `${dayName}, ${dayNum} DE ${monthName}`;
 }
 
+function disciplineIdForDivision(
+  group: DtDisciplineGroup,
+  divisionLevel: 1 | 2 | 3
+): DisciplineId {
+  if (group === 'f7-h') {
+    return divisionLevel === 1 ? 'f7-h-1' : divisionLevel === 2 ? 'f7-h-2' : 'f7-h-3';
+  }
+  return DT_DISCIPLINE_GROUP_MAP[group].disciplineIds[0];
+}
+
 /**
  * Generates a balanced Tiered Swiss-style league schedule:
- * Splits clubs into 3 tiers by strength and guarantees every club plays
- * 6 matches (2 vs Tier 1, 2 vs Tier 2, 2 vs Tier 3) in Semester 1 (Mar–Jul).
- * For Básquetbol 3x3 Damas, builds a clean round-robin league phase.
+ * Splits clubs into 3 tiers by strength and guarantees every club in ALL divisions
+ * plays 6 matches (2 vs Tier 1, 2 vs Tier 2, 2 vs Tier 3) in Semester 1 (Mar–Jul).
  */
 export function generateTieredLeagueFixtures(params: {
   clubs: DtClub[];
@@ -123,11 +136,7 @@ export function generateTieredLeagueFixtures(params: {
     if (divClubs.length < 2) continue;
 
     if (disciplineGroup === 'basquet-3x3-m') {
-      // Round-robin (up to 6 rounds)
       const list = [...divClubs];
-      if (list.length % 2 !== 0) {
-        // bye handled by skipping self
-      }
       const rounds = Math.min(6, Math.max(3, list.length - 1));
       const n = list.length;
       const padded = n % 2 === 0 ? list : [...list, null];
@@ -160,14 +169,12 @@ export function generateTieredLeagueFixtures(params: {
             isUserMatch: home.id === userClubId || away.id === userClubId,
           });
         }
-        // Rotate all except index 0
         const last = padded.pop()!;
         padded.splice(1, 0, last);
       }
       continue;
     }
 
-    // Partition into 3 tiers (Tier 1 top third, Tier 2 mid third, Tier 3 bottom third)
     const n = divClubs.length;
     const t1End = Math.max(1, Math.ceil(n / 3));
     const t2End = Math.max(t1End + 1, Math.ceil((2 * n) / 3));
@@ -176,7 +183,6 @@ export function generateTieredLeagueFixtures(params: {
       tierOf.set(c.id, idx < t1End ? 1 : idx < t2End ? 2 : 3);
     });
 
-    // Track per-club opponents & tier counts to ensure 2x T1, 2x T2, 2x T3 (=6 matches)
     const playedPairs = new Set<string>();
     const tierCount = new Map<string, Record<1 | 2 | 3, number>>();
     const totalCount = new Map<string, number>();
@@ -191,13 +197,11 @@ export function generateTieredLeagueFixtures(params: {
       const dateISO = baseDates[r];
       const usedThisRound = new Set<string>();
       const roundOrder = [...divClubs].sort((a, b) => {
-        // Prioritize user club first so user always gets clean 2xT1, 2xT2, 2xT3
         if (a.id === userClubId) return -1;
         if (b.id === userClubId) return 1;
         return (totalCount.get(a.id) ?? 0) - (totalCount.get(b.id) ?? 0);
       });
 
-      // Desired opponent tier for this round rotates across tiers: [1, 2, 3, 1, 2, 3]
       const preferredTier = ((r % 3) + 1) as 1 | 2 | 3;
 
       for (let i = 0; i < roundOrder.length; i += 1) {
@@ -208,7 +212,6 @@ export function generateTieredLeagueFixtures(params: {
         const aTiers = tierCount.get(clubA.id)!;
         const aOwnTier = tierOf.get(clubA.id)!;
 
-        // Find best available opponent prioritizing needed tier (<2) and not yet played
         const candidates = roundOrder.filter(
           (clubB) =>
             clubB.id !== clubA.id &&
@@ -279,7 +282,6 @@ export function generateCopaFacultadMatches(params: {
   );
   const pool = [userClub, ...sameFaculty.slice(0, 3)];
   if (pool.length < 2) {
-    // fallback: take closest club if faculty has only 1 team
     const fallback = clubs.find((c) => c.id !== userClub.id);
     if (fallback) pool.push(fallback);
   }
@@ -293,7 +295,9 @@ export function generateCopaFacultadMatches(params: {
       dateISO: semiDate,
       time: '18:00',
       competition: 'COPA_FACULTAD',
-      roundLabel: `Copa de Facultad · Semifinal`,
+      roundLabel: 'Copa de Facultad · Semifinal',
+      bracketRound: 'SEMIFINAL',
+      bracketSlot: 1,
       homeClubId: pool[0].id,
       awayClubId: pool[1].id,
       played: false,
@@ -312,7 +316,9 @@ export function generateCopaFacultadMatches(params: {
       dateISO: semiDate,
       time: '19:30',
       competition: 'COPA_FACULTAD',
-      roundLabel: `Copa de Facultad · Semifinal`,
+      roundLabel: 'Copa de Facultad · Semifinal',
+      bracketRound: 'SEMIFINAL',
+      bracketSlot: 2,
       homeClubId: pool[2].id,
       awayClubId: pool[3].id,
       played: false,
@@ -330,7 +336,7 @@ export function generateCopaFacultadMatches(params: {
 export function buildSeasonCalendarEvents(
   seasonYear: number,
   matches: DtMatch[],
-  userClubId: string,
+  _userClubId: string,
   clubs: DtClub[]
 ): DtCalendarEvent[] {
   const clubMap = new Map(clubs.map((c) => [c.id, c]));
@@ -401,7 +407,10 @@ export function buildSeasonCalendarEvents(
       id: `ev-m-${m.id}`,
       dateISO: m.dateISO,
       title: `${home?.sigla ?? 'LOC'} vs ${away?.sigla ?? 'VIS'} · ${m.roundLabel}`,
-      type: m.competition === 'COPA_FACULTAD' || m.competition === 'INTERFACULTAD' ? 'CUP' : 'MATCH',
+      type:
+        m.competition === 'COPA_FACULTAD' || m.competition === 'INTERFACULTAD'
+          ? 'CUP'
+          : 'MATCH',
       detail: `${home?.nombre ?? ''} vs ${away?.nombre ?? ''} (${m.time})`,
       matchId: m.id,
     });
@@ -492,6 +501,198 @@ export function computeStandings(
   });
 
   return rows;
+}
+
+export function computeLiguillaStandings(
+  clubs: DtClub[],
+  matches: DtMatch[],
+  group: '1-2' | '2-3'
+): DtStandingsRow[] {
+  const ligMatches = matches.filter(
+    (m) => m.competition === 'LIGUILLA' && m.liguillaGroup === group
+  );
+  const participantIds = new Set<string>();
+  for (const m of ligMatches) {
+    participantIds.add(m.homeClubId);
+    participantIds.add(m.awayClubId);
+  }
+  const clubMap = new Map(clubs.map((c) => [c.id, c]));
+  const map = new Map<string, DtStandingsRow>();
+  for (const id of participantIds) {
+    const c = clubMap.get(id);
+    if (!c) continue;
+    map.set(id, {
+      clubId: c.id,
+      clubName: c.nombre,
+      sigla: c.sigla,
+      divisionLevel: c.divisionLevel,
+      pj: 0,
+      pg: 0,
+      pe: 0,
+      pp: 0,
+      gf: 0,
+      gc: 0,
+      dg: 0,
+      pts: 0,
+      form: [],
+    });
+  }
+
+  for (const m of ligMatches.filter((x) => x.played)) {
+    const home = map.get(m.homeClubId);
+    const away = map.get(m.awayClubId);
+    if (!home || !away) continue;
+    home.pj += 1;
+    away.pj += 1;
+    home.gf += m.homeScore;
+    home.gc += m.awayScore;
+    away.gf += m.awayScore;
+    away.gc += m.homeScore;
+    if (m.homeScore > m.awayScore) {
+      home.pg += 1;
+      home.pts += 3;
+      home.form.push('G');
+      away.pp += 1;
+      away.form.push('P');
+    } else if (m.awayScore > m.homeScore) {
+      away.pg += 1;
+      away.pts += 3;
+      away.form.push('G');
+      home.pp += 1;
+      home.form.push('P');
+    } else {
+      home.pe += 1;
+      away.pe += 1;
+      home.pts += 1;
+      away.pts += 1;
+      home.form.push('E');
+      away.form.push('E');
+    }
+  }
+
+  return Array.from(map.values())
+    .map((r) => ({ ...r, dg: r.gf - r.gc, form: r.form.slice(-5) }))
+    .sort((a, b) => {
+      if (b.pts !== a.pts) return b.pts - a.pts;
+      if (b.dg !== a.dg) return b.dg - a.dg;
+      if (b.gf !== a.gf) return b.gf - a.gf;
+      return a.divisionLevel - b.divisionLevel;
+    });
+}
+
+function getMatchWinnerId(m: DtMatch): string {
+  return m.homeScore >= m.awayScore ? m.homeClubId : m.awayClubId;
+}
+
+/**
+ * Computes real promotions & relegations across ALL divisions in Fútbol 7 Varones
+ * (and champions per division for every discipline).
+ */
+export function computeDivisionMovements(
+  clubs: DtClub[],
+  matches: DtMatch[],
+  disciplineGroup: DtDisciplineGroup
+): {
+  movements: DtDivisionMovement[];
+  championsByDivision: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }>;
+} {
+  const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
+  const divisions: Array<1 | 2 | 3> = meta.hasDivisions ? [1, 2, 3] : [1];
+  const clubMap = new Map(clubs.map((c) => [c.id, c]));
+  const championsByDivision: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }> = [];
+  const championIdByDiv = new Map<1 | 2 | 3, string>();
+
+  for (const div of divisions) {
+    const finalMatch = matches.find(
+      (m) =>
+        m.played &&
+        (m.competition === 'PLAYOFFS' || m.competition === 'FINAL_FOUR') &&
+        (m.divisionLevel ?? 1) === div &&
+        m.bracketRound === 'FINAL'
+    );
+    const standings = computeStandings(clubs, matches, div);
+    const champId = finalMatch ? getMatchWinnerId(finalMatch) : standings[0]?.clubId;
+    if (champId) {
+      championIdByDiv.set(div, champId);
+      const c = clubMap.get(champId);
+      if (c) {
+        championsByDivision.push({ divisionLevel: div, clubName: c.nombre });
+      }
+    }
+  }
+
+  if (!meta.hasDivisions) {
+    return { movements: [], championsByDivision };
+  }
+
+  const movements: DtDivisionMovement[] = [];
+  const movedIds = new Set<string>();
+
+  const registerMove = (clubId: string, fromDiv: 1 | 2 | 3, toDiv: 1 | 2 | 3, reason: string) => {
+    if (movedIds.has(clubId)) return;
+    const c = clubMap.get(clubId);
+    if (!c) return;
+    movedIds.add(clubId);
+    movements.push({
+      clubId,
+      clubName: c.nombre,
+      fromDiv,
+      toDiv,
+      reason,
+    });
+  };
+
+  // Direct relegation & champion promotion between 1st & 2nd
+  const st1 = computeStandings(clubs, matches, 1);
+  const st2 = computeStandings(clubs, matches, 2);
+  const st3 = computeStandings(clubs, matches, 3);
+
+  const div1Last = st1[st1.length - 1];
+  const div2ChampId = championIdByDiv.get(2) ?? st2[0]?.clubId;
+  if (div1Last && div2ChampId) {
+    registerMove(div1Last.clubId, 1, 2, 'Descenso directo (último de Primera)');
+    registerMove(div2ChampId, 2, 1, 'Ascenso directo (Campeón de Segunda)');
+  }
+
+  // Direct relegation & champion promotion between 2nd & 3rd
+  const div2Last = [...st2].reverse().find((r) => !movedIds.has(r.clubId));
+  const div3ChampId = championIdByDiv.get(3) ?? st3[0]?.clubId;
+  if (div2Last && div3ChampId) {
+    registerMove(div2Last.clubId, 2, 3, 'Descenso directo (último de Segunda)');
+    registerMove(div3ChampId, 3, 2, 'Ascenso directo (Campeón de Tercera)');
+  }
+
+  // Liguilla 1-2 balanced swaps
+  const lig12 = computeLiguillaStandings(clubs, matches, '1-2').filter(
+    (r) => !movedIds.has(r.clubId)
+  );
+  if (lig12.length >= 2) {
+    const half = Math.ceil(lig12.length / 2);
+    const promotingFrom2 = lig12.slice(0, half).filter((r) => r.divisionLevel === 2);
+    const relegatingFrom1 = lig12.slice(half).filter((r) => r.divisionLevel === 1);
+    const swapCount = Math.min(promotingFrom2.length, relegatingFrom1.length);
+    for (let i = 0; i < swapCount; i += 1) {
+      registerMove(promotingFrom2[i].clubId, 2, 1, 'Ascenso por Liguilla 1ª/2ª');
+      registerMove(relegatingFrom1[i].clubId, 1, 2, 'Descenso por Liguilla 1ª/2ª');
+    }
+  }
+
+  // Liguilla 2-3 balanced swaps
+  const lig23 = computeLiguillaStandings(clubs, matches, '2-3').filter(
+    (r) => !movedIds.has(r.clubId)
+  );
+  if (lig23.length >= 2) {
+    const half = Math.ceil(lig23.length / 2);
+    const promotingFrom3 = lig23.slice(0, half).filter((r) => r.divisionLevel === 3);
+    const relegatingFrom2 = lig23.slice(half).filter((r) => r.divisionLevel === 2);
+    const swapCount = Math.min(promotingFrom3.length, relegatingFrom2.length);
+    for (let i = 0; i < swapCount; i += 1) {
+      registerMove(promotingFrom3[i].clubId, 3, 2, 'Ascenso por Liguilla 2ª/3ª');
+      registerMove(relegatingFrom2[i].clubId, 2, 3, 'Descenso por Liguilla 2ª/3ª');
+    }
+  }
+
+  return { movements, championsByDivision };
 }
 
 export function createNewCareerState(params: {
@@ -654,6 +855,398 @@ function getClubStarters(club: DtClub, players: DtPlayer[], count: number): DtPl
   return starters;
 }
 
+/**
+ * Generates realistic incoming transfer offers from AI clubs for user players
+ * marked as `transferListed` (driven by player OVR and marketValue).
+ */
+export function generateIncomingTransferOffer(
+  state: DtCareerState,
+  rng: () => number = Math.random,
+  forceTrigger = false
+): DtCareerState {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+  // Don't offer to buy if user would fall below minimum playable starters
+  if (userSquad.length <= meta.startersCount) return state;
+
+  // Candidates: transfer-listed players without an open offer thread
+  const listed = userSquad.filter(
+    (p) =>
+      p.transferListed &&
+      !state.threads.some(
+        (t) => t.relatedPlayerId === p.id && t.transferOfferClubId && !t.resolved
+      )
+  );
+
+  // Also small organic interest for a hot high-OVR star during transfer window
+  const hotStar =
+    listed.length === 0 && isInTransferWindow(state)
+      ? userSquad
+          .filter(
+            (p) =>
+              p.ovr >= 72 &&
+              !state.threads.some(
+                (t) => t.relatedPlayerId === p.id && t.transferOfferClubId && !t.resolved
+              )
+          )
+          .sort((a, b) => b.ovr - a.ovr)[0]
+      : undefined;
+
+  const pool = listed.length > 0 ? listed : hotStar ? [hotStar] : [];
+  if (pool.length === 0) return state;
+
+  // Pick a listed player weighted by quality/value ratio
+  const scoredPool = pool.map((p) => {
+    const qualityScore = Math.max(0.25, (p.ovr - 48) / 35);
+    const affordabilityScore = p.marketValue <= 180_000 ? 1.15 : p.marketValue <= 320_000 ? 0.9 : 0.65;
+    const windowBoost = isInTransferWindow(state) ? 1.5 : 1.0;
+    const dailyProb = Math.min(0.68, 0.28 * qualityScore * affordabilityScore * windowBoost);
+    return { player: p, dailyProb };
+  });
+
+  const chosenEntry = scoredPool[Math.floor(rng() * scoredPool.length)];
+  if (!chosenEntry) return state;
+  if (!forceTrigger && rng() > chosenEntry.dailyProb) return state;
+
+  const player = chosenEntry.player;
+
+  // Pick an interested AI club (prefers higher/same division with sufficient budget)
+  const potentialBuyers = state.clubs
+    .filter((c) => c.id !== userClub.id)
+    .map((c) => {
+      const buyerSquad = state.players.filter((p) => p.teamId === c.id);
+      const room = buyerSquad.length < meta.maxSquadSize;
+      const divBonus = c.divisionLevel <= userClub.divisionLevel ? 25 : 8;
+      const budgetFit = c.budget >= player.marketValue * 0.6 ? 30 : 5;
+      const ovrNeed = player.ovr >= c.strengthOvr - 4 ? 25 : 10;
+      return { club: c, weight: room ? divBonus + budgetFit + ovrNeed : 0 };
+    })
+    .filter((entry) => entry.weight > 0)
+    .sort((a, b) => b.weight - a.weight);
+
+  const buyer = potentialBuyers[Math.floor(rng() * Math.min(4, potentialBuyers.length))]?.club;
+  if (!buyer) return state;
+
+  // Compute realistic offer fee based on OVR, marketValue, and buyer division
+  const mult = 0.86 + rng() * 0.28 + (buyer.divisionLevel < userClub.divisionLevel ? 0.08 : 0);
+  const rawFee = Math.max(25_000, Math.round((player.marketValue * mult) / 5_000) * 5_000);
+  const offerFee = Math.max(25_000, Math.min(Math.max(buyer.budget, rawFee), rawFee));
+  const counterFee = Math.round((offerFee * 1.15) / 5_000) * 5_000;
+
+  const offerThread: DtChatThread = {
+    id: `thr-offer-${player.id}-${state.currentDateISO}-${Math.floor(rng() * 999)}`,
+    senderRole: 'DIRECTIVA',
+    senderName: `Oferta Oficial · ${buyer.sigla}`,
+    subject: `Oferta por ${player.name}: ${formatClp(offerFee)}`,
+    relatedPlayerId: player.id,
+    transferOfferClubId: buyer.id,
+    transferOfferFee: offerFee,
+    unread: true,
+    resolved: false,
+    messages: [
+      {
+        id: `m-off-${Date.now()}-${Math.floor(rng() * 999)}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `Hola profe: la directiva de ${buyer.nombre} (${getDivisionLabel(buyer.divisionLevel, meta.hasDivisions)}) envió una oferta formal de ${formatClp(offerFee)} por el pase de ${player.name} (${player.position} · OVR ${player.ovr}, tasado en ${formatClp(player.marketValue)}). ¿Cómo deseas responder?`,
+      },
+    ],
+    replyOptions: [
+      {
+        id: 'offer-accept',
+        label: `Aceptar oferta (${formatClp(offerFee)})`,
+        tone: 'accept-offer',
+        previewText: `Aceptamos los ${formatClp(offerFee)} por ${player.name}. Agradecemos su entrega y cerramos la operación.`,
+      },
+      {
+        id: 'offer-counter',
+        label: `Contraofertar +15% (${formatClp(counterFee)})`,
+        tone: 'counter-offer',
+        previewText: `Valoramos a ${player.name} por encima de esa cifra. Si suben la propuesta a ${formatClp(counterFee)}, cerramos hoy mismo.`,
+      },
+      {
+        id: 'offer-reject',
+        label: 'Rechazar oferta (mantener en el plantel)',
+        tone: 'reject-offer',
+        previewText: `Gracias por el interés, pero rechazamos la oferta. ${player.name} continúa en ${userClub.nombre}.`,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    threads: [offerThread, ...state.threads].slice(0, 45),
+  };
+}
+
+/**
+ * Automatically advances ALL completed knockout rounds across ALL divisions
+ * (Repechaje -> Cuartos -> Semifinal -> Gran Final, plus Final Four & Copa de Facultad).
+ */
+function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const divisions: Array<1 | 2 | 3> = meta.hasDivisions ? [1, 2, 3] : [1];
+  const nextMatches = [...state.matches];
+  let addedAny = false;
+
+  // 1. Copa de Facultad Semifinal -> Final (works even if AI won both semis)
+  const cfSemis = nextMatches.filter(
+    (m) => m.competition === 'COPA_FACULTAD' && m.bracketRound === 'SEMIFINAL'
+  );
+  const cfFinalId = `m-${state.seasonYear}-cf-final`;
+  if (
+    cfSemis.length >= 1 &&
+    cfSemis.every((m) => m.played) &&
+    !nextMatches.some((m) => m.id === cfFinalId)
+  ) {
+    const w1 = getMatchWinnerId(cfSemis[0]);
+    const w2 =
+      cfSemis[1]
+        ? getMatchWinnerId(cfSemis[1])
+        : state.clubs.find((c) => c.id !== w1)?.id;
+    if (w2 && w1 !== w2) {
+      nextMatches.push({
+        id: cfFinalId,
+        seasonYear: state.seasonYear,
+        dateISO: `${state.seasonYear}-06-18`,
+        time: '19:00',
+        competition: 'COPA_FACULTAD',
+        roundLabel: 'Copa de Facultad · Final',
+        bracketRound: 'FINAL',
+        bracketSlot: 1,
+        homeClubId: w1,
+        awayClubId: w2,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        periodScores: [],
+        attendance: 390,
+        highlights: [],
+        isUserMatch: w1 === state.userClubId || w2 === state.userClubId,
+      });
+      addedAny = true;
+    }
+  }
+
+  // 2. Final Four 3x3 Semifinals -> Final
+  if (state.disciplineGroup === 'basquet-3x3-m') {
+    const ffSemis = nextMatches
+      .filter((m) => m.competition === 'FINAL_FOUR' && m.bracketRound === 'SEMIFINAL')
+      .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+    const ffFinalId = `m-${state.seasonYear}-ff-final`;
+    if (
+      ffSemis.length === 2 &&
+      ffSemis.every((m) => m.played) &&
+      !nextMatches.some((m) => m.id === ffFinalId)
+    ) {
+      const w1 = getMatchWinnerId(ffSemis[0]);
+      const w2 = getMatchWinnerId(ffSemis[1]);
+      nextMatches.push({
+        id: ffFinalId,
+        seasonYear: state.seasonYear,
+        dateISO: `${state.seasonYear}-10-25`,
+        time: '18:30',
+        competition: 'FINAL_FOUR',
+        roundLabel: 'Final Four 3x3 · Gran Final',
+        divisionLevel: 1,
+        bracketRound: 'FINAL',
+        bracketSlot: 1,
+        homeClubId: w1,
+        awayClubId: w2,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        periodScores: [],
+        attendance: 360,
+        highlights: [],
+        isUserMatch: w1 === state.userClubId || w2 === state.userClubId,
+      });
+      addedAny = true;
+    }
+  } else {
+    // 3. Full Playoffs Bracket Progression for EVERY Division (1, 2, 3)
+    for (const div of divisions) {
+      const divPo = nextMatches.filter(
+        (m) => m.competition === 'PLAYOFFS' && (m.divisionLevel ?? 1) === div
+      );
+      if (divPo.length === 0) continue;
+
+      const standings = computeStandings(state.clubs, nextMatches, div);
+      const repMatches = divPo
+        .filter((m) => m.bracketRound === 'REPECHAJE')
+        .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+      const qfMatches = divPo
+        .filter((m) => m.bracketRound === 'CUARTOS')
+        .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+      const sfMatches = divPo
+        .filter((m) => m.bracketRound === 'SEMIFINAL')
+        .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+      const finalMatches = divPo.filter((m) => m.bracketRound === 'FINAL');
+
+      // Case A: Full 8-team Cuartos (Top 4 bye + 4 Repechaje winners)
+      if (
+        repMatches.length === 4 &&
+        repMatches.every((m) => m.played) &&
+        qfMatches.length === 0
+      ) {
+        const repWinners = repMatches.map(getMatchWinnerId);
+        // Seed 1 vs lowest rep winner (slot 4), 2 vs slot 3, 3 vs slot 2, 4 vs slot 1
+        const pairings: Array<[string, string]> = [
+          [standings[0]?.clubId, repWinners[3]],
+          [standings[3]?.clubId, repWinners[0]],
+          [standings[1]?.clubId, repWinners[2]],
+          [standings[2]?.clubId, repWinners[1]],
+        ].filter((pair): pair is [string, string] => Boolean(pair[0] && pair[1] && pair[0] !== pair[1]));
+
+        pairings.forEach(([homeId, awayId], idx) => {
+          nextMatches.push({
+            id: `m-${state.seasonYear}-d${div}-po-qf-${idx + 1}`,
+            seasonYear: state.seasonYear,
+            dateISO: `${state.seasonYear}-09-05`,
+            time: `${15 + idx}:30`,
+            competition: 'PLAYOFFS',
+            roundLabel: 'Playoffs · Cuartos de Final',
+            divisionLevel: div,
+            bracketRound: 'CUARTOS',
+            bracketSlot: idx + 1,
+            homeClubId: homeId,
+            awayClubId: awayId,
+            played: false,
+            homeScore: 0,
+            awayScore: 0,
+            periodScores: [],
+            attendance: 320 + idx * 25,
+            highlights: [],
+            isUserMatch: homeId === state.userClubId || awayId === state.userClubId,
+          });
+          addedAny = true;
+        });
+      }
+
+      // Case B: Compact 6-team division (Top 2 bye + 2 Repechaje winners -> directly to Semifinals)
+      if (
+        repMatches.length === 2 &&
+        repMatches.every((m) => m.played) &&
+        qfMatches.length === 0 &&
+        sfMatches.length === 0
+      ) {
+        const repWinners = repMatches.map(getMatchWinnerId);
+        const pairings: Array<[string, string]> = [
+          [standings[0]?.clubId, repWinners[1]],
+          [standings[1]?.clubId, repWinners[0]],
+        ].filter((pair): pair is [string, string] => Boolean(pair[0] && pair[1] && pair[0] !== pair[1]));
+
+        pairings.forEach(([homeId, awayId], idx) => {
+          nextMatches.push({
+            id: `m-${state.seasonYear}-d${div}-po-sf-${idx + 1}`,
+            seasonYear: state.seasonYear,
+            dateISO: `${state.seasonYear}-10-03`,
+            time: `${17 + idx}:30`,
+            competition: 'PLAYOFFS',
+            roundLabel: 'Playoffs · Semifinal',
+            divisionLevel: div,
+            bracketRound: 'SEMIFINAL',
+            bracketSlot: idx + 1,
+            homeClubId: homeId,
+            awayClubId: awayId,
+            played: false,
+            homeScore: 0,
+            awayScore: 0,
+            periodScores: [],
+            attendance: 420 + idx * 35,
+            highlights: [],
+            isUserMatch: homeId === state.userClubId || awayId === state.userClubId,
+          });
+          addedAny = true;
+        });
+      }
+
+      // Cuartos -> Semifinales
+      if (
+        qfMatches.length >= 2 &&
+        qfMatches.every((m) => m.played) &&
+        sfMatches.length === 0
+      ) {
+        const qfWinners = qfMatches.map(getMatchWinnerId);
+        for (let i = 0; i + 1 < qfWinners.length; i += 2) {
+          const homeId = qfWinners[i];
+          const awayId = qfWinners[i + 1];
+          const slot = i / 2 + 1;
+          nextMatches.push({
+            id: `m-${state.seasonYear}-d${div}-po-sf-${slot}`,
+            seasonYear: state.seasonYear,
+            dateISO: `${state.seasonYear}-10-03`,
+            time: `${17 + slot}:00`,
+            competition: 'PLAYOFFS',
+            roundLabel: 'Playoffs · Semifinal',
+            divisionLevel: div,
+            bracketRound: 'SEMIFINAL',
+            bracketSlot: slot,
+            homeClubId: homeId,
+            awayClubId: awayId,
+            played: false,
+            homeScore: 0,
+            awayScore: 0,
+            periodScores: [],
+            attendance: 480,
+            highlights: [],
+            isUserMatch: homeId === state.userClubId || awayId === state.userClubId,
+          });
+          addedAny = true;
+        }
+      }
+
+      // Semifinales -> Gran Final
+      if (
+        sfMatches.length === 2 &&
+        sfMatches.every((m) => m.played) &&
+        finalMatches.length === 0
+      ) {
+        const w1 = getMatchWinnerId(sfMatches[0]);
+        const w2 = getMatchWinnerId(sfMatches[1]);
+        nextMatches.push({
+          id: `m-${state.seasonYear}-d${div}-po-final`,
+          seasonYear: state.seasonYear,
+          dateISO: `${state.seasonYear}-11-14`,
+          time: '19:30',
+          competition: 'PLAYOFFS',
+          roundLabel: 'Playoffs · Gran Final',
+          divisionLevel: div,
+          bracketRound: 'FINAL',
+          bracketSlot: 1,
+          homeClubId: w1,
+          awayClubId: w2,
+          played: false,
+          homeScore: 0,
+          awayScore: 0,
+          periodScores: [],
+          attendance: 820,
+          highlights: [],
+          isUserMatch: w1 === state.userClubId || w2 === state.userClubId,
+        });
+        addedAny = true;
+      }
+    }
+  }
+
+  if (!addedAny) return state;
+
+  nextMatches.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
+  return {
+    ...state,
+    matches: nextMatches,
+    calendarEvents: buildSeasonCalendarEvents(
+      state.seasonYear,
+      nextMatches,
+      state.userClubId,
+      state.clubs
+    ),
+  };
+}
+
 export function applyMatchResultToState(
   state: DtCareerState,
   matchId: string,
@@ -697,7 +1290,7 @@ export function applyMatchResultToState(
     };
   });
 
-  let nextMatches = state.matches.map((m) => (m.id === matchId ? updatedMatch : m));
+  const nextMatches = state.matches.map((m) => (m.id === matchId ? updatedMatch : m));
   let nextClubs = [...state.clubs];
   let nextManager = { ...state.manager };
   let nextThreads = [...state.threads];
@@ -705,7 +1298,6 @@ export function applyMatchResultToState(
   let copaFacultadChampionId = state.copaFacultadChampionId;
   let farewellMatchPlayed = state.farewellMatchPlayed;
 
-  // Update manager record & satisfaction if user match
   if (match.isUserMatch && match.competition !== 'DESPEDIDA') {
     const isHome = match.homeClubId === state.userClubId;
     const own = isHome ? updatedMatch.homeScore : updatedMatch.awayScore;
@@ -724,7 +1316,6 @@ export function applyMatchResultToState(
       ),
     };
 
-    // Update coached players snapshot for Farewell Match
     const userSquadNow = nextPlayers.filter((p) => p.teamId === state.userClubId);
     const userClubNow = nextClubs.find((c) => c.id === state.userClubId);
     const mergedHistory = new Map(
@@ -764,14 +1355,12 @@ export function applyMatchResultToState(
           : c
       );
 
-      // Dynamic post-match news
       const pmNews = buildPostMatchNews(updatedMatch, homeClub, awayClub, state.userClubId);
-      nextNews = [...pmNews, ...nextNews].slice(0, 32);
+      nextNews = [...pmNews, ...nextNews].slice(0, 42);
 
-      // Post-match interactive notifications (Barra angry on loss, or benched player asking minutes)
       if (!won && !draw && Math.random() < 0.55) {
-        const fanFav = userSquadNow.sort((a, b) => b.ovr - a.ovr)[0];
-        nextThreads.unshift({
+        const fanFav = [...userSquadNow].sort((a, b) => b.ovr - a.ovr)[0];
+        const barraThread: DtChatThread = {
           id: `thr-barra-${match.id}`,
           senderRole: 'BARRA',
           senderName: `Jefe de ${userClub.fanClubName}`,
@@ -809,11 +1398,11 @@ export function applyMatchResultToState(
                 'Nadie desde la tribuna me va a armar el equipo. Si quieren dirigir, saquen el curso.',
             },
           ],
-        });
+        };
+        nextThreads = [barraThread, ...nextThreads];
       }
 
-      // Small chance of an injury notification from Cuerpo Médico
-      if (Math.random() < 0.18 && userSquadNow.length > 0) {
+      if (Math.random() < 0.16 && userSquadNow.length > 0) {
         const unlucky = userSquadNow[Math.floor(Math.random() * userSquadNow.length)];
         const daysOut = 7 + Math.floor(Math.random() * 14);
         const idxP = nextPlayers.findIndex((p) => p.id === unlucky.id);
@@ -823,7 +1412,7 @@ export function applyMatchResultToState(
             injuredDaysRemaining: daysOut,
             fitness: 45,
           };
-          nextThreads.unshift({
+          const medThread: DtChatThread = {
             id: `thr-med-${match.id}-${unlucky.id}`,
             senderRole: 'MEDICO',
             senderName: 'Cuerpo Médico · Kinesiología UFRO',
@@ -839,13 +1428,13 @@ export function applyMatchResultToState(
                 text: `Hola profe: tras el partido evaluamos a ${unlucky.name}. Presenta una sobrecarga muscular y estará aproximadamente ${daysOut} días de baja.`,
               },
             ],
-          });
+          };
+          nextThreads = [medThread, ...nextThreads];
         }
       }
 
-      // Check trophy award for Copa de Facultad Final / Playoffs Final / Final Four / Interfacultad
       if (won) {
-        if (match.competition === 'COPA_FACULTAD' && match.roundLabel.includes('Final')) {
+        if (match.competition === 'COPA_FACULTAD' && match.bracketRound === 'FINAL') {
           copaFacultadChampionId = state.userClubId;
           nextManager.titles = [
             ...nextManager.titles,
@@ -859,7 +1448,7 @@ export function applyMatchResultToState(
           ];
         } else if (
           (match.competition === 'PLAYOFFS' || match.competition === 'FINAL_FOUR') &&
-          match.roundLabel.includes('Final')
+          match.bracketRound === 'FINAL'
         ) {
           nextManager.titles = [
             ...nextManager.titles,
@@ -894,326 +1483,268 @@ export function applyMatchResultToState(
     farewellMatchPlayed = true;
   }
 
-  // Advance Copa de Facultad Final if user won Semifinal
-  if (
-    match.competition === 'COPA_FACULTAD' &&
-    match.roundLabel.includes('Semifinal') &&
-    match.isUserMatch
-  ) {
-    const isHome = match.homeClubId === state.userClubId;
-    const userWonSemi = isHome
-      ? updatedMatch.homeScore >= updatedMatch.awayScore
-      : updatedMatch.awayScore >= updatedMatch.homeScore;
-    if (userWonSemi) {
-      const otherSf = nextMatches.find(
-        (m) =>
-          m.competition === 'COPA_FACULTAD' &&
-          m.roundLabel.includes('Semifinal') &&
-          m.id !== match.id
-      );
-      const rivalClub =
-        otherSf && otherSf.played
-          ? otherSf.homeScore >= otherSf.awayScore
-            ? otherSf.homeClubId
-            : otherSf.awayClubId
-          : state.clubs.find(
-              (c) => c.id !== state.userClubId && c.facultad === homeClub.facultad
-            )?.id ??
-            state.clubs.find((c) => c.id !== state.userClubId)?.id;
-
-      if (rivalClub && !nextMatches.some((m) => m.id === `m-${state.seasonYear}-cf-final`)) {
-        nextMatches.push({
-          id: `m-${state.seasonYear}-cf-final`,
-          seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-06-18`,
-          time: '19:00',
-          competition: 'COPA_FACULTAD',
-          roundLabel: 'Copa de Facultad · Final',
-          homeClubId: state.userClubId,
-          awayClubId: rivalClub,
-          played: false,
-          homeScore: 0,
-          awayScore: 0,
-          periodScores: [],
-          attendance: 390,
-          highlights: [],
-          isUserMatch: true,
-        });
-      }
-    }
-  }
-
-  // Advance Playoffs bracket rounds when user wins
-  if (match.competition === 'PLAYOFFS' && match.isUserMatch) {
-    const isHome = match.homeClubId === state.userClubId;
-    const userWon = isHome
-      ? updatedMatch.homeScore >= updatedMatch.awayScore
-      : updatedMatch.awayScore >= updatedMatch.homeScore;
-
-    if (userWon) {
-      const userClub = nextClubs.find((c) => c.id === state.userClubId);
-      const div = userClub?.divisionLevel ?? 1;
-      const standings = computeStandings(nextClubs, nextMatches, div);
-      const pickRival = (seedIdx: number) =>
-        standings.find((s, idx) => idx >= seedIdx && s.clubId !== state.userClubId)?.clubId ??
-        standings.find((s) => s.clubId !== state.userClubId)?.clubId;
-
-      if (match.roundLabel.includes('Repechaje')) {
-        const rival = pickRival(0);
-        if (rival) {
-          nextMatches.push({
-            id: `m-${state.seasonYear}-po-qf`,
-            seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-09-05`,
-            time: '17:00',
-            competition: 'PLAYOFFS',
-            roundLabel: 'Playoffs · Cuartos de Final',
-            divisionLevel: div,
-            homeClubId: state.userClubId,
-            awayClubId: rival,
-            played: false,
-            homeScore: 0,
-            awayScore: 0,
-            periodScores: [],
-            attendance: 320,
-            highlights: [],
-            isUserMatch: true,
-          });
-        }
-      } else if (match.roundLabel.includes('Cuartos')) {
-        const rival = pickRival(1);
-        if (rival) {
-          nextMatches.push({
-            id: `m-${state.seasonYear}-po-sf`,
-            seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-10-03`,
-            time: '18:00',
-            competition: 'PLAYOFFS',
-            roundLabel: 'Playoffs · Semifinal',
-            divisionLevel: div,
-            homeClubId: state.userClubId,
-            awayClubId: rival,
-            played: false,
-            homeScore: 0,
-            awayScore: 0,
-            periodScores: [],
-            attendance: 460,
-            highlights: [],
-            isUserMatch: true,
-          });
-        }
-      } else if (match.roundLabel.includes('Semifinal')) {
-        const rival = pickRival(0);
-        if (rival) {
-          nextMatches.push({
-            id: `m-${state.seasonYear}-po-final`,
-            seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-11-14`,
-            time: '19:30',
-            competition: 'PLAYOFFS',
-            roundLabel: 'Playoffs · Gran Final',
-            divisionLevel: div,
-            homeClubId: state.userClubId,
-            awayClubId: rival,
-            played: false,
-            homeScore: 0,
-            awayScore: 0,
-            periodScores: [],
-            attendance: 780,
-            highlights: [],
-            isUserMatch: true,
-          });
-        }
-      }
-    }
-  }
-
-  // Advance Final Four (Básquetbol 3x3)
-  if (
-    match.competition === 'FINAL_FOUR' &&
-    match.roundLabel.includes('Semifinal') &&
-    match.isUserMatch
-  ) {
-    const isHome = match.homeClubId === state.userClubId;
-    const userWon = isHome
-      ? updatedMatch.homeScore >= updatedMatch.awayScore
-      : updatedMatch.awayScore >= updatedMatch.homeScore;
-    if (userWon) {
-      const rival = nextClubs.find((c) => c.id !== state.userClubId)?.id;
-      if (rival) {
-        nextMatches.push({
-          id: `m-${state.seasonYear}-ff-final`,
-          seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-10-25`,
-          time: '18:30',
-          competition: 'FINAL_FOUR',
-          roundLabel: 'Final Four 3x3 · Gran Final',
-          divisionLevel: 1,
-          homeClubId: state.userClubId,
-          awayClubId: rival,
-          played: false,
-          homeScore: 0,
-          awayScore: 0,
-          periodScores: [],
-          attendance: 360,
-          highlights: [],
-          isUserMatch: true,
-        });
-      }
-    }
-  }
-
   nextMatches.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
-  const calendarEvents = buildSeasonCalendarEvents(
-    state.seasonYear,
-    nextMatches,
-    state.userClubId,
-    nextClubs
-  );
-
-  return {
+  const baseUpdated: DtCareerState = {
     ...state,
     clubs: nextClubs,
     players: nextPlayers,
     matches: nextMatches,
     manager: nextManager,
-    threads: nextThreads.slice(0, 40),
+    threads: nextThreads.slice(0, 45),
     newsFeed: nextNews,
-    calendarEvents,
+    calendarEvents: buildSeasonCalendarEvents(
+      state.seasonYear,
+      nextMatches,
+      state.userClubId,
+      nextClubs
+    ),
     copaFacultadChampionId,
     farewellMatchPlayed,
     activeMatchId: null,
   };
+
+  return advanceCompletedPlayoffRounds(baseUpdated);
 }
 
-function scheduleSecondSemesterForUser(state: DtCareerState): DtCareerState {
+/**
+ * Schedules the ENTIRE Second Semester across ALL divisions & competitions:
+ * - Full Playoff brackets for Primera, Segunda & Tercera (or Final Four for 3x3)
+ * - Full Liguilla 1ª/2ª and Liguilla 2ª/3ª for F7 Varones
+ * - Interfacultad for Copa de Facultad Champion
+ */
+function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState {
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   if (!userClub) return state;
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
-  const standings = computeStandings(state.clubs, state.matches, userClub.divisionLevel);
-  const rank = standings.findIndex((r) => r.clubId === userClub.id) + 1;
-  const totalInDiv = standings.length;
+  const divisions: Array<1 | 2 | 3> = meta.hasDivisions ? [1, 2, 3] : [1];
   const nextMatches = [...state.matches];
   const news = [...state.newsFeed];
 
+  const standingsByDiv = new Map<1 | 2 | 3, DtStandingsRow[]>();
+  for (const div of divisions) {
+    standingsByDiv.set(div, computeStandings(state.clubs, state.matches, div));
+  }
+
   if (state.disciplineGroup === 'basquet-3x3-m') {
-    if (rank > 0 && rank <= 4 && totalInDiv >= 2) {
-      const opp =
-        standings[Math.max(0, Math.min(3, 4 - rank))]?.clubId ??
-        standings.find((s) => s.clubId !== userClub.id)?.clubId;
-      if (opp && opp !== userClub.id) {
+    const st = standingsByDiv.get(1) ?? [];
+    if (st.length >= 4) {
+      const pairs: Array<[string, string]> = [
+        [st[0].clubId, st[3].clubId],
+        [st[1].clubId, st[2].clubId],
+      ];
+      pairs.forEach(([h, a], idx) => {
         nextMatches.push({
-          id: `m-${state.seasonYear}-ff-sf`,
+          id: `m-${state.seasonYear}-ff-sf-${idx + 1}`,
           seasonYear: state.seasonYear,
           dateISO: `${state.seasonYear}-09-18`,
-          time: '17:30',
+          time: `${17 + idx}:30`,
           competition: 'FINAL_FOUR',
           roundLabel: 'Final Four 3x3 · Semifinal',
           divisionLevel: 1,
-          homeClubId: userClub.id,
-          awayClubId: opp,
+          bracketRound: 'SEMIFINAL',
+          bracketSlot: idx + 1,
+          homeClubId: h,
+          awayClubId: a,
           played: false,
           homeScore: 0,
           awayScore: 0,
           periodScores: [],
           attendance: 260,
           highlights: [],
-          isUserMatch: true,
+          isUserMatch: h === userClub.id || a === userClub.id,
+        });
+      });
+    }
+  } else {
+    // 1. Schedule Playoffs for EVERY division
+    for (const div of divisions) {
+      const st = standingsByDiv.get(div) ?? [];
+      if (st.length >= 8) {
+        // Full 12-team format (Top 4 bye + 4 Repechaje ties: 5v12, 6v11, 7v10, 8v9; adapts gracefully for 8..11)
+        const poolEnd = Math.min(12, st.length);
+        const repPairs: Array<[string, string]> = [];
+        for (let i = 0; i < 4; i += 1) {
+          const high = st[4 + i];
+          const lowIdx = poolEnd - 1 - i;
+          const low = lowIdx > 4 + i ? st[lowIdx] : undefined;
+          if (high && low && high.clubId !== low.clubId) {
+            repPairs.push([high.clubId, low.clubId]);
+          }
+        }
+        // If division has 8..11 clubs and fewer than 4 pairs, ensure 4 valid pairs by seeding 5v8, 6v7 or direct Cuartos
+        if (repPairs.length === 4) {
+          repPairs.forEach(([h, a], idx) => {
+            nextMatches.push({
+              id: `m-${state.seasonYear}-d${div}-po-rep-${idx + 1}`,
+              seasonYear: state.seasonYear,
+              dateISO: `${state.seasonYear}-08-15`,
+              time: `${14 + idx}:30`,
+              competition: 'PLAYOFFS',
+              roundLabel: 'Playoffs · Repechaje (5° al 12°)',
+              divisionLevel: div,
+              bracketRound: 'REPECHAJE',
+              bracketSlot: idx + 1,
+              homeClubId: h,
+              awayClubId: a,
+              played: false,
+              homeScore: 0,
+              awayScore: 0,
+              periodScores: [],
+              attendance: 270 + idx * 20,
+              highlights: [],
+              isUserMatch: h === userClub.id || a === userClub.id,
+            });
+          });
+        } else {
+          // 8-team direct Cuartos (1v8, 4v5, 2v7, 3v6)
+          const qfPairs: Array<[string, string]> = [
+            [st[0].clubId, st[7].clubId],
+            [st[3].clubId, st[4].clubId],
+            [st[1].clubId, st[6].clubId],
+            [st[2].clubId, st[5].clubId],
+          ];
+          qfPairs.forEach(([h, a], idx) => {
+            nextMatches.push({
+              id: `m-${state.seasonYear}-d${div}-po-qf-${idx + 1}`,
+              seasonYear: state.seasonYear,
+              dateISO: `${state.seasonYear}-09-05`,
+              time: `${15 + idx}:30`,
+              competition: 'PLAYOFFS',
+              roundLabel: 'Playoffs · Cuartos de Final',
+              divisionLevel: div,
+              bracketRound: 'CUARTOS',
+              bracketSlot: idx + 1,
+              homeClubId: h,
+              awayClubId: a,
+              played: false,
+              homeScore: 0,
+              awayScore: 0,
+              periodScores: [],
+              attendance: 310 + idx * 20,
+              highlights: [],
+              isUserMatch: h === userClub.id || a === userClub.id,
+            });
+          });
+        }
+      } else if (st.length >= 6) {
+        // 6-team division: Top 2 bye + Repechaje (3v6, 4v5) -> Semifinales -> Final
+        const repPairs: Array<[string, string]> = [
+          [st[2].clubId, st[5].clubId],
+          [st[3].clubId, st[4].clubId],
+        ];
+        repPairs.forEach(([h, a], idx) => {
+          nextMatches.push({
+            id: `m-${state.seasonYear}-d${div}-po-rep-${idx + 1}`,
+            seasonYear: state.seasonYear,
+            dateISO: `${state.seasonYear}-08-15`,
+            time: `${15 + idx}:00`,
+            competition: 'PLAYOFFS',
+            roundLabel: 'Playoffs · Repechaje',
+            divisionLevel: div,
+            bracketRound: 'REPECHAJE',
+            bracketSlot: idx + 1,
+            homeClubId: h,
+            awayClubId: a,
+            played: false,
+            homeScore: 0,
+            awayScore: 0,
+            periodScores: [],
+            attendance: 240,
+            highlights: [],
+            isUserMatch: h === userClub.id || a === userClub.id,
+          });
+        });
+      } else if (st.length >= 4) {
+        // 4-team Semifinals (1v4, 2v3) -> Final
+        const sfPairs: Array<[string, string]> = [
+          [st[0].clubId, st[3].clubId],
+          [st[1].clubId, st[2].clubId],
+        ];
+        sfPairs.forEach(([h, a], idx) => {
+          nextMatches.push({
+            id: `m-${state.seasonYear}-d${div}-po-sf-${idx + 1}`,
+            seasonYear: state.seasonYear,
+            dateISO: `${state.seasonYear}-10-03`,
+            time: `${17 + idx}:00`,
+            competition: 'PLAYOFFS',
+            roundLabel: 'Playoffs · Semifinal',
+            divisionLevel: div,
+            bracketRound: 'SEMIFINAL',
+            bracketSlot: idx + 1,
+            homeClubId: h,
+            awayClubId: a,
+            played: false,
+            homeScore: 0,
+            awayScore: 0,
+            periodScores: [],
+            attendance: 320,
+            highlights: [],
+            isUserMatch: h === userClub.id || a === userClub.id,
+          });
         });
       }
     }
-  } else {
-    // Playoffs: Top 4 bye to Quarterfinals; 5th-12th play Wildcard; bottom plays Liguilla
-    if (rank >= 1 && rank <= 4) {
-      const opp =
-        standings[Math.min(standings.length - 1, 7)]?.clubId ??
-        standings.find((s) => s.clubId !== userClub.id)?.clubId;
-      if (opp) {
-        nextMatches.push({
-          id: `m-${state.seasonYear}-po-qf`,
-          seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-09-05`,
-          time: '17:30',
-          competition: 'PLAYOFFS',
-          roundLabel: 'Playoffs · Cuartos de Final (Clasificado Top 4)',
-          divisionLevel: userClub.divisionLevel,
-          homeClubId: userClub.id,
-          awayClubId: opp,
-          played: false,
-          homeScore: 0,
-          awayScore: 0,
-          periodScores: [],
-          attendance: 350,
-          highlights: [],
-          isUserMatch: true,
-        });
-      }
-    } else if (rank >= 5 && rank <= Math.min(12, totalInDiv)) {
-      const oppIdx = Math.min(standings.length - 1, Math.max(4, 16 - rank));
-      const opp =
-        standings[oppIdx]?.clubId !== userClub.id
-          ? standings[oppIdx]?.clubId
-          : standings.find((s) => s.clubId !== userClub.id)?.clubId;
-      if (opp) {
-        nextMatches.push({
-          id: `m-${state.seasonYear}-po-wc`,
-          seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-08-15`,
-          time: '16:00',
-          competition: 'PLAYOFFS',
-          roundLabel: 'Playoffs · Repechaje (5° al 12°)',
-          divisionLevel: userClub.divisionLevel,
-          homeClubId: userClub.id,
-          awayClubId: opp,
-          played: false,
-          homeScore: 0,
-          awayScore: 0,
-          periodScores: [],
-          attendance: 290,
-          highlights: [],
-          isUserMatch: true,
-        });
-      }
-    } else if (meta.hasDivisions && totalInDiv >= 4) {
-      // Liguilla de Descenso / Ascenso
-      const otherDiv = userClub.divisionLevel < 3 ? ((userClub.divisionLevel + 1) as 2 | 3) : 2;
-      const otherStandings = computeStandings(state.clubs, state.matches, otherDiv);
-      const liguillaRivals = otherStandings.slice(1, 4).map((r) => r.clubId);
-      const fallbackRivals = standings
-        .slice(-3)
-        .map((r) => r.clubId)
-        .filter((id) => id !== userClub.id);
-      const rivals = (liguillaRivals.length >= 2 ? liguillaRivals : fallbackRivals).slice(0, 3);
+
+    // 2. Schedule FULL Liguilla 1ª/2ª and Liguilla 2ª/3ª for F7 Varones
+    if (meta.hasDivisions) {
       const ligDates = [
         `${state.seasonYear}-08-22`,
         `${state.seasonYear}-09-19`,
         `${state.seasonYear}-10-17`,
       ];
-      rivals.forEach((rid, idx) => {
-        nextMatches.push({
-          id: `m-${state.seasonYear}-lig-${idx + 1}`,
-          seasonYear: state.seasonYear,
-          dateISO: ligDates[idx],
-          time: '15:00',
-          competition: 'LIGUILLA',
-          roundLabel: `Liguilla Ascenso/Descenso · Fecha ${idx + 1}`,
-          divisionLevel: userClub.divisionLevel,
-          homeClubId: idx % 2 === 0 ? userClub.id : rid,
-          awayClubId: idx % 2 === 0 ? rid : userClub.id,
-          played: false,
-          homeScore: 0,
-          awayScore: 0,
-          periodScores: [],
-          attendance: 240,
-          highlights: [],
-          isUserMatch: true,
-        });
-      });
+
+      const scheduleLiguillaPair = (
+        upperDiv: 1 | 2,
+        lowerDiv: 2 | 3,
+        group: '1-2' | '2-3'
+      ) => {
+        const upSt = standingsByDiv.get(upperDiv) ?? [];
+        const lowSt = standingsByDiv.get(lowerDiv) ?? [];
+        if (upSt.length < 4 || lowSt.length < 4) return;
+
+        // Bottom 3 above direct relegation of upperDiv vs 2nd, 3rd, 4th of lowerDiv
+        const upperClubs = upSt.slice(Math.max(0, upSt.length - 4), upSt.length - 1).map((r) => r.clubId);
+        const lowerClubs = lowSt.slice(1, 4).map((r) => r.clubId);
+        const count = Math.min(upperClubs.length, lowerClubs.length);
+        if (count === 0) return;
+
+        // 3 cross-division matchdays so every upper club plays every lower club once
+        for (let r = 0; r < count; r += 1) {
+          for (let i = 0; i < count; i += 1) {
+            const upId = upperClubs[i];
+            const lowId = lowerClubs[(i + r) % count];
+            const homeId = (r + i) % 2 === 0 ? upId : lowId;
+            const awayId = (r + i) % 2 === 0 ? lowId : upId;
+            nextMatches.push({
+              id: `m-${state.seasonYear}-lig-${group}-r${r + 1}-${i + 1}`,
+              seasonYear: state.seasonYear,
+              dateISO: ligDates[r % ligDates.length],
+              time: `${14 + i}:00`,
+              competition: 'LIGUILLA',
+              roundLabel: `Liguilla ${upperDiv}ª/${lowerDiv}ª · Fecha ${r + 1}`,
+              divisionLevel: upperDiv,
+              liguillaGroup: group,
+              homeClubId: homeId,
+              awayClubId: awayId,
+              played: false,
+              homeScore: 0,
+              awayScore: 0,
+              periodScores: [],
+              attendance: 230,
+              highlights: [],
+              isUserMatch: homeId === userClub.id || awayId === userClub.id,
+            });
+          }
+        }
+      };
+
+      scheduleLiguillaPair(1, 2, '1-2');
+      scheduleLiguillaPair(2, 3, '2-3');
     }
   }
 
-  // If user won Copa de Facultad, schedule two-legged Interfacultad
+  // 3. Interfacultad for Copa de Facultad Champion
   if (state.copaFacultadChampionId === userClub.id) {
     const rivalFacClub =
       state.clubs.find((c) => c.facultad !== userClub.facultad && c.divisionLevel === 1) ??
@@ -1258,25 +1789,41 @@ function scheduleSecondSemesterForUser(state: DtCareerState): DtCareerState {
     }
   }
 
-  news.unshift({
+  const userStandings = standingsByDiv.get(userClub.divisionLevel) ?? [];
+  const rank = Math.max(1, userStandings.findIndex((r) => r.clubId === userClub.id) + 1);
+
+  const s2Post: DtNewsPost = {
     id: `news-s2-${state.seasonYear}`,
     type: 'NOTICIA',
     handle: '@notintercarreras',
     authorLabel: 'NotiIntercarreras · Oficial',
-    title: `Arranca el Segundo Semestre ${state.seasonYear}: Playoffs y Liguilla`,
-    body: `${userClub.nombre} cerró la Fase Liga en el puesto #${rank || 1}. ¡Se definen los títulos y la permanencia en el campus!`,
+    title: `¡Cuadros definidos! Arrancan los Playoffs y Liguillas ${state.seasonYear}`,
+    body: `${userClub.nombre} cerró la Fase Liga en el puesto #${rank}. Ya puedes revisar todos los cruces de Playoffs y Liguillas en todas las divisiones desde el menú Gestión.`,
     dateISO: state.currentDateISO,
-    likes: 218,
-    commentsCount: 38,
+    likes: 248,
+    commentsCount: 44,
     tag: 'PLAYOFFS',
-  });
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `FASE LIGA #${rank} · CUADRO COMPLETO EN GESTIÓN`,
+    },
+    comments: [
+      {
+        handle: '@seba.edfisica',
+        text: 'Ahora empieza el torneo de verdad, a partido único cualquiera puede dar el batacazo 🔥',
+        likes: 27,
+      },
+    ],
+  };
 
   nextMatches.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
   return {
     ...state,
     seasonStage: 'SEMESTRE_2',
     matches: nextMatches,
-    newsFeed: news.slice(0, 32),
+    newsFeed: [s2Post, ...news].slice(0, 42),
     calendarEvents: buildSeasonCalendarEvents(
       state.seasonYear,
       nextMatches,
@@ -1322,7 +1869,6 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
       };
     });
 
-    // Update target & origin club benches/starters cleanly
     nextClubs = nextClubs.map((c) => {
       if (c.id === tr.fromClubId) {
         return {
@@ -1360,6 +1906,12 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
       likes: 164,
       commentsCount: 27,
       tag: 'FICHAJE',
+      visualMeta: {
+        clubSigla: targetClub?.sigla,
+        clubEscudo: targetClub?.escudo,
+        clubColor: targetClub?.primaryColor ?? '#707ef9',
+        statHighlight: `NUEVO REFUERZO · ${tr.toClubName.toUpperCase()}`,
+      },
     });
 
     if (tr.toClubId === state.userClubId) {
@@ -1389,8 +1941,8 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     pendingTransfers: state.pendingTransfers.map((t) =>
       completedIds.has(t.id) ? { ...t, completed: true } : t
     ),
-    newsFeed: nextNews.slice(0, 32),
-    threads: nextThreads.slice(0, 40),
+    newsFeed: nextNews.slice(0, 42),
+    threads: nextThreads.slice(0, 45),
   };
 }
 
@@ -1398,15 +1950,22 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   if (!userClub) return state;
 
-  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const standings = computeStandings(state.clubs, state.matches, userClub.divisionLevel);
   const leaguePosition = Math.max(1, standings.findIndex((r) => r.clubId === userClub.id) + 1);
+  const { movements, championsByDivision } = computeDivisionMovements(
+    state.clubs,
+    state.matches,
+    state.disciplineGroup
+  );
+
+  const userMovement = movements.find((m) => m.clubId === userClub.id);
+  const promoted = Boolean(userMovement && userMovement.toDiv < userMovement.fromDiv);
+  const relegated = Boolean(userMovement && userMovement.toDiv > userMovement.fromDiv);
+
   const playoffsChampion = state.manager.titles.some(
     (t) => t.seasonYear === state.seasonYear && t.competition === 'Intercarreras UFRO'
   );
   const copaFacultadWon = state.copaFacultadChampionId === userClub.id;
-  const promoted = meta.hasDivisions && userClub.divisionLevel > 1 && (playoffsChampion || leaguePosition <= 2);
-  const relegated = meta.hasDivisions && userClub.divisionLevel < 3 && leaguePosition === standings.length;
 
   const isFinalUniversityYear =
     state.manager.currentYearIndex >= state.manager.careerYearsTotal;
@@ -1422,10 +1981,13 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
     verdictMessage = `Tras una campaña difícil en ${userClub.nombre}, la directiva decidió finalizar tu contrato. Otros clubes del campeonato siguen de cerca tu perfil.`;
   }
 
-  // Generate job offers from other clubs based on reputation
   const jobOffers: DtJobOffer[] = state.clubs
     .filter((c) => c.id !== userClub.id)
-    .sort((a, b) => Math.abs(b.strengthOvr - state.manager.reputation) - Math.abs(a.strengthOvr - state.manager.reputation))
+    .sort(
+      (a, b) =>
+        Math.abs(a.strengthOvr - state.manager.reputation) -
+        Math.abs(b.strengthOvr - state.manager.reputation)
+    )
     .slice(0, 3)
     .map((c) => ({
       id: `job-${state.seasonYear}-${c.id}`,
@@ -1448,12 +2010,34 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
     boardVerdict,
     verdictMessage,
     jobOffers,
+    divisionMovements: movements,
+    championsByDivision,
+  };
+
+  const endNews: DtNewsPost = {
+    id: `news-season-end-${state.seasonYear}`,
+    type: 'NOTICIA',
+    handle: '@notintercarreras',
+    authorLabel: 'NotiIntercarreras · Balance Anual',
+    title: `Cierre de Temporada ${state.seasonYear}: campeones, ascensos y descensos`,
+    body: `${championsByDivision.map((c) => `${getDivisionLabel(c.divisionLevel, state.disciplineGroup === 'f7-h')}: ${c.clubName}`).join(' · ')}.${movements.length > 0 ? ` Se confirmaron ${movements.length} movimientos entre divisiones para ${state.seasonYear + 1}.` : ''}`,
+    dateISO: state.currentDateISO,
+    likes: 389,
+    commentsCount: 72,
+    tag: 'BALANCE ANUAL',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `CIERRE ${state.seasonYear} · ${movements.length} ASCENSOS/DESCENSOS`,
+    },
   };
 
   return {
     ...state,
     seasonStage: 'FIN_TEMPORADA',
     seasonSummary: summary,
+    newsFeed: [endNews, ...state.newsFeed].slice(0, 42),
     manager: {
       ...state.manager,
       seasonsCompleted: state.manager.seasonsCompleted + 1,
@@ -1470,19 +2054,17 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   const monthNum = parseISODate(nextDateISO).getUTCMonth() + 1;
 
   // 1. Heal injuries, recover fitness, weekly training & late-semester academic dip
-  let nextPlayers = state.players.map((p) => {
-    let injuredDaysRemaining = Math.max(0, p.injuredDaysRemaining - 1);
+  const nextPlayers = state.players.map((p) => {
+    const injuredDaysRemaining = Math.max(0, p.injuredDaysRemaining - 1);
     let fitness = Math.min(100, p.fitness + (injuredDaysRemaining === 0 ? 4 : 1));
     let ovr = p.ovr;
     let position = p.position;
     let training = p.training;
 
-    // Academic load dip on Mondays in June / November
     if (dayOfWeek === 1 && (monthNum === 6 || monthNum === 11)) {
       fitness = Math.max(62, fitness - 4);
     }
 
-    // Weekly training tick on Mondays
     if (dayOfWeek === 1 && training.focus !== 'NINGUNO' && training.weeksRemaining > 0) {
       const rem = training.weeksRemaining - 1;
       if (rem <= 0) {
@@ -1516,7 +2098,7 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   // 2. Execute any transfers due today
   nextState = executeDueTransfers(nextState);
 
-  // 3. Stage transitions: Transfer Window & Semester 2
+  // 3. Stage transitions: Transfer Window & Semester 2 (ALL divisions)
   if (
     nextState.seasonStage === 'SEMESTRE_1' &&
     nextDateISO >= nextState.transferWindowStartISO
@@ -1540,7 +2122,7 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
     nextState = {
       ...nextState,
       seasonStage: 'VENTANA_TRASPASOS',
-      threads: [twThread, ...nextState.threads].slice(0, 40),
+      threads: [twThread, ...nextState.threads].slice(0, 45),
     };
   }
 
@@ -1548,7 +2130,7 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
     nextState.seasonStage === 'VENTANA_TRASPASOS' &&
     nextDateISO > nextState.transferWindowEndISO
   ) {
-    nextState = scheduleSecondSemesterForUser(nextState);
+    nextState = scheduleAllDivisionsSecondSemester(nextState);
   }
 
   // 4. UFRO National Selection events & >4 Seleccionados rule check
@@ -1569,10 +2151,12 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       likes: 274,
       commentsCount: 46,
       tag: 'SELECCIÓN UFRO',
+      visualMeta: {
+        statHighlight: `${ufroEv.title.toUpperCase()}`,
+      },
     };
     const nextThreads = [...nextState.threads];
 
-    // If club has 4 selected and a 5th rising player gets called up, trigger the >4 dilemma!
     if (selected.length >= 4) {
       const candidate = userSquad
         .filter((p) => !p.isSeleccionadoUfro)
@@ -1624,12 +2208,15 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
 
     nextState = {
       ...nextState,
-      newsFeed: [newsItem, ...nextState.newsFeed].slice(0, 32),
-      threads: nextThreads.slice(0, 40),
+      newsFeed: [newsItem, ...nextState.newsFeed].slice(0, 42),
+      threads: nextThreads.slice(0, 45),
     };
   }
 
-  // 5. Periodic interactive player minutes concern or rival transfer offer for user's player
+  // 5. Incoming transfer offers for transfer-listed user players (evaluated daily!)
+  nextState = generateIncomingTransferOffer(nextState);
+
+  // 6. Periodic interactive player minutes concern
   if (dayOfWeek === 3 && Math.random() < 0.24) {
     const userClub = nextState.clubs.find((c) => c.id === nextState.userClubId);
     const userSquad = nextState.players.filter((p) => p.teamId === nextState.userClubId);
@@ -1676,15 +2263,16 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       };
       nextState = {
         ...nextState,
-        threads: [minsThread, ...nextState.threads].slice(0, 40),
+        threads: [minsThread, ...nextState.threads].slice(0, 45),
       };
     }
   }
 
-  // 6. Simulate all AI matches scheduled for today (and user match only if autoSimUserMatch=true)
+  // 7. Simulate ALL AI matches scheduled for today across ALL divisions & competitions
   const todayMatches = nextState.matches.filter(
     (m) => !m.played && m.dateISO === nextDateISO
   );
+  const playedAiToday: DtMatch[] = [];
   for (const m of todayMatches) {
     if (m.isUserMatch && !autoSimUserMatch) continue;
     const homeClub = nextState.clubs.find((c) => c.id === m.homeClubId);
@@ -1700,10 +2288,42 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       allowDraw: m.competition === 'LIGA' || m.competition === 'LIGUILLA',
     });
     nextState = applyMatchResultToState(nextState, m.id, sim);
+    const updated = nextState.matches.find((x) => x.id === m.id);
+    if (updated && !updated.isUserMatch) {
+      playedAiToday.push(updated);
+    }
   }
 
-  // 7. End of season check (Nov 26)
+  // 8. Inject lively campus pulse news/comments on matchdays or every Thursday
+  if (playedAiToday.length > 0 || dayOfWeek === 4) {
+    const pulse = buildDailyCampusPulsePost(nextState, playedAiToday);
+    if (pulse && !nextState.newsFeed.some((n) => n.id === pulse.id)) {
+      nextState = {
+        ...nextState,
+        newsFeed: [pulse, ...nextState.newsFeed].slice(0, 42),
+      };
+    }
+  }
+
+  // 9. End of season check (Nov 26)
   if (nextDateISO >= `${nextState.seasonYear}-11-26`) {
+    // Ensure any unplayed non-user matches are finished so standings & brackets are 100% complete
+    const unplayedFinal = nextState.matches.filter((m) => !m.played);
+    for (const m of unplayedFinal) {
+      const homeClub = nextState.clubs.find((c) => c.id === m.homeClubId);
+      const awayClub = nextState.clubs.find((c) => c.id === m.awayClubId);
+      if (!homeClub || !awayClub) continue;
+      const sim = quickSimMatch({
+        match: m,
+        sportType: meta.sportType,
+        homeClub,
+        awayClub,
+        homeStarters: getClubStarters(homeClub, nextState.players, meta.startersCount),
+        awayStarters: getClubStarters(awayClub, nextState.players, meta.startersCount),
+        allowDraw: m.competition === 'LIGA' || m.competition === 'LIGUILLA',
+      });
+      nextState = applyMatchResultToState(nextState, m.id, sim);
+    }
     nextState = buildSeasonEndSummary(nextState);
   }
 
@@ -1810,10 +2430,16 @@ export function registerTransferDeal(params: {
       likes: 142,
       commentsCount: 24,
       tag: 'PREACUERDO',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `LLEGA EL ${joinsOnDateISO}`,
+      },
     };
     nextState = {
       ...nextState,
-      newsFeed: [preTrNews, ...nextState.newsFeed].slice(0, 32),
+      newsFeed: [preTrNews, ...nextState.newsFeed].slice(0, 42),
     };
   }
 
@@ -1865,18 +2491,19 @@ export function startNextSeason(
     state.disciplineGroup === 'voley-m' ||
     state.disciplineGroup === 'basquet-3x3-m';
 
-  const summary = state.seasonSummary;
+  // 1. Apply ALL real promotions/relegations across ALL divisions (Primera, Segunda & Tercera)
+  const movements =
+    state.seasonSummary?.divisionMovements ??
+    computeDivisionMovements(state.clubs, state.matches, state.disciplineGroup).movements;
+  const moveByClubId = new Map(movements.map((m) => [m.clubId, m]));
 
-  // 1. Apply promotions/relegations if F7 Varones
   let nextClubs = state.clubs.map((c) => {
-    let div = c.divisionLevel;
-    if (meta.hasDivisions && c.id === state.userClubId && summary) {
-      if (summary.promoted && div > 1) div = (div - 1) as 1 | 2 | 3;
-      if (summary.relegated && div < 3) div = (div + 1) as 1 | 2 | 3;
-    }
+    const move = meta.hasDivisions ? moveByClubId.get(c.id) : undefined;
+    const div: 1 | 2 | 3 = move ? move.toDiv : c.divisionLevel;
     return {
       ...c,
       divisionLevel: div,
+      disciplineId: disciplineIdForDivision(state.disciplineGroup, div),
       budget: c.budget + (div === 1 ? 120_000 : div === 2 ? 80_000 : 50_000),
       boardSatisfaction: c.id === targetClubId ? 72 : c.boardSatisfaction,
       fanSatisfaction: c.id === targetClubId ? 70 : c.fanSatisfaction,
@@ -1884,12 +2511,11 @@ export function startNextSeason(
   });
 
   // 2. Age players, graduate seniors, convert expired contracts to free agents, add freshmen
-  let nextPlayers: DtPlayer[] = [];
+  const nextPlayers: DtPlayer[] = [];
   for (const p of state.players) {
     const nextAge = p.age + 1;
     const nextGrad = p.yearsToGraduate - 1;
     if (nextGrad <= 0 || nextAge >= 27) {
-      // Graduated from UFRO
       continue;
     }
     const nextContract = Math.max(0, p.contractYearsLeft - 1);
@@ -1916,7 +2542,6 @@ export function startNextSeason(
     });
   }
 
-  // Replenish clubs with freshmen mechones so every club has a healthy squad
   for (const club of nextClubs) {
     const clubSquad = nextPlayers.filter((p) => p.teamId === club.id);
     const minNeeded = meta.sportType === 'basquetbol3x3' ? 4 : meta.sportType === 'futbol7' ? 11 : 9;
@@ -1941,7 +2566,6 @@ export function startNextSeason(
     }
   }
 
-  // Rebuild tactics & average OVR for each club
   nextClubs = nextClubs.map((c) => {
     const squad = nextPlayers.filter((p) => p.teamId === c.id);
     return {
@@ -2016,7 +2640,6 @@ export function prepareFarewellMatch(state: DtCareerState): DtCareerState {
   const farewellClubId = `farewell-fc-${state.id}`;
   const farewellClubName = `${state.manager.name} FC`;
 
-  // Compose best players coached across career (or reserves/alumni)
   const history = [...state.manager.coachedPlayersHistory];
   const farewellPlayers: DtPlayer[] = history
     .slice(0, Math.max(meta.startersCount + 2, 9))
@@ -2055,7 +2678,6 @@ export function prepareFarewellMatch(state: DtCareerState): DtCareerState {
       },
     }));
 
-  // Ensure enough starters
   const usedDorsals = new Set(farewellPlayers.map((p) => p.dorsal));
   while (farewellPlayers.length < meta.startersCount) {
     farewellPlayers.push(

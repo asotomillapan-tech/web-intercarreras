@@ -717,19 +717,30 @@ export function applyDivisionSwap(
     return c;
   });
 
-  // Consequence: high-OVR players on a club dropped to 2nd/3rd division may get unsettled & demand exit
+  // Consequences: club moving down has high-OVR players unsettled; club moving up gets morale lift
   const demotedClubId =
     replacement.divisionLevel > source.divisionLevel ? sourceClubId : replacementClubId;
+  const promotedClubId =
+    replacement.divisionLevel < source.divisionLevel ? sourceClubId : replacementClubId;
   const demotedNewDiv = Math.max(source.divisionLevel, replacement.divisionLevel);
 
   const nextPlayers = players.map((p) => {
-    if (p.teamId !== demotedClubId) return p;
-    const ovrThreshold = demotedNewDiv === 3 ? 67 : 71;
-    if (p.ovr >= ovrThreshold) {
+    if (p.teamId === demotedClubId) {
+      const ovrThreshold = demotedNewDiv === 3 ? 67 : 71;
+      if (p.ovr >= ovrThreshold) {
+        return {
+          ...p,
+          morale: Math.max(28, p.morale - 24),
+          wantToLeave: true,
+        };
+      }
+      return p;
+    }
+    if (p.teamId === promotedClubId) {
       return {
         ...p,
-        morale: Math.max(28, p.morale - 24),
-        wantToLeave: true,
+        morale: Math.min(96, p.morale + 10),
+        wantToLeave: false,
       };
     }
     return p;

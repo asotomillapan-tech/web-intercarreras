@@ -10,8 +10,10 @@ import {
 import {
   advanceToNextEvent,
   applyMatchResultToState,
+  computeLiguillaStandings,
   createNewCareerState,
   formatCareerDateSpanish,
+  generateIncomingTransferOffer,
   generateTieredLeagueFixtures,
   prepareFarewellMatch,
   registerTransferDeal,
@@ -324,5 +326,163 @@ describe('DT Career Domain Engine', () => {
       allowDraw: true,
     });
     assert.equal(fwSim.status, 'FINISHED');
+  });
+
+  it('allows swapping a 2nd or 3rd division F7 Men club into 1st division cleanly', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const swapped = applyDivisionSwap(clubs, players, 't-d2-0', 't-d1-0');
+    const promoted = swapped.clubs.find((c) => c.id === 't-d2-0')!;
+    const demoted = swapped.clubs.find((c) => c.id === 't-d1-0')!;
+    assert.equal(promoted.divisionLevel, 1);
+    assert.equal(promoted.disciplineId, 'f7-h-1');
+    assert.equal(demoted.divisionLevel, 2);
+    assert.equal(demoted.disciplineId, 'f7-h-2');
+    assert.ok(
+      swapped.players.filter((p) => p.teamId === 't-d2-0').every((p) => !p.wantToLeave),
+      'Promoted club players should be happy to play in 1st division'
+    );
+  });
+
+  it('generates realistic incoming transfer offers for transfer-listed players and completes sale on accept', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Sofía Castro',
+      gender: 'Femenino',
+      career: 'Ingeniería Comercial',
+      facultad: 'Facultad de Ciencias Jurídicas y Empresariales',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const userPlayer = career.players.find((p) => p.teamId === 't-d1-0')!;
+    const initialBudget = career.clubs.find((c) => c.id === 't-d1-0')!.budget;
+
+    // Mark player as transfer-listed
+    career = {
+      ...career,
+      players: career.players.map((p) =>
+        p.id === userPlayer.id ? { ...p, transferListed: true, ovr: 74, marketValue: 120_000 } : p
+      ),
+    };
+
+    career = generateIncomingTransferOffer(career, () => 0.1, true);
+    const offerThread = career.threads.find(
+      (t) => t.relatedPlayerId === userPlayer.id && t.transferOfferClubId && !t.resolved
+    );
+    assert.ok(offerThread, 'Should generate an incoming transfer offer thread');
+    assert.ok((offerThread!.transferOfferFee ?? 0) >= 25_000);
+
+    // Accept the offer
+    career = applyChatReplyToState(career, offerThread!.id, 'offer-accept');
+    const soldPlayer = career.players.find((p) => p.id === userPlayer.id)!;
+    const updatedClub = career.clubs.find((c) => c.id === 't-d1-0')!;
+    assert.equal(soldPlayer.teamId, offerThread!.transferOfferClubId);
+    assert.equal(updatedClub.budget, initialBudget + (offerThread!.transferOfferFee ?? 0));
+    assert.equal(career.threads.find((t) => t.id === offerThread!.id)!.resolved, true);
+  });
+
+  it('simulates ALL divisions (1st, 2nd, 3rd) Playoffs + Liguillas and promotes/relegates AI clubs across seasons', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Ignacio Vera',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    career = simulateUntilDate(career, '2027-11-28');
+    assert.equal(career.seasonStage, 'FIN_TEMPORADA');
+    assert.ok(career.seasonSummary, 'Season summary must exist');
+
+    // Verify Playoffs were played in ALL 3 divisions (1, 2, 3)
+    for (const div of [1, 2, 3] as const) {
+      const divFinals = career.matches.filter(
+        (m) => m.competition === 'PLAYOFFS' && m.divisionLevel === div && m.bracketRound === 'FINAL' && m.played
+      );
+      assert.equal(divFinals.length, 1, `Division ${div} must have a completed Playoff Final`);
+    }
+
+    // Verify Liguilla 1-2 and 2-3 standings exist with played matches
+    const lig12 = computeLiguillaStandings(career.clubs, career.matches, '1-2');
+    const lig23 = computeLiguillaStandings(career.clubs, career.matches, '2-3');
+    assert.ok(lig12.length >= 4 && lig12.some((r) => r.pj > 0), 'Liguilla 1-2 must be simulated');
+    assert.ok(lig23.length >= 4 && lig23.some((r) => r.pj > 0), 'Liguilla 2-3 must be simulated');
+
+    // Verify real promotions & relegations across divisions
+    const movements = career.seasonSummary!.divisionMovements ?? [];
+    assert.ok(movements.length >= 4, 'Should have promotions and relegations across divisions');
+
+    const nextSeason = startNextSeason(career, career.userClubId, false);
+    for (const mv of movements) {
+      const movedClub = nextSeason.clubs.find((c) => c.id === mv.clubId)!;
+      assert.equal(
+        movedClub.divisionLevel,
+        mv.toDiv,
+        `${mv.clubName} should move from div ${mv.fromDiv} to div ${mv.toDiv}`
+      );
+    }
+  });
+
+  it('steps through realistic 2D pass/shot trajectories and goal celebration state cleanly', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const home = clubs[0];
+    const away = clubs[1];
+    const homeStarters = players.filter((p) => p.teamId === home.id).slice(0, 7);
+    const awayStarters = players.filter((p) => p.teamId === away.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: {
+        id: 'm-phys-test',
+        seasonYear: 2027,
+        dateISO: '2027-03-14',
+        time: '15:00',
+        competition: 'LIGA',
+        roundLabel: 'Fecha 1',
+        divisionLevel: 1,
+        homeClubId: home.id,
+        awayClubId: away.id,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        periodScores: [],
+        attendance: 200,
+        highlights: [],
+        isUserMatch: true,
+      },
+      sportType: 'futbol7',
+      homeClub: home,
+      awayClub: away,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 60,
+    });
+
+    let sawPassOrShot = false;
+    let sawGoalEvent = false;
+    let seed = 1;
+    const detRng = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < 160 && sim.status === 'PLAYING'; i += 1) {
+      sim = stepLiveMatchSim(sim, 0.25, home, away, detRng, false);
+      assert.ok(!Number.isNaN(sim.ballX) && !Number.isNaN(sim.ballY), 'Ball coords must be valid');
+      if (sim.phase === 'PASS_FLIGHT' || sim.phase === 'SHOT_FLIGHT') sawPassOrShot = true;
+      if (sim.goalEvent) sawGoalEvent = true;
+    }
+
+    assert.ok(sawPassOrShot, 'Should transition through pass or shot flight phases');
+    assert.ok(sawGoalEvent || sim.highlights.length > 0, 'Should generate visual events/highlights');
   });
 });

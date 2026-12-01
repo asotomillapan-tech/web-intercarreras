@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,11 +10,12 @@ import {
   Trophy,
   User,
 } from 'lucide-react';
-import { UFRO_CAREERS } from '../../data/ufroSeed';
+import { LOGO_LIGHT_SVG, UFRO_CAREERS } from '../../data/ufroSeed';
 import type { DtCareerLeaderboardRecord } from '../../services/repositories/votingRepository';
 import type { ManagerGender } from '../../domain/dtCareer/types';
 import { getCareerYearsTotal } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
+import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 interface DtSetupViewProps {
   initialName: string;
@@ -82,11 +84,16 @@ export function DtSetupView({
   };
 
   return (
-    <div className="min-h-[82vh] bg-[#050507] text-zinc-100 pb-16">
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+      className="min-h-[82vh] bg-[#050507] text-zinc-100 pb-16"
+    >
       {/* Header */}
-      <div className="border-b border-white/[0.08]">
+      <div className="border-b border-white/[0.08] bg-[#08080c]/70 backdrop-blur-md">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <button
               type="button"
               onClick={onBackToHub}
@@ -96,11 +103,19 @@ export function DtSetupView({
               <span>Volver a Minijuegos</span>
             </button>
             <h1 className="text-2xl sm:text-3xl font-medium tracking-[-0.03em] text-white">
-              Modo Carrera <span className="font-editorial text-[#c8ceff]">Director Técnico</span>
+              Modo Carrera{' '}
+              <span className="font-editorial text-[#c8ceff]">Director Técnico</span>
             </h1>
           </div>
-          <div className="text-xs text-zinc-400 font-mono tabular-nums">
-            TEMPORADA 2027 · INTERCARRERAS UFRO
+          <div className="flex items-center gap-3">
+            <img
+              src={LOGO_LIGHT_SVG}
+              alt="Intercarreras UFRO"
+              className="h-6 w-auto opacity-85"
+            />
+            <span className="text-xs text-zinc-400 font-mono tabular-nums">
+              TEMPORADA 2027
+            </span>
           </div>
         </div>
       </div>
@@ -111,11 +126,14 @@ export function DtSetupView({
           {/* LEFT: Manager creation form + Resume card */}
           <div className="lg:col-span-5 space-y-5">
             {hasSavedCareer && savedCareerSummary && (
-              <div className="rounded-2xl bg-[#0c0c10] border border-[#707ef9]/40 p-5 space-y-3">
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
+                className="obsidian-card rounded-2xl border-[#707ef9]/45 p-5 space-y-3"
+              >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#c8ceff] uppercase tracking-[0.08em]">
-                    Carrera guardada
-                  </span>
+                  <SectionKicker index="01" label="Carrera guardada" />
                   <span className="text-xs font-mono text-zinc-400 tabular-nums">
                     {savedCareerSummary.seasonYear}
                   </span>
@@ -127,38 +145,41 @@ export function DtSetupView({
                   <p className="text-xs text-zinc-400 mt-0.5">{savedCareerSummary.dateLabel}</p>
                 </div>
                 <div className="flex flex-wrap gap-2.5 pt-1">
-                  <button
+                  <motion.button
                     type="button"
                     id="btn-dt-resume"
+                    whileTap={{ scale: 0.985 }}
                     onClick={onResumeSaved}
-                    className="flex-1 min-h-[44px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium px-4 py-2.5 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium px-5 py-2.5 flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>Continuar carrera</span>
-                  </button>
+                  </motion.button>
                   <button
                     type="button"
                     onClick={onDeleteSaved}
-                    className="min-h-[44px] rounded-xl border border-white/[0.1] hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-medium px-3.5 py-2.5 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="min-h-[44px] rounded-full border border-white/[0.12] hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-medium px-4 py-2.5 flex items-center gap-1.5 transition-colors cursor-pointer"
                     title="Borrar partida local"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Borrar</span>
                   </button>
                 </div>
-              </div>
+              </motion.div>
             )}
 
             <form
               onSubmit={handleSubmit}
-              className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-6 space-y-5"
+              className="obsidian-card rounded-2xl p-6 space-y-5"
             >
-              <div className="space-y-1 border-b border-white/[0.08] pb-4">
-                <div className="flex items-center gap-2 text-xs text-[#a5b0ff] font-medium">
+              <div className="space-y-1.5 border-b border-white/[0.08] pb-4">
+                <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
                   <Briefcase className="w-3.5 h-3.5" />
                   <span>Credencial de Entrenador</span>
                 </div>
-                <h2 className="text-xl font-medium text-white">Datos del Director Técnico</h2>
+                <h2 className="text-xl font-medium text-white">
+                  Datos del <span className="font-editorial text-[#c8ceff]">Director Técnico</span>
+                </h2>
                 <p className="text-xs text-zinc-400">
                   Tu carrera universitaria define cuántos años podrás dirigir en el Intercarreras (con opción de Postgrado).
                 </p>
@@ -181,7 +202,7 @@ export function DtSetupView({
                       onChange={(e) => setName(e.target.value)}
                       maxLength={48}
                       placeholder="Ej. Matías Valenzuela"
-                      className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] focus:border-[#707ef9] focus:outline-none pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600"
+                      className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] focus:border-[#707ef9] focus:outline-none pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors"
                     />
                   </div>
                 </div>
@@ -190,18 +211,19 @@ export function DtSetupView({
                   <span className="block text-xs font-medium text-zinc-300 mb-1.5">Género</span>
                   <div className="grid grid-cols-3 gap-2">
                     {(['Masculino', 'Femenino', 'Otro'] as ManagerGender[]).map((g) => (
-                      <button
+                      <motion.button
                         key={g}
                         type="button"
+                        whileTap={{ scale: 0.97 }}
                         onClick={() => setGender(g)}
-                        className={`min-h-[44px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        className={`min-h-[42px] rounded-full text-xs font-medium border transition-colors cursor-pointer ${
                           gender === g
-                            ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
+                            ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                             : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         {g}
-                      </button>
+                      </motion.button>
                     ))}
                   </div>
                 </div>
@@ -240,27 +262,29 @@ export function DtSetupView({
                 </p>
               )}
 
-              <button
+              <motion.button
                 type="submit"
                 id="btn-dt-to-team-select"
-                className="w-full min-h-[46px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium px-5 py-3 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.985 }}
+                className="w-full min-h-[48px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium px-6 py-3 flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>Elegir equipo</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
+              </motion.button>
             </form>
           </div>
 
           {/* RIGHT: Global Weekly Rankings */}
-          <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
-            <div className="p-6 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+          <div className="lg:col-span-7 obsidian-card rounded-2xl overflow-hidden">
+            <div className="p-6 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 bg-[#0c0c10]">
               <div>
-                <div className="flex items-center gap-2 text-xs text-[#a5b0ff] font-medium">
+                <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
                   <Trophy className="w-3.5 h-3.5" />
                   <span>Ranking Global Semanal</span>
                 </div>
-                <h2 className="text-xl font-medium text-white mt-0.5">
-                  Mejores Carreras de DT · UFRO
+                <h2 className="text-xl font-medium text-white mt-1">
+                  Mejores Carreras de <span className="font-editorial text-[#c8ceff]">DT · UFRO</span>
                 </h2>
               </div>
               <span className="text-xs font-mono text-zinc-400 tabular-nums">
@@ -273,7 +297,7 @@ export function DtSetupView({
                 {[1, 2, 3, 4].map((i) => (
                   <div
                     key={i}
-                    className="h-12 rounded-xl bg-white/[0.04] animate-pulse"
+                    className="h-12 rounded-xl bg-white/[0.04]"
                   />
                 ))}
               </div>
@@ -296,9 +320,13 @@ export function DtSetupView({
                     <tr className="border-b border-white/[0.08] text-[11px] uppercase tracking-[0.06em] text-zinc-500">
                       <th className="py-3 pl-5 pr-2 font-medium w-10">#</th>
                       <th className="py-3 px-2 font-medium">Director Técnico</th>
-                      <th className="py-3 px-2 font-medium hidden sm:table-cell">Club · Disciplina</th>
+                      <th className="py-3 px-2 font-medium hidden sm:table-cell">
+                        Club · Disciplina
+                      </th>
                       <th className="py-3 px-2 font-medium text-right">Títulos</th>
-                      <th className="py-3 px-2 font-medium text-right hidden sm:table-cell">Récord</th>
+                      <th className="py-3 px-2 font-medium text-right hidden sm:table-cell">
+                        Récord
+                      </th>
                       <th className="py-3 pl-2 pr-5 font-medium text-right">Puntaje</th>
                     </tr>
                   </thead>
@@ -306,7 +334,7 @@ export function DtSetupView({
                     {leaderboard.slice(0, 15).map((entry, idx) => (
                       <tr
                         key={entry.id}
-                        className="hover:bg-white/[0.02] transition-colors"
+                        className="hover:bg-white/[0.025] transition-colors"
                       >
                         <td className="py-3 pl-5 pr-2 font-mono text-zinc-400 tabular-nums">
                           {idx + 1}
@@ -355,6 +383,6 @@ export function DtSetupView({
           </div>
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }

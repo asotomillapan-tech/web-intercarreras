@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
   FastForward,
@@ -8,6 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
@@ -26,6 +28,7 @@ import {
 } from '../../domain/dtCareer/matchSimEngine';
 import { formatCareerDateSpanish } from '../../domain/dtCareer/seasonEngine';
 import { TeamCrest } from '../TeamCrest';
+import { EDITORIAL_EASE, ModalBackdrop, SectionKicker } from '../MotionPrimitives';
 
 interface DtMatchdayViewProps {
   state: DtCareerState;
@@ -61,7 +64,7 @@ export function DtMatchdayView({
     return ordered;
   };
 
-  // Match-only lineup override (never mutates club.tactics!)
+  // Match-only lineup override (never mutates club.tactics)
   const [stage, setStage] = useState<'pre' | 'live' | 'post'>('pre');
   const [matchOnlyStarters, setMatchOnlyStarters] = useState<DtPlayer[]>(() =>
     pickInitialStarters(userClub)
@@ -77,6 +80,10 @@ export function DtMatchdayView({
     () => state.players.filter((p) => p.teamId === userClub.id),
     [state.players, userClub.id]
   );
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [stage]);
 
   const startLiveMatch = () => {
     const homeStarters =
@@ -103,7 +110,7 @@ export function DtMatchdayView({
     setStage('live');
   };
 
-  // Live 2D simulation loop (runs smoothly at ~5 ticks/sec)
+  // Smooth ~7.7 ticks/sec 2D tactical match simulation loop
   useEffect(() => {
     if (stage !== 'live' || !sim || sim.status !== 'PLAYING' || showTacticModal) return;
     const effectiveHome: DtClub =
@@ -118,13 +125,13 @@ export function DtMatchdayView({
     const id = window.setInterval(() => {
       setSim((prev) => {
         if (!prev || prev.status !== 'PLAYING') return prev;
-        const next = stepLiveMatchSim(prev, 0.25, effectiveHome, effectiveAway);
+        const next = stepLiveMatchSim(prev, 0.2, effectiveHome, effectiveAway);
         if (next.status === 'FINISHED') {
           setStage('post');
         }
         return next;
       });
-    }, 220);
+    }, 130);
 
     return () => window.clearInterval(id);
   }, [stage, sim?.status, showTacticModal, homeClub, awayClub, userSide, matchOnlyMentality]);
@@ -157,19 +164,19 @@ export function DtMatchdayView({
 
   const pitchBg =
     meta.sportType === 'futbol7'
-      ? '#0f472e'
+      ? '#0d442b'
       : meta.sportType === 'voleibol'
-        ? '#1a304d'
-        : '#472c18';
+        ? '#142947'
+        : '#3d2412';
 
   const renderRosterColumn = (
     club: DtClub,
     entities: SimEntity[],
     align: 'left' | 'right'
   ) => (
-    <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+    <div className="obsidian-card rounded-2xl overflow-hidden">
       <div
-        className={`px-4 py-3 border-b border-white/[0.08] flex items-center gap-2.5 ${
+        className={`px-4 py-3 border-b border-white/[0.08] flex items-center gap-2.5 bg-[#0c0c10] ${
           align === 'right' ? 'flex-row-reverse text-right' : ''
         }`}
       >
@@ -188,50 +195,320 @@ export function DtMatchdayView({
       </div>
 
       <div className="divide-y divide-white/[0.06]">
-        {entities.map((e) => (
-          <div key={e.playerId} className="px-3.5 py-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-zinc-200 truncate">
-                <span className="font-mono text-zinc-500 mr-1.5">#{e.dorsal}</span>
-                {e.name.split(' ')[0]}
-              </span>
-              <span className="font-mono font-semibold text-[#c8ceff] tabular-nums shrink-0">
-                {e.rating.toFixed(1)}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="flex-1 h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-                <div
-                  className={`h-full transition-all ${
-                    e.fitness >= 65
-                      ? 'bg-emerald-400'
-                      : e.fitness >= 45
-                        ? 'bg-amber-400'
-                        : 'bg-rose-400'
-                  }`}
-                  style={{ width: `${Math.round(e.fitness)}%` }}
-                />
+        {entities.map((e) => {
+          const hasBall = sim?.ballOwnerId === e.playerId;
+          return (
+            <div
+              key={e.playerId}
+              className={`px-3.5 py-2.5 space-y-1.5 transition-colors ${
+                hasBall ? 'bg-[#707ef9]/14' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-200 truncate">
+                  <span className="font-mono text-zinc-500 mr-1.5">#{e.dorsal}</span>
+                  {e.name.split(' ')[0]}
+                  {e.goalsOrPoints > 0 && (
+                    <span className="ml-1.5 text-[10px] font-mono text-amber-300 tabular-nums">
+                      ({e.goalsOrPoints})
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono font-semibold text-[#c8ceff] tabular-nums shrink-0">
+                  {e.rating.toFixed(1)}
+                </span>
               </div>
-              <span className="text-[10px] font-mono text-zinc-500 tabular-nums w-7 text-right">
-                {Math.round(e.fitness)}%
-              </span>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      e.fitness >= 65
+                        ? 'bg-emerald-400'
+                        : e.fitness >= 45
+                          ? 'bg-amber-400'
+                          : 'bg-rose-400'
+                    }`}
+                    style={{ width: `${Math.round(e.fitness)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500 tabular-nums w-7 text-right">
+                  {Math.round(e.fitness)}%
+                </span>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 
+  const renderCourtMarkings = () => {
+    if (meta.sportType === 'futbol7') {
+      return (
+        <>
+          {/* Alternating mowed turf stripes */}
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <rect
+              key={i}
+              x={3 + i * 11.75}
+              y="3"
+              width="11.75"
+              height="56"
+              fill={i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)'}
+            />
+          ))}
+          {/* Outer lines */}
+          <rect
+            x="3"
+            y="3"
+            width="94"
+            height="56"
+            fill="none"
+            stroke="rgba(255,255,255,0.48)"
+            strokeWidth="0.6"
+          />
+          {/* Halfway line & center circle */}
+          <line
+            x1="50"
+            y1="3"
+            x2="50"
+            y2="59"
+            stroke="rgba(255,255,255,0.45)"
+            strokeWidth="0.55"
+          />
+          <circle
+            cx="50"
+            cy="31"
+            r="7.2"
+            fill="none"
+            stroke="rgba(255,255,255,0.42)"
+            strokeWidth="0.55"
+          />
+          <circle cx="50" cy="31" r="0.7" fill="rgba(255,255,255,0.65)" />
+          {/* Left penalty & goal box */}
+          <rect
+            x="3"
+            y="16"
+            width="12.5"
+            height="30"
+            fill="none"
+            stroke="rgba(255,255,255,0.42)"
+            strokeWidth="0.5"
+          />
+          <rect
+            x="3"
+            y="22.5"
+            width="4.5"
+            height="17"
+            fill="none"
+            stroke="rgba(255,255,255,0.35)"
+            strokeWidth="0.45"
+          />
+          <circle cx="11.5" cy="31" r="0.55" fill="rgba(255,255,255,0.55)" />
+          <path
+            d="M 15.5 25 A 6.5 6.5 0 0 1 15.5 37"
+            fill="none"
+            stroke="rgba(255,255,255,0.35)"
+            strokeWidth="0.45"
+          />
+          {/* Right penalty & goal box */}
+          <rect
+            x="84.5"
+            y="16"
+            width="12.5"
+            height="30"
+            fill="none"
+            stroke="rgba(255,255,255,0.42)"
+            strokeWidth="0.5"
+          />
+          <rect
+            x="92.5"
+            y="22.5"
+            width="4.5"
+            height="17"
+            fill="none"
+            stroke="rgba(255,255,255,0.35)"
+            strokeWidth="0.45"
+          />
+          <circle cx="88.5" cy="31" r="0.55" fill="rgba(255,255,255,0.55)" />
+          <path
+            d="M 84.5 25 A 6.5 6.5 0 0 0 84.5 37"
+            fill="none"
+            stroke="rgba(255,255,255,0.35)"
+            strokeWidth="0.45"
+          />
+          {/* Left & Right Goals with net fill */}
+          <rect
+            x="0.8"
+            y="24.2"
+            width="2.2"
+            height="13.6"
+            fill="rgba(255,255,255,0.12)"
+            stroke="rgba(255,255,255,0.85)"
+            strokeWidth="0.55"
+          />
+          <rect
+            x="97"
+            y="24.2"
+            width="2.2"
+            height="13.6"
+            fill="rgba(255,255,255,0.12)"
+            stroke="rgba(255,255,255,0.85)"
+            strokeWidth="0.55"
+          />
+        </>
+      );
+    }
+
+    if (meta.sportType === 'voleibol') {
+      return (
+        <>
+          <rect
+            x="6"
+            y="5"
+            width="88"
+            height="52"
+            fill="#9b562c"
+            fillOpacity="0.42"
+            stroke="rgba(255,255,255,0.75)"
+            strokeWidth="0.65"
+          />
+          {/* 3-meter attack lines */}
+          <line
+            x1="35"
+            y1="5"
+            x2="35"
+            y2="57"
+            stroke="rgba(255,255,255,0.5)"
+            strokeWidth="0.45"
+          />
+          <line
+            x1="65"
+            y1="5"
+            x2="65"
+            y2="57"
+            stroke="rgba(255,255,255,0.5)"
+            strokeWidth="0.45"
+          />
+          {/* Central net */}
+          <line
+            x1="50"
+            y1="3"
+            x2="50"
+            y2="59"
+            stroke="#ffffff"
+            strokeWidth="0.9"
+            strokeDasharray="1.6 1.2"
+          />
+          <circle cx="50" cy="3.5" r="0.9" fill="#e4e4e7" />
+          <circle cx="50" cy="58.5" r="0.9" fill="#e4e4e7" />
+        </>
+      );
+    }
+
+    // Basketball / 3x3 court
+    return (
+      <>
+        <rect
+          x="3"
+          y="3"
+          width="94"
+          height="56"
+          fill="rgba(217,119,6,0.08)"
+          stroke="rgba(255,255,255,0.55)"
+          strokeWidth="0.6"
+        />
+        <line
+          x1="50"
+          y1="3"
+          x2="50"
+          y2="59"
+          stroke="rgba(255,255,255,0.45)"
+          strokeWidth="0.55"
+        />
+        <circle
+          cx="50"
+          cy="31"
+          r="6.5"
+          fill="rgba(112,126,249,0.16)"
+          stroke="rgba(255,255,255,0.5)"
+          strokeWidth="0.55"
+        />
+        {/* Left Key & 3pt arc */}
+        <rect
+          x="3"
+          y="21"
+          width="15"
+          height="20"
+          fill="rgba(112,126,249,0.18)"
+          stroke="rgba(255,255,255,0.5)"
+          strokeWidth="0.5"
+        />
+        <circle
+          cx="18"
+          cy="31"
+          r="5"
+          fill="none"
+          stroke="rgba(255,255,255,0.4)"
+          strokeWidth="0.45"
+        />
+        <path
+          d="M 3 10 L 14 10 A 21 21 0 0 1 14 52 L 3 52"
+          fill="none"
+          stroke="rgba(255,255,255,0.48)"
+          strokeWidth="0.5"
+        />
+        <line x1="5.2" y1="27.5" x2="5.2" y2="34.5" stroke="#ffffff" strokeWidth="0.7" />
+        <circle cx="6.7" cy="31" r="1.1" fill="none" stroke="#f97316" strokeWidth="0.55" />
+
+        {/* Right Key & 3pt arc */}
+        <rect
+          x="82"
+          y="21"
+          width="15"
+          height="20"
+          fill="rgba(112,126,249,0.18)"
+          stroke="rgba(255,255,255,0.5)"
+          strokeWidth="0.5"
+        />
+        <circle
+          cx="82"
+          cy="31"
+          r="5"
+          fill="none"
+          stroke="rgba(255,255,255,0.4)"
+          strokeWidth="0.45"
+        />
+        <path
+          d="M 97 10 L 86 10 A 21 21 0 0 0 86 52 L 97 52"
+          fill="none"
+          stroke="rgba(255,255,255,0.48)"
+          strokeWidth="0.5"
+        />
+        <line x1="94.8" y1="27.5" x2="94.8" y2="34.5" stroke="#ffffff" strokeWidth="0.7" />
+        <circle cx="93.3" cy="31" r="1.1" fill="none" stroke="#f97316" strokeWidth="0.55" />
+      </>
+    );
+  };
+
   // STAGE 1: PRE-MATCH BRIEFING
   if (stage === 'pre') {
     return (
-      <div className="min-h-[80vh] bg-[#050507] text-zinc-100 py-8 px-4">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+        className="min-h-[80vh] bg-[#050507] text-zinc-100 py-8 px-4"
+      >
         <div className="max-w-3xl mx-auto space-y-6">
-          <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.1] p-6 sm:p-8 space-y-6">
+          <div className="obsidian-card rounded-3xl p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-4 text-xs text-zinc-400">
-              <span className="font-mono text-[#c8ceff] uppercase">
-                {match.roundLabel}
-              </span>
+              <div className="flex items-center gap-2.5">
+                <img src={LOGO_LIGHT_SVG} alt="Intercarreras UFRO" className="h-5 w-auto opacity-80" />
+                <span className="font-mono text-[#c8ceff] uppercase">
+                  {match.roundLabel}
+                </span>
+              </div>
               <span className="font-mono tabular-nums">
                 {formatCareerDateSpanish(match.dateISO)} · {match.time} hrs
               </span>
@@ -254,8 +531,8 @@ export function DtMatchdayView({
                   Local · OVR {homeClub.strengthOvr}
                 </span>
               </div>
-              <div className="col-span-1 text-center font-mono text-xs text-zinc-500">
-                VS
+              <div className="col-span-1 text-center font-editorial text-lg text-[#c8ceff]">
+                vs
               </div>
               <div className="col-span-5 flex flex-col items-center text-center gap-2.5">
                 <TeamCrest
@@ -288,7 +565,7 @@ export function DtMatchdayView({
               <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4">
                 <p className="text-zinc-500">Previa @notintercarreras</p>
                 <p className="text-zinc-200 mt-0.5">
-                  Ambiente encendido en la UFRO: ambos planteles buscan golpear desde el primer minuto.
+                  Ambiente encendido en la UFRO: ambos planteles salen con todo desde el primer minuto.
                 </p>
               </div>
             </div>
@@ -297,47 +574,51 @@ export function DtMatchdayView({
               <button
                 type="button"
                 onClick={onCancelBack}
-                className="min-h-[46px] px-4 rounded-xl border border-white/[0.1] text-xs text-zinc-300 hover:text-white cursor-pointer"
+                className="min-h-[46px] px-5 rounded-full border border-white/[0.12] text-xs text-zinc-300 hover:text-white cursor-pointer"
               >
                 Volver a Central
               </button>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => setShowTacticModal(true)}
-                  className="min-h-[46px] px-4 rounded-xl bg-[#111117] border border-white/[0.12] hover:border-[#707ef9] text-xs font-medium text-white inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[46px] px-5 rounded-full bg-[#111117] border border-white/[0.12] hover:border-[#707ef9] text-xs font-medium text-white inline-flex items-center gap-2 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
                   <span>Ajustar táctica (solo este partido)</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   id="btn-dt-kickoff"
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={startLiveMatch}
-                  className="min-h-[46px] px-6 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[46px] px-7 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   <span>Comenzar partido</span>
-                </button>
+                </motion.button>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Pre-Match Temporary Tactic Modal */}
-        {showTacticModal && (
-          <MatchTacticModal
-            title="Ajuste táctico previo (solo para este partido)"
-            starters={matchOnlyStarters}
-            fullSquad={userFullSquad}
-            mentality={matchOnlyMentality}
-            onChangeMentality={setMatchOnlyMentality}
-            onSwap={handleInMatchSub}
-            onClose={() => setShowTacticModal(false)}
-          />
-        )}
-      </div>
+        <AnimatePresence>
+          {showTacticModal && (
+            <MatchTacticModal
+              title="Ajuste táctico previo (solo para este partido)"
+              starters={matchOnlyStarters}
+              fullSquad={userFullSquad}
+              mentality={matchOnlyMentality}
+              onChangeMentality={setMatchOnlyMentality}
+              onSwap={handleInMatchSub}
+              onClose={() => setShowTacticModal(false)}
+            />
+          )}
+        </AnimatePresence>
+      </motion.div>
     );
   }
 
@@ -345,12 +626,17 @@ export function DtMatchdayView({
   if (stage === 'post' && sim) {
     const mvp = [...sim.entities].sort((a, b) => b.rating - a.rating)[0];
     return (
-      <div className="min-h-[80vh] bg-[#050507] text-zinc-100 py-8 px-4">
-        <div className="max-w-3xl mx-auto rounded-3xl bg-[#0c0c10] border border-white/[0.1] p-6 sm:p-8 space-y-6">
-          <div className="text-center space-y-1">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-[#a5b0ff]">
-              Resultado Final · {match.roundLabel}
-            </p>
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+        className="min-h-[80vh] bg-[#050507] text-zinc-100 py-8 px-4"
+      >
+        <div className="max-w-3xl mx-auto obsidian-card rounded-3xl p-6 sm:p-8 space-y-6">
+          <div className="text-center space-y-2">
+            <div className="flex justify-center">
+              <SectionKicker index="FT" label={`Resultado Final · ${match.roundLabel}`} />
+            </div>
             <div className="flex items-center justify-center gap-6 py-4">
               <div className="flex flex-col items-center gap-1.5 w-32">
                 <TeamCrest
@@ -427,16 +713,17 @@ export function DtMatchdayView({
             </div>
           )}
 
-          <button
+          <motion.button
             type="button"
             id="btn-dt-postmatch-continue"
+            whileTap={{ scale: 0.985 }}
             onClick={() => onFinishMatch(match.id, sim)}
-            className="w-full min-h-[48px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium cursor-pointer"
+            className="w-full min-h-[48px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium cursor-pointer"
           >
             Continuar
-          </button>
+          </motion.button>
         </div>
-      </div>
+      </motion.div>
     );
   }
 
@@ -455,11 +742,22 @@ export function DtMatchdayView({
     Math.ceil(sim.periodDurationSeconds - sim.elapsedInPeriod)
   );
 
+  const mapX = (x: number) => 3 + (x / 100) * 94;
+  const mapY = (y: number) => 3 + (y / 100) * 56;
+  const ballSvgX = mapX(sim.ballX);
+  const ballSvgY = mapY(sim.ballY);
+  const ballRadius =
+    sim.phase === 'SHOT_FLIGHT'
+      ? 1.75
+      : sim.phase === 'PASS_FLIGHT'
+        ? 1.5
+        : 1.35;
+
   return (
     <div className="min-h-[82vh] bg-[#050507] text-zinc-100 py-5 px-4">
       <div className="max-w-[1380px] mx-auto space-y-4">
         {/* Top Live Scoreboard */}
-        <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.1] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="obsidian-card rounded-2xl px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <TeamCrest
               escudo={awayClub.escudo}
@@ -473,9 +771,25 @@ export function DtMatchdayView({
           </div>
 
           <div className="flex items-center gap-4">
-            <span className="text-2xl sm:text-3xl font-mono font-semibold text-white tabular-nums">
-              {sim.awayScore} — {sim.homeScore}
-            </span>
+            <div className="flex items-center gap-2 text-2xl sm:text-3xl font-mono font-semibold text-white tabular-nums">
+              <motion.span
+                key={`away-${sim.awayScore}`}
+                initial={{ scale: 1.35, color: '#c8ceff' }}
+                animate={{ scale: 1, color: '#ffffff' }}
+                transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+              >
+                {sim.awayScore}
+              </motion.span>
+              <span className="text-zinc-500">—</span>
+              <motion.span
+                key={`home-${sim.homeScore}`}
+                initial={{ scale: 1.35, color: '#c8ceff' }}
+                animate={{ scale: 1, color: '#ffffff' }}
+                transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+              >
+                {sim.homeScore}
+              </motion.span>
+            </div>
             <div className="text-left border-l border-white/[0.12] pl-3">
               <p className="text-[11px] font-mono text-[#c8ceff] uppercase tabular-nums">
                 {meta.periodLabel} {sim.period}/{sim.totalPeriods}
@@ -511,7 +825,7 @@ export function DtMatchdayView({
           {/* Center: 2D Animated Pitch + Live Banner + Controls */}
           <div className="lg:col-span-6 space-y-3">
             <div
-              className="relative w-full aspect-[16/10] rounded-2xl border border-white/[0.14] overflow-hidden"
+              className="relative w-full aspect-[16/10] rounded-2xl border border-white/[0.16] overflow-hidden shadow-2xl"
               style={{ backgroundColor: pitchBg }}
             >
               <svg
@@ -519,56 +833,45 @@ export function DtMatchdayView({
                 className="w-full h-full"
                 aria-label="Simulador visual 2D del partido"
               >
-                {/* Field / Court Markings */}
-                <rect
-                  x="3"
-                  y="3"
-                  width="94"
-                  height="56"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.35)"
-                  strokeWidth="0.6"
-                />
-                <line
-                  x1="50"
-                  y1="3"
-                  x2="50"
-                  y2="59"
-                  stroke="rgba(255,255,255,0.4)"
-                  strokeWidth="0.6"
-                />
-                <circle
-                  cx="50"
-                  cy="31"
-                  r="7"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.35)"
-                  strokeWidth="0.5"
-                />
-                <rect
-                  x="3"
-                  y="17"
-                  width="11"
-                  height="28"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.32)"
-                  strokeWidth="0.5"
-                />
-                <rect
-                  x="86"
-                  y="17"
-                  width="11"
-                  height="28"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.32)"
-                  strokeWidth="0.5"
-                />
+                {renderCourtMarkings()}
 
-                {/* Moving Player Circles */}
+                {/* Ball Motion Trail */}
+                {sim.ballTrail.length > 1 && (
+                  <polyline
+                    points={sim.ballTrail
+                      .map((pt) => `${mapX(pt.x).toFixed(2)},${mapY(pt.y).toFixed(2)}`)
+                      .join(' ')}
+                    fill="none"
+                    stroke={
+                      sim.phase === 'SHOT_FLIGHT'
+                        ? 'rgba(251, 191, 36, 0.72)'
+                        : 'rgba(255, 255, 255, 0.35)'
+                    }
+                    strokeWidth={sim.phase === 'SHOT_FLIGHT' ? '0.95' : '0.55'}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+                {sim.ballTrail.map((pt, idx) => {
+                  const opacity = ((idx + 1) / (sim.ballTrail.length + 1)) * 0.45;
+                  return (
+                    <circle
+                      key={idx}
+                      cx={mapX(pt.x)}
+                      cy={mapY(pt.y)}
+                      r={0.55 + (idx / Math.max(1, sim.ballTrail.length)) * 0.5}
+                      fill={sim.phase === 'SHOT_FLIGHT' ? '#fbbf24' : '#ffffff'}
+                      opacity={opacity}
+                    />
+                  );
+                })}
+
+                {/* Moving Player Dots */}
                 {sim.entities.map((e) => {
-                  const cx = 3 + (e.x / 100) * 94;
-                  const cy = 3 + (e.y / 100) * 56;
+                  const cx = mapX(e.x);
+                  const cy = mapY(e.y);
                   const isHome = e.side === 'home';
+                  const hasBall = sim.ballOwnerId === e.playerId;
                   const fill = isHome
                     ? userSide === 'home'
                       ? state.settings.primaryColor
@@ -576,25 +879,38 @@ export function DtMatchdayView({
                     : userSide === 'away'
                       ? state.settings.primaryColor
                       : '#e4e4e7';
-                  const textFill = !isHome && userSide !== 'away' ? '#050507' : '#ffffff';
+                  const textFill =
+                    !isHome && userSide !== 'away' ? '#050507' : '#ffffff';
                   return (
                     <g
                       key={e.playerId}
                       style={{
                         transform: `translate(${cx}px, ${cy}px)`,
-                        transition: 'transform 200ms linear',
+                        transition: 'transform 125ms linear',
                       }}
                     >
+                      {/* Subtle drop shadow */}
+                      <circle cy="0.55" r="2.9" fill="rgba(0,0,0,0.35)" />
+                      {/* Active ball carrier ring */}
+                      {hasBall && (
+                        <circle
+                          r="4.1"
+                          fill="none"
+                          stroke="#fbbf24"
+                          strokeWidth="0.55"
+                          strokeDasharray="1.8 1.2"
+                        />
+                      )}
                       <circle
-                        r="2.9"
+                        r="2.85"
                         fill={fill}
-                        stroke="#ffffff"
-                        strokeWidth="0.45"
+                        stroke={hasBall ? '#fbbf24' : '#ffffff'}
+                        strokeWidth={hasBall ? '0.6' : '0.45'}
                       />
                       <text
-                        y="1.05"
+                        y="0.98"
                         textAnchor="middle"
-                        fontSize="2.3"
+                        fontSize="2.25"
                         fontWeight="700"
                         fill={textFill}
                       >
@@ -604,55 +920,149 @@ export function DtMatchdayView({
                   );
                 })}
 
-                {/* Ball */}
-                <circle
-                  cx={3 + (sim.ballX / 100) * 94}
-                  cy={3 + (sim.ballY / 100) * 56}
-                  r="1.4"
-                  fill="#fbbf24"
-                  stroke="#050507"
-                  strokeWidth="0.35"
-                />
+                {/* Ball with shadow & dynamic flight size */}
+                <g
+                  style={{
+                    transform: `translate(${ballSvgX}px, ${ballSvgY}px)`,
+                    transition: 'transform 115ms linear',
+                  }}
+                >
+                  <circle cy="0.55" r={ballRadius} fill="rgba(0,0,0,0.4)" />
+                  <circle
+                    r={ballRadius}
+                    fill={sim.phase === 'SHOT_FLIGHT' ? '#fde047' : '#fbbf24'}
+                    stroke="#050507"
+                    strokeWidth="0.35"
+                  />
+                </g>
               </svg>
+
+              {/* Save / Post / Block Floating Callout */}
+              <AnimatePresence>
+                {sim.saveFlash && !sim.goalEvent && (
+                  <motion.div
+                    key={`${sim.saveFlash.text}-${Math.round(sim.saveFlash.x)}`}
+                    initial={{ opacity: 0, scale: 0.8, y: 6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.9, y: -8 }}
+                    transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1 rounded-full bg-[#050507]/90 border border-white/25 text-[11px] font-mono font-semibold tracking-[0.08em] text-amber-300 shadow-lg"
+                    style={{
+                      left: `${Math.min(82, Math.max(18, sim.saveFlash.x))}%`,
+                      top: `${Math.min(82, Math.max(18, sim.saveFlash.y))}%`,
+                    }}
+                  >
+                    {sim.saveFlash.text}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Animated Goal / Triple / Ace Celebration Overlay */}
+              <AnimatePresence>
+                {sim.goalEvent && (
+                  <motion.div
+                    key={`goal-${sim.homeScore}-${sim.awayScore}-${sim.goalEvent.scorerName}`}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#050507]/65 backdrop-blur-[2px]"
+                  >
+                    {/* Expanding shockwave rings */}
+                    <motion.div
+                      initial={{ scale: 0.4, opacity: 0.9 }}
+                      animate={{ scale: 2.3, opacity: 0 }}
+                      transition={{ duration: 1.05, ease: 'easeOut' }}
+                      className="absolute w-32 h-32 rounded-full border-2"
+                      style={{ borderColor: sim.goalEvent.clubColor }}
+                    />
+                    <motion.div
+                      initial={{ scale: 0.3, opacity: 0.7 }}
+                      animate={{ scale: 1.85, opacity: 0 }}
+                      transition={{ duration: 0.9, delay: 0.12, ease: 'easeOut' }}
+                      className="absolute w-32 h-32 rounded-full border"
+                      style={{ borderColor: '#ffffff' }}
+                    />
+
+                    {/* Celebration Card */}
+                    <motion.div
+                      initial={{ scale: 0.78, y: 14, opacity: 0 }}
+                      animate={{ scale: 1, y: 0, opacity: 1 }}
+                      exit={{ scale: 0.92, opacity: 0 }}
+                      transition={{ duration: 0.32, ease: EDITORIAL_EASE }}
+                      className="relative px-7 py-5 rounded-3xl bg-[#0c0c10]/95 border border-white/20 text-center space-y-1.5 shadow-2xl max-w-[85%]"
+                    >
+                      <p
+                        className="text-[11px] font-mono uppercase tracking-[0.18em]"
+                        style={{ color: '#c8ceff' }}
+                      >
+                        {sim.goalEvent.clubSigla} · +{sim.goalEvent.points}
+                      </p>
+                      <p className="text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-white">
+                        <span className="font-editorial text-[#c8ceff]">
+                          {sim.goalEvent.label}
+                        </span>
+                      </p>
+                      <p className="text-xs sm:text-sm font-medium text-white">
+                        <span className="font-mono text-amber-300 mr-1.5">
+                          #{sim.goalEvent.scorerDorsal}
+                        </span>
+                        {sim.goalEvent.scorerName}
+                      </p>
+                      {sim.goalEvent.assisterName && (
+                        <p className="text-[11px] text-zinc-400">
+                          Asistencia: {sim.goalEvent.assisterName}
+                        </p>
+                      )}
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Live Commentary Ticker */}
-            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] px-4 py-3 text-xs sm:text-sm text-zinc-200 flex items-center justify-between gap-3">
-              <span className="font-medium">{sim.lastBanner}</span>
+            <div className="obsidian-card rounded-xl px-4 py-3 text-xs sm:text-sm text-zinc-200 flex items-center justify-between gap-3">
+              <span className="font-medium truncate">{sim.lastBanner}</span>
+              <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-500 shrink-0">
+                {sim.possessionSide === 'home' ? homeClub.sigla : awayClub.sigla}
+              </span>
             </div>
 
-            {/* Bottom Controls: Ajuste táctico | Simular hasta el final / Continuar */}
+            {/* Bottom Controls */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
+              <motion.button
                 type="button"
                 id="btn-dt-live-tactics"
+                whileTap={{ scale: 0.985 }}
                 onClick={() => setShowTacticModal(true)}
-                className="min-h-[46px] rounded-xl bg-[#0c0c10] hover:bg-white/[0.06] border border-white/[0.12] text-white text-xs sm:text-sm font-medium px-4 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[46px] rounded-full bg-[#0c0c10] hover:bg-white/[0.06] border border-white/[0.12] text-white text-xs sm:text-sm font-medium px-5 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ArrowLeftRight className="w-4 h-4" />
                 <span>Ajuste táctico</span>
-              </button>
+              </motion.button>
 
               {sim.status === 'PERIOD_BREAK' ? (
-                <button
+                <motion.button
                   type="button"
                   id="btn-dt-next-period"
+                  whileTap={{ scale: 0.985 }}
                   onClick={handleContinueNextPeriod}
-                  className="min-h-[46px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs sm:text-sm font-medium px-4 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
+                  className="min-h-[46px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs sm:text-sm font-medium px-5 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   <span>Continuar</span>
-                </button>
+                </motion.button>
               ) : (
-                <button
+                <motion.button
                   type="button"
                   id="btn-dt-sim-to-end"
+                  whileTap={{ scale: 0.985 }}
                   onClick={handleSimToEnd}
-                  className="min-h-[46px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs sm:text-sm font-medium px-4 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
+                  className="min-h-[46px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs sm:text-sm font-medium px-5 py-2.5 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <FastForward className="w-4 h-4" />
                   <span>Simular hasta el final</span>
-                </button>
+                </motion.button>
               )}
             </div>
           </div>
@@ -669,7 +1079,7 @@ export function DtMatchdayView({
             <button
               type="button"
               onClick={() => setMobileRosterTab('home')}
-              className={`min-h-[40px] rounded-xl text-xs font-medium border cursor-pointer ${
+              className={`min-h-[40px] rounded-full text-xs font-medium border cursor-pointer ${
                 mobileRosterTab === 'home'
                   ? 'bg-white text-[#050507] border-white'
                   : 'bg-[#0c0c10] text-zinc-300 border-white/[0.08]'
@@ -680,7 +1090,7 @@ export function DtMatchdayView({
             <button
               type="button"
               onClick={() => setMobileRosterTab('away')}
-              className={`min-h-[40px] rounded-xl text-xs font-medium border cursor-pointer ${
+              className={`min-h-[40px] rounded-full text-xs font-medium border cursor-pointer ${
                 mobileRosterTab === 'away'
                   ? 'bg-white text-[#050507] border-white'
                   : 'bg-[#0c0c10] text-zinc-300 border-white/[0.08]'
@@ -696,17 +1106,19 @@ export function DtMatchdayView({
       </div>
 
       {/* Live In-Match Tactical Adjustment Modal */}
-      {showTacticModal && (
-        <MatchTacticModal
-          title="Ajuste táctico en vivo (no modifica tu táctica guardada)"
-          starters={currentStartersForModal}
-          fullSquad={userFullSquad}
-          mentality={matchOnlyMentality}
-          onChangeMentality={setMatchOnlyMentality}
-          onSwap={handleInMatchSub}
-          onClose={() => setShowTacticModal(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showTacticModal && (
+          <MatchTacticModal
+            title="Ajuste táctico en vivo (no modifica tu táctica guardada)"
+            starters={currentStartersForModal}
+            fullSquad={userFullSquad}
+            mentality={matchOnlyMentality}
+            onChangeMentality={setMatchOnlyMentality}
+            onSwap={handleInMatchSub}
+            onClose={() => setShowTacticModal(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -737,8 +1149,8 @@ function MatchTacticModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden">
+    <ModalBackdrop onClose={onClose} className="z-50 p-4">
+      <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl">
         <div className="px-5 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
           <h3 className="text-sm font-medium text-white">{title}</h3>
           <button
@@ -757,10 +1169,10 @@ function MatchTacticModal({
                 key={m}
                 type="button"
                 onClick={() => onChangeMentality(m)}
-                className={`flex-1 min-h-[38px] rounded-xl text-xs font-medium border cursor-pointer ${
+                className={`flex-1 min-h-[38px] rounded-full text-xs font-medium border cursor-pointer transition-colors ${
                   mentality === m
                     ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                    : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
                 }`}
               >
                 {m}
@@ -777,7 +1189,7 @@ function MatchTacticModal({
                     key={p.id}
                     type="button"
                     onClick={() => setSelectedOutId(p.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs border flex items-center justify-between cursor-pointer ${
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs border flex items-center justify-between cursor-pointer ${
                       selectedOutId === p.id
                         ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                         : 'bg-[#111117] border-white/[0.06] text-zinc-200'
@@ -786,7 +1198,7 @@ function MatchTacticModal({
                     <span className="truncate">
                       #{p.dorsal} {p.name}
                     </span>
-                    <span className="font-mono text-zinc-400">{p.ovr}</span>
+                    <span className="font-mono text-zinc-400 tabular-nums">{p.ovr}</span>
                   </button>
                 ))}
               </div>
@@ -808,12 +1220,14 @@ function MatchTacticModal({
                         onSwap(selectedOutId, p);
                         setSelectedOutId(null);
                       }}
-                      className="w-full text-left px-3 py-2 rounded-lg text-xs border bg-[#111117] border-white/[0.06] hover:border-emerald-400/50 disabled:opacity-40 text-zinc-200 flex items-center justify-between cursor-pointer"
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs border bg-[#111117] border-white/[0.06] hover:border-emerald-400/50 disabled:opacity-40 text-zinc-200 flex items-center justify-between cursor-pointer"
                     >
                       <span className="truncate">
                         #{p.dorsal} {p.name} ({p.position})
                       </span>
-                      <span className="font-mono text-emerald-400">{p.ovr}</span>
+                      <span className="font-mono text-emerald-400 tabular-nums">
+                        {p.ovr}
+                      </span>
                     </button>
                   ))
                 )}
@@ -825,13 +1239,13 @@ function MatchTacticModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+              className="min-h-[40px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
             >
               Reanudar partido
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

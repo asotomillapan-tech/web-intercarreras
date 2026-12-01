@@ -1,21 +1,37 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   Briefcase,
   Building2,
+  GitBranch,
   GraduationCap,
   Heart,
+  Layers,
+  ListOrdered,
   Trophy,
 } from 'lucide-react';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   EXPECTATION_LABELS,
   type DtCareerState,
+  type DtClub,
+  type DtMatch,
+  type DtStandingsRow,
 } from '../../domain/dtCareer/types';
 import {
   formatClp,
   getDivisionLabel,
 } from '../../domain/dtCareer/clubValuation';
-import { computeStandings } from '../../domain/dtCareer/seasonEngine';
+import {
+  computeDivisionMovements,
+  computeLiguillaStandings,
+  computeStandings,
+  formatCareerDateSpanish,
+} from '../../domain/dtCareer/seasonEngine';
+import { TeamCrest } from '../TeamCrest';
+import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 interface DtManagementTabProps {
   state: DtCareerState;
@@ -23,6 +39,8 @@ interface DtManagementTabProps {
   onStartNextSeason: (targetClubId: string, enrollPostgrado: boolean) => void;
   onTriggerFarewell: () => void;
 }
+
+type CompetitionViewMode = 'standings' | 'playoffs' | 'cups';
 
 export function DtManagementTab({
   state,
@@ -33,11 +51,80 @@ export function DtManagementTab({
   const [jobMessage, setJobMessage] = useState<string | null>(null);
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
+
+  const [selectedDiv, setSelectedDiv] = useState<1 | 2 | 3>(
+    userClub?.divisionLevel ?? 1
+  );
+  const [viewMode, setViewMode] = useState<CompetitionViewMode>('standings');
+
+  const clubMap = useMemo(
+    () => new Map<string, DtClub>(state.clubs.map((c) => [c.id, c])),
+    [state.clubs]
+  );
+
   if (!userClub) return null;
 
-  const standings = computeStandings(state.clubs, state.matches, userClub.divisionLevel);
+  const activeDiv: 1 | 2 | 3 = meta.hasDivisions ? selectedDiv : 1;
+  const standings = computeStandings(state.clubs, state.matches, activeDiv);
   const squad = state.players.filter((p) => p.teamId === userClub.id);
   const payroll = squad.reduce((acc, p) => acc + p.salary, 0);
+
+  const recentDivisionMatches = state.matches
+    .filter(
+      (m) =>
+        m.played &&
+        (m.divisionLevel ?? clubMap.get(m.homeClubId)?.divisionLevel ?? 1) === activeDiv &&
+        m.competition !== 'DESPEDIDA'
+    )
+    .slice(-6)
+    .reverse();
+
+  // Playoff matches for activeDiv
+  const divisionPlayoffs = state.matches.filter(
+    (m) =>
+      (m.competition === 'PLAYOFFS' || m.competition === 'FINAL_FOUR') &&
+      (m.divisionLevel ?? 1) === activeDiv
+  );
+
+  const repechajeMatches = divisionPlayoffs
+    .filter((m) => m.bracketRound === 'REPECHAJE')
+    .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+  const cuartosMatches = divisionPlayoffs
+    .filter((m) => m.bracketRound === 'CUARTOS')
+    .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+  const semiMatches = divisionPlayoffs
+    .filter((m) => m.bracketRound === 'SEMIFINAL')
+    .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0));
+  const finalMatches = divisionPlayoffs.filter((m) => m.bracketRound === 'FINAL');
+
+  const finalMatch = finalMatches[0];
+  const divisionChampion =
+    finalMatch && finalMatch.played
+      ? clubMap.get(
+          finalMatch.homeScore >= finalMatch.awayScore
+            ? finalMatch.homeClubId
+            : finalMatch.awayClubId
+        ) ?? null
+      : null;
+
+  // Liguilla & Copa Facultad
+  const liguilla12 = meta.hasDivisions
+    ? computeLiguillaStandings(state.clubs, state.matches, '1-2')
+    : [];
+  const liguilla23 = meta.hasDivisions
+    ? computeLiguillaStandings(state.clubs, state.matches, '2-3')
+    : [];
+  const cupMatches = state.matches
+    .filter(
+      (m) => m.competition === 'COPA_FACULTAD' || m.competition === 'INTERFACULTAD'
+    )
+    .slice(-8)
+    .reverse();
+
+  const liveMovements =
+    state.seasonStage === 'SEMESTRE_2' || state.seasonStage === 'FIN_TEMPORADA'
+      ? computeDivisionMovements(state.clubs, state.matches, state.disciplineGroup)
+      : null;
 
   const otherClubs = state.clubs
     .filter((c) => c.id !== userClub.id)
@@ -45,59 +132,322 @@ export function DtManagementTab({
 
   const summary = state.seasonSummary;
 
+  const renderBracketMatchCard = (m: DtMatch, labelFallback: string) => {
+    const home = clubMap.get(m.homeClubId);
+    const away = clubMap.get(m.awayClubId);
+    if (!home || !away) return null;
+    const homeWon = m.played && m.homeScore >= m.awayScore;
+    const awayWon = m.played && m.awayScore > m.homeScore;
+    const involvesUser =
+      m.homeClubId === userClub.id || m.awayClubId === userClub.id;
+
+    return (
+      <div
+        key={m.id}
+        className={`rounded-xl border p-3 space-y-2 transition-colors ${
+          involvesUser
+            ? 'bg-[#707ef9]/12 border-[#707ef9]/45'
+            : 'bg-[#111117] border-white/[0.08]'
+        }`}
+      >
+        <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+          <span className="truncate">{m.roundLabel || labelFallback}</span>
+          <span className="shrink-0 tabular-nums">
+            {m.played ? 'Final' : m.dateISO.slice(5)}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <div
+            className={`flex items-center justify-between gap-2 text-xs ${
+              homeWon ? 'text-white font-semibold' : 'text-zinc-300'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <TeamCrest
+                escudo={home.escudo}
+                sigla={home.sigla}
+                nombre={home.nombre}
+                size="xs"
+              />
+              <span className="truncate">{home.sigla}</span>
+            </div>
+            <span
+              className={`font-mono tabular-nums ${
+                homeWon ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
+            >
+              {m.played ? m.homeScore : '–'}
+            </span>
+          </div>
+
+          <div
+            className={`flex items-center justify-between gap-2 text-xs ${
+              awayWon ? 'text-white font-semibold' : 'text-zinc-300'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <TeamCrest
+                escudo={away.escudo}
+                sigla={away.sigla}
+                nombre={away.nombre}
+                size="xs"
+              />
+              <span className="truncate">{away.sigla}</span>
+            </div>
+            <span
+              className={`font-mono tabular-nums ${
+                awayWon ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
+            >
+              {m.played ? m.awayScore : '–'}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderProjectedBracket = (rows: DtStandingsRow[]) => {
+    const is3x3 = state.disciplineGroup === 'basquet-3x3-m';
+    if (is3x3) {
+      const top4 = rows.slice(0, 4);
+      const pairs = [
+        [top4[0], top4[3], 'Semi 1 (1° vs 4°)'],
+        [top4[1], top4[2], 'Semi 2 (2° vs 3°)'],
+      ] as const;
+      return (
+        <div className="space-y-4">
+          <p className="text-xs text-zinc-400">
+            Proyección de <span className="text-white font-medium">Final Four</span> según la tabla actual. Los cruces oficiales se confirman al cierre del 1° Semestre.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {pairs.map(([a, b, label]) => (
+              <div
+                key={label}
+                className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2"
+              >
+                <p className="text-[10px] font-mono uppercase text-[#a5b0ff]">{label}</p>
+                <p className="text-xs text-white font-medium">{a?.clubName ?? 'Por definir'}</p>
+                <p className="text-xs text-zinc-400">{b?.clubName ?? 'Por definir'}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    const top4 = rows.slice(0, 4);
+    const repPairs: Array<[DtStandingsRow | undefined, DtStandingsRow | undefined, string]> = [
+      [rows[4], rows[11], 'Repechaje 1 (5° vs 12°)'],
+      [rows[5], rows[10], 'Repechaje 2 (6° vs 11°)'],
+      [rows[6], rows[9], 'Repechaje 3 (7° vs 10°)'],
+      [rows[7], rows[8], 'Repechaje 4 (8° vs 9°)'],
+    ];
+
+    return (
+      <div className="space-y-5">
+        <p className="text-xs text-zinc-400">
+          Cruces proyectados según la tabla actual de{' '}
+          <span className="text-white font-medium">
+            {getDivisionLabel(activeDiv, meta.hasDivisions)}
+          </span>
+          . El cuadro oficial se abre automáticamente al iniciar el 2° Semestre.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-emerald-400">
+              Clasificados directos a Cuartos (1° al 4°)
+            </p>
+            <div className="space-y-2">
+              {top4.map((r, i) => {
+                const c = clubMap.get(r.clubId);
+                return (
+                  <div
+                    key={r.clubId}
+                    className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                      r.clubId === userClub.id
+                        ? 'bg-[#707ef9]/15 border-[#707ef9]/45'
+                        : 'bg-[#111117] border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-xs font-mono text-emerald-400 font-semibold w-5 tabular-nums">
+                        #{i + 1}
+                      </span>
+                      {c && (
+                        <TeamCrest
+                          escudo={c.escudo}
+                          sigla={c.sigla}
+                          nombre={c.nombre}
+                          size="xs"
+                        />
+                      )}
+                      <span className="text-xs text-white font-medium truncate">
+                        {r.clubName}
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono text-zinc-400 tabular-nums">
+                      {r.pts} pts
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#c8ceff]">
+              Llaves proyectadas de Repechaje (5° al 12°)
+            </p>
+            <div className="space-y-2">
+              {repPairs.map(([a, b, label]) => (
+                <div
+                  key={label}
+                  className="rounded-xl bg-[#111117] border border-white/[0.08] px-3.5 py-2.5 space-y-1"
+                >
+                  <p className="text-[10px] font-mono text-zinc-500">{label}</p>
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="text-zinc-200 truncate">{a?.sigla ?? '–'}</span>
+                    <span className="text-[10px] font-mono text-zinc-600">VS</span>
+                    <span className="text-zinc-300 truncate">{b?.sigla ?? '–'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
-      {/* Season-End Decision Banner when season finishes */}
+      {/* Season-End Decision Banner */}
       {state.seasonStage === 'FIN_TEMPORADA' && summary && (
-        <div className="rounded-2xl bg-[#0c0c10] border border-[#707ef9]/50 p-6 space-y-5">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+          className="obsidian-card rounded-2xl border-[#707ef9]/45 p-6 space-y-5"
+        >
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
-            <div className="space-y-1">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-[#a5b0ff]">
-                Balance Temporada {summary.seasonYear}
-              </p>
-              <h3 className="text-xl font-medium text-white">
-                {summary.clubName} · Puesto #{summary.leaguePosition}
+            <div className="space-y-1.5">
+              <SectionKicker index="01" label={`Balance Temporada ${summary.seasonYear}`} />
+              <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">
+                {summary.clubName}{' '}
+                <span className="font-editorial text-[#c8ceff]">
+                  · Puesto #{summary.leaguePosition}
+                </span>
               </h3>
-              <p className="text-xs text-zinc-300 max-w-2xl">{summary.verdictMessage}</p>
+              <p className="text-xs text-zinc-300 max-w-2xl leading-relaxed">
+                {summary.verdictMessage}
+              </p>
             </div>
             <div className="text-right font-mono text-xs text-zinc-400 tabular-nums">
               Año universitario {state.manager.currentYearIndex} / {state.manager.careerYearsTotal}
             </div>
           </div>
 
+          {/* Champions & Promotions/Relegations Summary */}
+          {(summary.championsByDivision?.length || summary.divisionMovements?.length) ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {summary.championsByDivision && summary.championsByDivision.length > 0 && (
+                <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 space-y-2.5">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-amber-300 flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Campeones de la Temporada</span>
+                  </p>
+                  <div className="space-y-1.5 text-xs">
+                    {summary.championsByDivision.map((ch) => (
+                      <div
+                        key={ch.divisionLevel}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="text-zinc-400">
+                          {getDivisionLabel(ch.divisionLevel, meta.hasDivisions)}
+                        </span>
+                        <span className="text-white font-medium">{ch.clubName}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {summary.divisionMovements && summary.divisionMovements.length > 0 && (
+                <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 space-y-2.5">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                    Ascensos y Descensos Confirmados
+                  </p>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1 text-xs">
+                    {summary.divisionMovements.map((mv) => {
+                      const isUp = mv.toDiv < mv.fromDiv;
+                      return (
+                        <div
+                          key={`${mv.clubId}-${mv.toDiv}`}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="text-zinc-200 truncate flex items-center gap-1.5">
+                            {isUp ? (
+                              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <ArrowDownRight className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            )}
+                            <span className="truncate">{mv.clubName}</span>
+                          </span>
+                          <span
+                            className={`font-mono text-[11px] shrink-0 ${
+                              isUp ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {mv.fromDiv}ª → {mv.toDiv}ª
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap gap-3">
             {summary.boardVerdict === 'RENOVADO' && (
-              <button
+              <motion.button
                 type="button"
                 id="btn-dt-renew-next-season"
+                whileTap={{ scale: 0.98 }}
                 onClick={() => onStartNextSeason(userClub.id, false)}
-                className="min-h-[44px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+                className="min-h-[44px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
               >
                 Renovar y comenzar temporada {state.seasonYear + 1}
-              </button>
+              </motion.button>
             )}
 
             {summary.boardVerdict === 'FIN_CARRERA' && !state.manager.postgradoUsed && (
-              <button
+              <motion.button
                 type="button"
                 id="btn-dt-enroll-postgrado"
+                whileTap={{ scale: 0.98 }}
                 onClick={() => onStartNextSeason(userClub.id, true)}
-                className="min-h-[44px] px-5 rounded-xl bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[44px] px-6 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
               >
                 <GraduationCap className="w-4 h-4" />
                 <span>Cursar Postgrado (+2 años de carrera)</span>
-              </button>
+              </motion.button>
             )}
 
-            <button
+            <motion.button
               type="button"
               id="btn-dt-start-farewell"
+              whileTap={{ scale: 0.98 }}
               onClick={onTriggerFarewell}
-              className="min-h-[44px] px-5 rounded-xl border border-amber-400/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[44px] px-5 rounded-full border border-amber-400/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               <Trophy className="w-4 h-4" />
               <span>Cerrar carrera (Partido de Despedida)</span>
-            </button>
+            </motion.button>
           </div>
 
           {summary.jobOffers.length > 0 && (
@@ -115,33 +465,37 @@ export function DtManagementTab({
                       <p className="text-sm font-medium text-white">{offer.clubName}</p>
                       <p className="text-[11px] text-zinc-400">
                         {getDivisionLabel(offer.divisionLevel, meta.hasDivisions)} · Presupuesto{' '}
-                        <span className="font-mono text-emerald-400">{formatClp(offer.budget)}</span>
+                        <span className="font-mono text-emerald-400">
+                          {formatClp(offer.budget)}
+                        </span>
                       </p>
                       <p className="text-[11px] text-zinc-500">{offer.message}</p>
                     </div>
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.98 }}
                       onClick={() =>
                         onStartNextSeason(
                           offer.clubId,
-                          summary.boardVerdict === 'FIN_CARRERA' && !state.manager.postgradoUsed
+                          summary.boardVerdict === 'FIN_CARRERA' &&
+                            !state.manager.postgradoUsed
                         )
                       }
-                      className="min-h-[38px] rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium cursor-pointer"
+                      className="min-h-[38px] rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-medium cursor-pointer"
                     >
                       Aceptar oferta
-                    </button>
+                    </motion.button>
                   </div>
                 ))}
               </div>
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {/* Top KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-2">
+        <div className="obsidian-card rounded-2xl p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>Directiva</span>
             <Building2 className="w-4 h-4 text-[#a5b0ff]" />
@@ -151,29 +505,29 @@ export function DtManagementTab({
           </p>
           <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
             <div
-              className="h-full bg-[#707ef9]"
+              className="h-full bg-[#707ef9] transition-all duration-500"
               style={{ width: `${userClub.boardSatisfaction}%` }}
             />
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-2">
+        <div className="obsidian-card rounded-2xl p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span>Hinchada ({state.settings.fanClubName})</span>
-            <Heart className="w-4 h-4 text-rose-400" />
+            <span className="truncate">Hinchada ({state.settings.fanClubName})</span>
+            <Heart className="w-4 h-4 text-rose-400 shrink-0" />
           </div>
           <p className="text-2xl font-mono font-semibold text-white tabular-nums">
             {userClub.fanSatisfaction}%
           </p>
           <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
             <div
-              className="h-full bg-emerald-400"
+              className="h-full bg-emerald-400 transition-all duration-500"
               style={{ width: `${userClub.fanSatisfaction}%` }}
             />
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-1">
+        <div className="obsidian-card rounded-2xl p-5 space-y-1">
           <p className="text-xs text-zinc-400">Presupuesto disponible</p>
           <p className="text-2xl font-mono font-semibold text-emerald-400 tabular-nums">
             {formatClp(userClub.budget)}
@@ -183,108 +537,521 @@ export function DtManagementTab({
           </p>
         </div>
 
-        <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-1">
+        <div className="obsidian-card rounded-2xl p-5 space-y-1">
           <p className="text-xs text-zinc-400">Trayectoria DT</p>
           <p className="text-2xl font-mono font-semibold text-[#c8ceff] tabular-nums">
             Rep. {state.manager.reputation}
           </p>
           <p className="text-[11px] font-mono text-zinc-500 tabular-nums">
-            Año {state.manager.currentYearIndex}/{state.manager.careerYearsTotal} · {state.manager.titles.length} títulos
+            Año {state.manager.currentYearIndex}/{state.manager.careerYearsTotal} ·{' '}
+            {state.manager.titles.length} títulos
           </p>
         </div>
       </div>
 
-      {/* Standings + Club Market Grid */}
+      {/* Competitions Hub + Right Expectations/Market */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Standings Table */}
-        <div className="lg:col-span-8 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-medium text-white">
-                Tabla de Posiciones · {getDivisionLabel(userClub.divisionLevel, meta.hasDivisions)}
-              </h3>
-              <p className="text-[11px] text-zinc-500">
-                Top 4 directo a Cuartos · 5° al 12° Repechaje · Último desciende directo
-              </p>
-            </div>
-            <span className="text-xs font-mono text-zinc-400 tabular-nums">
-              {standings.length} clubes
-            </span>
-          </div>
+        <div className="lg:col-span-8 obsidian-card rounded-2xl overflow-hidden">
+          {/* Header with Division Selector + View Mode Switcher */}
+          <div className="px-5 py-4 border-b border-white/[0.08] space-y-3.5 bg-[#0c0c10]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-medium text-white">
+                  Competiciones ·{' '}
+                  <span className="font-editorial text-[#c8ceff]">
+                    {getDivisionLabel(activeDiv, meta.hasDivisions)}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  Simulación completa fecha a fecha en todas las divisiones y copas UFRO
+                </p>
+              </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-white/[0.08] text-[11px] uppercase text-zinc-500">
-                  <th className="py-3 pl-5 pr-2 font-medium w-10">#</th>
-                  <th className="py-3 px-2 font-medium">Equipo</th>
-                  <th className="py-3 px-2 font-medium text-right">PJ</th>
-                  <th className="py-3 px-2 font-medium text-right">G</th>
-                  <th className="py-3 px-2 font-medium text-right">E</th>
-                  <th className="py-3 px-2 font-medium text-right">P</th>
-                  <th className="py-3 px-2 font-medium text-right">DG</th>
-                  <th className="py-3 pl-2 pr-5 font-medium text-right">PTS</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06]">
-                {standings.map((row, idx) => {
-                  const isUser = row.clubId === userClub.id;
-                  const pos = idx + 1;
-                  const zoneColor =
-                    pos <= 4
-                      ? 'text-emerald-400'
-                      : pos <= 12
-                        ? 'text-[#c8ceff]'
-                        : pos === standings.length
-                          ? 'text-rose-400'
-                          : 'text-amber-300';
+              {/* View Mode Switcher */}
+              <div className="inline-flex items-center rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
+                {(
+                  [
+                    { id: 'standings', label: 'Tabla', icon: ListOrdered },
+                    { id: 'playoffs', label: 'Playoffs', icon: GitBranch },
+                    { id: 'cups', label: 'Liguilla y Copas', icon: Layers },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id;
                   return (
-                    <tr
-                      key={row.clubId}
-                      className={isUser ? 'bg-[#707ef9]/15' : 'hover:bg-white/[0.02]'}
+                    <button
+                      key={tab.id}
+                      id={`dt-mgmt-view-${tab.id}`}
+                      type="button"
+                      onClick={() => setViewMode(tab.id)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white text-[#050507]'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
                     >
-                      <td className={`py-3 pl-5 pr-2 font-mono font-semibold tabular-nums ${zoneColor}`}>
-                        {pos}
-                      </td>
-                      <td className="py-3 px-2 font-medium text-white">
-                        {row.clubName}
-                        {isUser && (
-                          <span className="ml-2 text-[10px] font-mono text-[#c8ceff]">TÚ</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
-                        {row.pj}
-                      </td>
-                      <td className="py-3 px-2 text-right font-mono text-zinc-300 tabular-nums">
-                        {row.pg}
-                      </td>
-                      <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
-                        {row.pe}
-                      </td>
-                      <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
-                        {row.pp}
-                      </td>
-                      <td className="py-3 px-2 text-right font-mono text-zinc-300 tabular-nums">
-                        {row.dg > 0 ? `+${row.dg}` : row.dg}
-                      </td>
-                      <td className="py-3 pl-2 pr-5 text-right font-mono font-semibold text-white tabular-nums">
-                        {row.pts}
-                      </td>
-                    </tr>
+                      <Icon className="w-3 h-3" />
+                      <span>{tab.label}</span>
+                    </button>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            </div>
+
+            {/* Multi-Division Switcher (Fútbol 7 Varones) */}
+            {meta.hasDivisions && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-zinc-500 mr-1">
+                  División:
+                </span>
+                {([1, 2, 3] as const).map((div) => {
+                  const isActive = activeDiv === div;
+                  const isUserDiv = userClub.divisionLevel === div;
+                  return (
+                    <button
+                      key={div}
+                      id={`dt-mgmt-div-${div}`}
+                      type="button"
+                      onClick={() => setSelectedDiv(div)}
+                      className={`min-h-[32px] px-3.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                          : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {div}ª División
+                      {isUserDiv && (
+                        <span className="ml-1.5 text-[10px] font-mono text-[#c8ceff]">
+                          · TÚ
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {viewMode === 'standings' && (
+              <motion.div
+                key={`standings-${activeDiv}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-white/[0.08] text-[11px] uppercase text-zinc-500">
+                        <th className="py-3 pl-5 pr-2 font-medium w-10">#</th>
+                        <th className="py-3 px-2 font-medium">Equipo</th>
+                        <th className="py-3 px-2 font-medium text-right">PJ</th>
+                        <th className="py-3 px-2 font-medium text-right">G</th>
+                        <th className="py-3 px-2 font-medium text-right">E</th>
+                        <th className="py-3 px-2 font-medium text-right">P</th>
+                        <th className="py-3 px-2 font-medium text-right">DG</th>
+                        <th className="py-3 pl-2 pr-5 font-medium text-right">PTS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {standings.map((row, idx) => {
+                        const club = clubMap.get(row.clubId);
+                        const isUser = row.clubId === userClub.id;
+                        const pos = idx + 1;
+                        const zoneColor =
+                          pos <= 4
+                            ? 'text-emerald-400'
+                            : pos <= 12
+                              ? 'text-[#c8ceff]'
+                              : pos === standings.length
+                                ? 'text-rose-400'
+                                : 'text-amber-300';
+                        return (
+                          <tr
+                            key={row.clubId}
+                            className={
+                              isUser ? 'bg-[#707ef9]/15' : 'hover:bg-white/[0.02]'
+                            }
+                          >
+                            <td
+                              className={`py-3 pl-5 pr-2 font-mono font-semibold tabular-nums ${zoneColor}`}
+                            >
+                              {pos}
+                            </td>
+                            <td className="py-3 px-2 font-medium text-white">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {club && (
+                                  <TeamCrest
+                                    escudo={club.escudo}
+                                    sigla={club.sigla}
+                                    nombre={club.nombre}
+                                    size="xs"
+                                  />
+                                )}
+                                <span className="truncate">{row.clubName}</span>
+                                {isUser && (
+                                  <span className="text-[10px] font-mono text-[#c8ceff] shrink-0">
+                                    TÚ
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
+                              {row.pj}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-zinc-300 tabular-nums">
+                              {row.pg}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
+                              {row.pe}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums">
+                              {row.pp}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-zinc-300 tabular-nums">
+                              {row.dg > 0 ? `+${row.dg}` : row.dg}
+                            </td>
+                            <td className="py-3 pl-2 pr-5 text-right font-mono font-semibold text-white tabular-nums">
+                              {row.pts}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Legend + Recent Matches from Selected Division */}
+                <div className="px-5 py-3 border-t border-white/[0.08] bg-[#0a0a0e] flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                  <span>
+                    <span className="text-emerald-400 font-medium">1°–4°</span> Cuartos ·{' '}
+                    <span className="text-[#c8ceff] font-medium">5°–12°</span> Repechaje ·{' '}
+                    <span className="text-amber-300 font-medium">Liguilla</span> ·{' '}
+                    <span className="text-rose-400 font-medium">Último</span> Descenso directo
+                  </span>
+                  <span className="font-mono tabular-nums">{standings.length} clubes</span>
+                </div>
+
+                {recentDivisionMatches.length > 0 && (
+                  <div className="p-5 border-t border-white/[0.08] space-y-3">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                      Resultados recientes · {getDivisionLabel(activeDiv, meta.hasDivisions)}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {recentDivisionMatches.map((m) => {
+                        const h = clubMap.get(m.homeClubId);
+                        const a = clubMap.get(m.awayClubId);
+                        if (!h || !a) return null;
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-xl bg-[#111117] border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TeamCrest
+                                escudo={h.escudo}
+                                sigla={h.sigla}
+                                nombre={h.nombre}
+                                size="xs"
+                              />
+                              <span className="text-zinc-200 truncate">{h.sigla}</span>
+                            </div>
+                            <div className="text-center shrink-0 px-2">
+                              <p className="font-mono font-semibold text-white tabular-nums">
+                                {m.homeScore} — {m.awayScore}
+                              </p>
+                              <p className="text-[10px] font-mono text-zinc-500">
+                                {m.dateISO.slice(5)}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0 justify-end">
+                              <span className="text-zinc-200 truncate">{a.sigla}</span>
+                              <TeamCrest
+                                escudo={a.escudo}
+                                sigla={a.sigla}
+                                nombre={a.nombre}
+                                size="xs"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {viewMode === 'playoffs' && (
+              <motion.div
+                key={`playoffs-${activeDiv}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+                className="p-5 space-y-5"
+              >
+                {divisionChampion && (
+                  <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <TeamCrest
+                        escudo={divisionChampion.escudo}
+                        sigla={divisionChampion.sigla}
+                        nombre={divisionChampion.nombre}
+                        size="sm"
+                      />
+                      <div>
+                        <p className="text-[10px] font-mono uppercase tracking-[0.1em] text-amber-300">
+                          Campeón {getDivisionLabel(activeDiv, meta.hasDivisions)} · {state.seasonYear}
+                        </p>
+                        <p className="text-base font-medium text-white">
+                          {divisionChampion.nombre}
+                        </p>
+                      </div>
+                    </div>
+                    <Trophy className="w-6 h-6 text-amber-400 shrink-0" />
+                  </div>
+                )}
+
+                {divisionPlayoffs.length === 0 ? (
+                  renderProjectedBracket(standings)
+                ) : (
+                  <div className="overflow-x-auto pb-2">
+                    <div
+                      className={`grid gap-4 min-w-[680px] ${
+                        repechajeMatches.length > 0 ? 'grid-cols-4' : 'grid-cols-3'
+                      }`}
+                    >
+                      {repechajeMatches.length > 0 && (
+                        <div className="space-y-2.5">
+                          <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                            Repechaje
+                          </p>
+                          <div className="space-y-2.5">
+                            {repechajeMatches.map((m, i) =>
+                              renderBracketMatchCard(m, `Repechaje ${i + 1}`)
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {cuartosMatches.length > 0 || repechajeMatches.length > 0 ? (
+                        <div className="space-y-2.5">
+                          <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                            Cuartos de Final
+                          </p>
+                          {cuartosMatches.length > 0 ? (
+                            <div className="space-y-2.5">
+                              {cuartosMatches.map((m, i) =>
+                                renderBracketMatchCard(m, `Cuartos ${i + 1}`)
+                              )}
+                            </div>
+                          ) : (
+                            <div className="rounded-xl border border-dashed border-white/[0.1] p-4 text-xs text-zinc-500">
+                              Esperando ganadores del Repechaje.
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <div className="space-y-2.5">
+                        <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#c8ceff]">
+                          Semifinales
+                        </p>
+                        {semiMatches.length > 0 ? (
+                          <div className="space-y-2.5">
+                            {semiMatches.map((m, i) =>
+                              renderBracketMatchCard(m, `Semifinal ${i + 1}`)
+                            )}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-white/[0.1] p-4 text-xs text-zinc-500">
+                            Por definirse al completar la ronda anterior.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-amber-300">
+                          Gran Final
+                        </p>
+                        {finalMatches.length > 0 ? (
+                          <div className="space-y-2.5">
+                            {finalMatches.map((m) =>
+                              renderBracketMatchCard(m, 'Gran Final')
+                            )}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-white/[0.1] p-4 text-xs text-zinc-500">
+                            Esperando finalistas.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {viewMode === 'cups' && (
+              <motion.div
+                key={`cups-${activeDiv}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+                className="p-5 space-y-6"
+              >
+                {/* Liguillas (Promoción / Descenso) for F7 Varones */}
+                {meta.hasDivisions && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {(
+                      [
+                        {
+                          title: 'Liguilla 1ª / 2ª División',
+                          subtitle: 'Top 2 juegan en Primera la próxima temporada',
+                          rows: liguilla12,
+                        },
+                        {
+                          title: 'Liguilla 2ª / 3ª División',
+                          subtitle: 'Top 2 juegan en Segunda la próxima temporada',
+                          rows: liguilla23,
+                        },
+                      ] as const
+                    ).map((lig) => (
+                      <div
+                        key={lig.title}
+                        className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden"
+                      >
+                        <div className="px-4 py-3 border-b border-white/[0.08]">
+                          <p className="text-xs font-medium text-white">{lig.title}</p>
+                          <p className="text-[10px] text-zinc-500">{lig.subtitle}</p>
+                        </div>
+                        {lig.rows.length === 0 ? (
+                          <div className="p-4 text-xs text-zinc-500">
+                            Se disputa en el 2° Semestre entre los equipos en zona de promoción.
+                          </div>
+                        ) : (
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-white/[0.06] text-[10px] text-zinc-500 uppercase">
+                                <th className="py-2 pl-4 pr-1">#</th>
+                                <th className="py-2 px-1">Club</th>
+                                <th className="py-2 px-1 text-right">PJ</th>
+                                <th className="py-2 px-1 text-right">DG</th>
+                                <th className="py-2 pl-1 pr-4 text-right">PTS</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/[0.05]">
+                              {lig.rows.map((r, idx) => (
+                                <tr key={r.clubId}>
+                                  <td
+                                    className={`py-2 pl-4 pr-1 font-mono tabular-nums ${
+                                      idx < 2 ? 'text-emerald-400' : 'text-rose-400'
+                                    }`}
+                                  >
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-2 px-1 text-zinc-200 truncate max-w-[140px]">
+                                    {r.clubName}
+                                  </td>
+                                  <td className="py-2 px-1 text-right font-mono text-zinc-400 tabular-nums">
+                                    {r.pj}
+                                  </td>
+                                  <td className="py-2 px-1 text-right font-mono text-zinc-400 tabular-nums">
+                                    {r.dg > 0 ? `+${r.dg}` : r.dg}
+                                  </td>
+                                  <td className="py-2 pl-1 pr-4 text-right font-mono font-semibold text-white tabular-nums">
+                                    {r.pts}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Projected / Confirmed Division Movements */}
+                {liveMovements && liveMovements.movements.length > 0 && (
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 space-y-2.5">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                      Movimientos de División {state.seasonStage === 'FIN_TEMPORADA' ? 'Confirmados' : 'Proyectados'}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {liveMovements.movements.map((mv) => {
+                        const isUp = mv.toDiv < mv.fromDiv;
+                        return (
+                          <div
+                            key={`${mv.clubId}-${mv.fromDiv}-${mv.toDiv}`}
+                            className="rounded-lg bg-[#0c0c10] border border-white/[0.06] px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-white font-medium truncate">{mv.clubName}</p>
+                              <p className="text-[10px] text-zinc-500 truncate">{mv.reason}</p>
+                            </div>
+                            <span
+                              className={`font-mono text-[11px] shrink-0 ${
+                                isUp ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {mv.fromDiv}ª → {mv.toDiv}ª
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Copa de Facultad / Interfacultad */}
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                    Copa de Facultad & Torneos Paralelos
+                  </p>
+                  {cupMatches.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Sin partidos de copa registrados todavía.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {cupMatches.map((m) => {
+                        const h = clubMap.get(m.homeClubId);
+                        const a = clubMap.get(m.awayClubId);
+                        if (!h || !a) return null;
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-xl bg-[#111117] border border-white/[0.06] px-3.5 py-2.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                              <span className="truncate text-[#a5b0ff]">{m.roundLabel}</span>
+                              <span>{formatCareerDateSpanish(m.dateISO)}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs gap-2">
+                              <span className="text-zinc-200 truncate">{h.sigla}</span>
+                              <span className="font-mono font-semibold text-white tabular-nums">
+                                {m.played ? `${m.homeScore} — ${m.awayScore}` : 'VS'}
+                              </span>
+                              <span className="text-zinc-200 truncate">{a.sigla}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
         </div>
 
         {/* Right: Expectations & Career Job Market */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-3">
-            <h4 className="text-xs font-medium uppercase tracking-[0.08em] text-zinc-400">
+          <div className="obsidian-card rounded-2xl p-5 space-y-3">
+            <h4 className="text-[11px] font-mono font-medium uppercase tracking-[0.1em] text-zinc-400">
               Exigencias Actuales
             </h4>
-            <div className="space-y-2 text-xs">
+            <div className="space-y-2.5 text-xs">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Éxito deportivo</span>
                 <span className="text-white font-medium">
@@ -306,7 +1073,7 @@ export function DtManagementTab({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-3">
+          <div className="obsidian-card rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-2 text-xs font-medium text-white">
               <Briefcase className="w-3.5 h-3.5 text-[#a5b0ff]" />
               <span>Postular a otros banquillos</span>
@@ -323,37 +1090,46 @@ export function DtManagementTab({
               {otherClubs.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-xl bg-[#111117] border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  className="rounded-xl bg-[#111117] border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-white truncate">{c.nombre}</p>
-                    <p className="text-[10px] text-zinc-500">
-                      Div. {c.divisionLevel} · OVR {c.strengthOvr}
-                    </p>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <TeamCrest
+                      escudo={c.escudo}
+                      sigla={c.sigla}
+                      nombre={c.nombre}
+                      size="xs"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white truncate">{c.nombre}</p>
+                      <p className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                        {getDivisionLabel(c.divisionLevel, meta.hasDivisions)} · OVR {c.strengthOvr}
+                      </p>
+                    </div>
                   </div>
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => {
                       const res = onApplyToClub(c.id);
                       setJobMessage(res.message);
                     }}
-                    className="shrink-0 min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white cursor-pointer"
+                    className="shrink-0 min-h-[34px] px-3.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white cursor-pointer"
                   >
                     Postular
-                  </button>
+                  </motion.button>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Early Retirement / Farewell Trigger */}
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.985 }}
             onClick={onTriggerFarewell}
-            className="w-full min-h-[42px] rounded-xl border border-white/[0.1] hover:border-amber-400/40 text-xs text-zinc-300 hover:text-amber-200 px-4 py-2.5 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] rounded-full border border-white/[0.12] hover:border-amber-400/40 bg-[#0c0c10] text-xs text-zinc-300 hover:text-amber-200 px-4 py-2.5 transition-colors cursor-pointer"
           >
             Finalizar trayectoria y jugar Partido de Despedida
-          </button>
+          </motion.button>
         </div>
       </div>
     </div>

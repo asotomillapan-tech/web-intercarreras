@@ -296,6 +296,9 @@ export interface DtMatch {
   competition: DtCompetitionType;
   roundLabel: string;
   divisionLevel?: 1 | 2 | 3;
+  bracketRound?: 'REPECHAJE' | 'CUARTOS' | 'SEMIFINAL' | 'FINAL';
+  bracketSlot?: number;
+  liguillaGroup?: '1-2' | '2-3';
   homeClubId: string;
   awayClubId: string;
   played: boolean;
@@ -336,7 +339,15 @@ export type DtSenderRole =
 export interface DtReplyOption {
   id: string;
   label: string;
-  tone: 'friendly' | 'firm' | 'angry' | 'release' | 'keep';
+  tone:
+    | 'friendly'
+    | 'firm'
+    | 'angry'
+    | 'release'
+    | 'keep'
+    | 'accept-offer'
+    | 'counter-offer'
+    | 'reject-offer';
   previewText: string;
 }
 
@@ -361,6 +372,22 @@ export interface DtChatThread {
   replyOptions?: DtReplyOption[];
 }
 
+export interface DtNewsComment {
+  handle: string;
+  text: string;
+  likes: number;
+}
+
+export interface DtNewsVisualMeta {
+  clubSigla?: string;
+  clubEscudo?: string;
+  clubColor?: string;
+  rivalSigla?: string;
+  rivalEscudo?: string;
+  scoreLabel?: string;
+  statHighlight?: string;
+}
+
 export interface DtNewsPost {
   id: string;
   type: 'NOTICIA' | 'INSTAGRAM' | 'COMENTARIO';
@@ -372,6 +399,8 @@ export interface DtNewsPost {
   likes: number;
   commentsCount: number;
   tag: string;
+  comments?: DtNewsComment[];
+  visualMeta?: DtNewsVisualMeta;
 }
 
 export interface DtPendingTransfer {
@@ -431,6 +460,14 @@ export type DtHubTab =
   | 'calendario'
   | 'ajustes';
 
+export interface DtDivisionMovement {
+  clubId: string;
+  clubName: string;
+  fromDiv: 1 | 2 | 3;
+  toDiv: 1 | 2 | 3;
+  reason: string;
+}
+
 export interface DtSeasonSummary {
   seasonYear: number;
   clubName: string;
@@ -443,6 +480,8 @@ export interface DtSeasonSummary {
   boardVerdict: 'RENOVADO' | 'DESPEDIDO' | 'FIN_CARRERA';
   verdictMessage: string;
   jobOffers: DtJobOffer[];
+  divisionMovements?: DtDivisionMovement[];
+  championsByDivision?: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }>;
 }
 
 export interface DtCareerState {

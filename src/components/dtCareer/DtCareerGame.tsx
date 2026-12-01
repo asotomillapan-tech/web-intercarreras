@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -10,6 +11,8 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
+import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
+import { EDITORIAL_EASE } from '../MotionPrimitives';
 import type { AppUserProfile, TournamentState } from '../../types/tournament';
 import {
   fetchWeeklyDtCareerLeaderboard,
@@ -416,18 +419,19 @@ export function DtCareerGame({
   return (
     <div className="min-h-[85vh] bg-[#050507] text-zinc-100 pb-16">
       {/* Top Club & Manager Header */}
-      <header className="border-b border-white/[0.08] bg-[#08080c]">
+      <header className="border-b border-white/[0.08] bg-[#08080c]/90 backdrop-blur-md">
         <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.94 }}
               onClick={onBackToHub}
-              className="w-9 h-9 rounded-xl bg-[#111117] border border-white/[0.1] hover:border-white/25 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[#111117] border border-white/[0.1] hover:border-white/25 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
               title="Salir a Minijuegos (progreso guardado)"
               aria-label="Salir a Minijuegos"
             >
               <ArrowLeft className="w-4 h-4" />
-            </button>
+            </motion.button>
             {userClub && (
               <TeamCrest
                 escudo={userClub.escudo}
@@ -437,11 +441,18 @@ export function DtCareerGame({
               />
             )}
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-medium text-white truncate">
-                {userClub?.nombre}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-medium text-white truncate">
+                  {userClub?.nombre}
+                </h1>
+                <img
+                  src={LOGO_LIGHT_SVG}
+                  alt="UFRO"
+                  className="hidden sm:block h-4 w-auto opacity-75 shrink-0"
+                />
+              </div>
               <p className="text-[11px] text-zinc-400 truncate">
-                DT {career.manager.name} · {meta.shortLabel}
+                DT {career.manager.name} · {meta.shortLabel} · Temporada {career.seasonYear}
               </p>
             </div>
           </div>
@@ -468,7 +479,7 @@ export function DtCareerGame({
           aria-label="Navegación Modo Carrera DT"
           className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 border-t border-white/[0.06]"
         >
-          <div className="flex items-center gap-1 overflow-x-auto py-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto py-2.5">
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const active = career.activeTab === tab.id;
@@ -478,17 +489,24 @@ export function DtCareerGame({
                   type="button"
                   id={`dt-tab-${tab.id}`}
                   onClick={() => updateCareer((prev) => ({ ...prev, activeTab: tab.id }))}
-                  className={`shrink-0 whitespace-nowrap min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+                  className={`relative shrink-0 whitespace-nowrap min-h-[38px] px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-white text-[#050507]'
+                      ? 'text-[#050507]'
                       : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="dt-hub-active-tab"
+                      transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
+                      className="absolute inset-0 rounded-full bg-white"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10">{tab.label}</span>
                   {tab.badge && tab.badge > 0 ? (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
+                      className={`relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
                         active
                           ? 'bg-[#050507] text-white'
                           : 'bg-[#707ef9] text-white'
@@ -506,6 +524,14 @@ export function DtCareerGame({
 
       {/* Active Tab Content */}
       <main className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={career.activeTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+          >
         {career.activeTab === 'central' && (
           <DtCentralTab
             state={career}
@@ -728,6 +754,8 @@ export function DtCareerGame({
             }}
           />
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   );

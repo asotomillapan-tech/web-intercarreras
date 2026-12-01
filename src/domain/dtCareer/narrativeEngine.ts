@@ -5,11 +5,12 @@ import {
   type DtClub,
   type DtManagerProfile,
   type DtMatch,
+  type DtNewsComment,
   type DtNewsPost,
   type DtPlayer,
   type DtPlayerRole,
 } from './types';
-import { formatClp } from './clubValuation';
+import { formatClp, getDivisionLabel } from './clubValuation';
 
 export function buildSigningOfferLetter(
   managerName: string,
@@ -137,69 +138,311 @@ export function buildInitialThreads(
   return threads;
 }
 
+const STUDENT_HANDLES = [
+  '@nico.ingufro',
+  '@cami.kine27',
+  '@seba.edfisica',
+  '@vale.derechoufro',
+  '@mati.comercial',
+  '@fefa.medufro',
+  '@benja.informatica',
+  '@antonia.psico',
+  '@diego.agro27',
+  '@fran.odonto',
+  '@tomas.const',
+  '@cata.enfermeria',
+];
+
+function slugifyHandle(sigla: string): string {
+  return sigla.toLowerCase().replace(/[^a-z0-9]/g, '') || 'ufro';
+}
+
 export function buildInitialNewsFeed(
   manager: DtManagerProfile,
   userClub: DtClub,
   allClubs: DtClub[],
   startDateISO: string
 ): DtNewsPost[] {
-  const rival =
-    allClubs.find(
-      (c) => c.id !== userClub.id && c.divisionLevel === userClub.divisionLevel
-    ) ?? allClubs[0];
+  const sameDiv = allClubs.filter(
+    (c) => c.id !== userClub.id && c.divisionLevel === userClub.divisionLevel
+  );
+  const rival1 = sameDiv[0] ?? allClubs[0];
+  const rival2 = sameDiv[1] ?? allClubs[1] ?? rival1;
+  const topClub = [...allClubs].sort((a, b) => b.strengthOvr - a.strengthOvr)[0] ?? userClub;
+  const div2Leader = allClubs.find((c) => c.divisionLevel === 2);
+  const div3Leader = allClubs.find((c) => c.divisionLevel === 3);
 
-  const handleSlug = userClub.sigla.toLowerCase().replace(/[^a-z0-9]/g, '') || 'ufro';
+  const userHandle = `@${slugifyHandle(userClub.sigla)}.ufro`;
+  const rivalHandle = `@${slugifyHandle(rival1?.sigla ?? 'ufro')}.oficial`;
+  const topHandle = `@${slugifyHandle(topClub.sigla)}.ufro`;
 
-  return [
+  const posts: DtNewsPost[] = [
     {
       id: `news-init-1-${startDateISO}`,
       type: 'NOTICIA',
       handle: '@notintercarreras',
       authorLabel: 'NotiIntercarreras UFRO · Oficial',
-      title: `${userClub.nombre} presenta a ${manager.name} como nuevo DT`,
-      body: `Oficial en el campus Andrés Bello: ${userClub.nombre} cerró la llegada de ${manager.name} (${manager.career}) para liderar el desafío Intercarreras 2027. La directiva fijó metas claras desde la Fecha 1.`,
+      title: `${userClub.nombre} presenta oficialmente a ${manager.name} en el banquillo`,
+      body: `Movida de impacto en el campus Andrés Bello: ${userClub.nombre} oficializó a ${manager.name} (${manager.career}) como nuevo Director Técnico para el Intercarreras 2027. La dirigencia espera un equipo protagonista desde la Fecha 1.`,
       dateISO: startDateISO,
-      likes: 184,
-      commentsCount: 29,
+      likes: 214,
+      commentsCount: 36,
       tag: 'ÚLTIMO MINUTO',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `OVR ${userClub.strengthOvr} · Presupuesto ${formatClp(userClub.budget)}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[0],
+          text: `Por fin le meten seriedad al banquillo de ${userClub.sigla}, este año se pelea arriba 🔥`,
+          likes: 19,
+        },
+        {
+          handle: STUDENT_HANDLES[3],
+          text: `Veremos si le da el cuero cuando toque enfrentar a ${rival1?.sigla ?? 'los punteros'} 👀`,
+          likes: 11,
+        },
+      ],
     },
     {
       id: `news-init-2-${startDateISO}`,
       type: 'INSTAGRAM',
-      handle: `@${handleSlug}.ufro`,
+      handle: userHandle,
       authorLabel: `${userClub.nombre} · Instagram`,
-      title: `¡Arranca la era ${manager.name}!`,
-      body: `Postales del primer entrenamiento bajo el mando de la nueva dirección técnica. Se siente la energía en la cancha y la ${userClub.fanClubName} ya prepara el lienzo para el debut. #Intercarreras2027 #UFRO`,
+      title: `¡Arranca la era ${manager.name} en la cancha sintética!`,
+      body: `Postales del primer entrenamiento bajo la nueva dirección técnica. Trabajo táctico, pelota detenida y la ${userClub.fanClubName} ya afinando bombos y lienzos para el debut. #Intercarreras2027 #UFRO`,
       dateISO: startDateISO,
-      likes: 246,
-      commentsCount: 41,
+      likes: 289,
+      commentsCount: 48,
       tag: 'POST OFICIAL',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `ENTRENAMIENTO #1 · ${userClub.fanClubName.toUpperCase()}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[1],
+          text: `¡Vamos ${userClub.sigla} con todo este semestre! Presente en la galería 🙌`,
+          likes: 24,
+        },
+        {
+          handle: STUDENT_HANDLES[6],
+          text: `Qué buena camiseta se sacaron esta temporada, ojalá acompañen los resultados 💪`,
+          likes: 14,
+        },
+      ],
     },
     {
       id: `news-init-3-${startDateISO}`,
       type: 'COMENTARIO',
       handle: '@barra.campus.ufro',
-      authorLabel: 'Comentarios del Campus',
-      title: 'Debate en redes por el nuevo formato por niveles',
-      body: `"Ojo con ${userClub.sigla} esta temporada, trajeron DT de ${manager.career} y dicen que vienen con todo. Igual contra ${rival?.nombre ?? 'los punteros'} se va a ver de qué están hechos 👀🔥"`,
+      authorLabel: 'Hilo del Campus · Opinión',
+      title: `¿Quién es el verdadero candidato al título 2027?`,
+      body: `"Ojo con ${userClub.sigla} esta temporada, trajeron DT de ${manager.career} y dicen que están entrenando tres veces por semana. Aunque para mí ${topClub.nombre} sigue teniendo el plantel más pesado del campeonato 👀🔥"`,
       dateISO: startDateISO,
-      likes: 92,
-      commentsCount: 17,
-      tag: 'COMUNIDAD',
+      likes: 138,
+      commentsCount: 44,
+      tag: 'DEBATE UFRO',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        rivalSigla: topClub.sigla,
+        rivalEscudo: topClub.escudo,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[2],
+          text: `Todos los años inflan a los mismos y en Playoffs siempre aparece la sorpresa 😂`,
+          likes: 31,
+        },
+        {
+          handle: STUDENT_HANDLES[4],
+          text: `Cuando lleguen las solemnes de junio vamos a ver quién tiene banca larga 📚⚽`,
+          likes: 42,
+        },
+      ],
     },
     {
       id: `news-init-4-${startDateISO}`,
       type: 'NOTICIA',
       handle: '@deportesufro',
       authorLabel: 'Coordinación de Deportes UFRO',
-      title: 'Calendario 2027 confirmado: Liga, Copa de Facultad y Playoffs',
-      body: `El primer semestre enfrentará a todos los equipos bajo sistema de 3 niveles (2 rivales por nivel) más Copa de Facultad en paralelo. Antes de Playoffs abrirá una ventana de traspasos de una semana.`,
+      title: 'Formato 2027 confirmado: 3 Niveles, Copa de Facultad, Playoffs y Liguilla',
+      body: `El primer semestre disputará 6 fechas de Fase Liga bajo sistema por niveles más Copa de Facultad. En el segundo semestre, Top 4 pasa directo a Cuartos, 5° al 12° van a Repechaje y la zona baja define la permanencia en Liguilla.`,
       dateISO: startDateISO,
-      likes: 315,
-      commentsCount: 54,
+      likes: 342,
+      commentsCount: 61,
       tag: 'REGLAMENTO',
+      visualMeta: {
+        statHighlight: 'TOP 4 CUARTOS · 5°–12° REPECHAJE · LIGUILLA ASCENSO/DESCENSO',
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[5],
+          text: `Brutal el repechaje del 5° al 12°, nadie se puede relajar ni una fecha`,
+          likes: 18,
+        },
+      ],
+    },
+    {
+      id: `news-init-5-${startDateISO}`,
+      type: 'INSTAGRAM',
+      handle: rivalHandle,
+      authorLabel: `${rival1?.nombre ?? 'Rival Directo'} · Instagram`,
+      title: `Pretemporada cerrada y mira puesta en el debut`,
+      body: `Desde ${rival1?.carrera ?? 'la facultad'} avisan que no regalarán ningún punto en casa. "Queremos meternos entre los cuatro mejores sin pasar por el repechaje", declaró su capitán en la previa. #UFRO2027`,
+      dateISO: startDateISO,
+      likes: 176,
+      commentsCount: 23,
+      tag: 'RIVALES',
+      visualMeta: {
+        clubSigla: rival1?.sigla,
+        clubEscudo: rival1?.escudo,
+        clubColor: rival1?.primaryColor ?? '#707ef9',
+        statHighlight: `OVR ${rival1?.strengthOvr ?? 65} · ${rival1?.sigla ?? 'RIV'}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[7],
+          text: `Contra ${userClub.sigla} se va a armar tremendo clásico de campus 🔥`,
+          likes: 15,
+        },
+      ],
+    },
+    {
+      id: `news-init-6-${startDateISO}`,
+      type: 'COMENTARIO',
+      handle: '@confesiones.ufro.deportes',
+      authorLabel: 'Confesiones Intercarreras',
+      title: 'El rumor del mercado antes de la Fecha 1',
+      body: `"Escuché en los pastos centrales que hay varios cracks con ganas de cambiar de camiseta apenas se abra la ventana de julio. Si un club pone plata sobre la mesa y promete titularidad, se arma el bombazo del año 💸"`,
+      dateISO: startDateISO,
+      likes: 164,
+      commentsCount: 39,
+      tag: 'RUMORES',
+      comments: [
+        {
+          handle: STUDENT_HANDLES[8],
+          text: `Ojo con los cupos de externos y seleccionados UFRO, que después te los bloquea planilla 😅`,
+          likes: 27,
+        },
+        {
+          handle: STUDENT_HANDLES[9],
+          text: `Pon a vender a los suplentes que no usas y te haces tremenda caja para julio`,
+          likes: 19,
+        },
+      ],
+    },
+    {
+      id: `news-init-7-${startDateISO}`,
+      type: 'NOTICIA',
+      handle: '@notintercarreras',
+      authorLabel: 'NotiIntercarreras · Análisis',
+      title: `Radiografía táctica: así llegan los favoritos del campeonato`,
+      body: `Con ${topClub.nombre} (OVR ${topClub.strengthOvr}) encabezando las proyecciones y ${rival2?.nombre ?? 'los escoltas'} al acecho, la diferencia estará en la rotación durante los meses de pruebas solemnes y en el manejo del camarín.`,
+      dateISO: startDateISO,
+      likes: 198,
+      commentsCount: 31,
+      tag: 'ANÁLISIS',
+      visualMeta: {
+        clubSigla: topClub.sigla,
+        clubEscudo: topClub.escudo,
+        clubColor: topClub.primaryColor,
+        rivalSigla: rival2?.sigla,
+        rivalEscudo: rival2?.escudo,
+        statHighlight: `${topClub.sigla} OVR ${topClub.strengthOvr} vs ${rival2?.sigla ?? 'RIV'} OVR ${rival2?.strengthOvr ?? 64}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[10],
+          text: `Faltó mencionar a ${userClub.sigla}, se van a llevar una sorpresa cuando arranque la liga`,
+          likes: 22,
+        },
+      ],
+    },
+    {
+      id: `news-init-8-${startDateISO}`,
+      type: 'INSTAGRAM',
+      handle: topHandle,
+      authorLabel: `${topClub.nombre} · Instagram`,
+      title: `Nueva indumentaria y lista de buena fe confirmada`,
+      body: `Presentamos el plantel oficial 2027 para defender el escudo en cada fecha. Gracias a toda la carrera por sumarse al financiamiento del uniforme. ¡Nos vemos en la cancha! #IntercarrerasUFRO`,
+      dateISO: startDateISO,
+      likes: 312,
+      commentsCount: 52,
+      tag: 'PLANTEL 2027',
+      visualMeta: {
+        clubSigla: topClub.sigla,
+        clubEscudo: topClub.escudo,
+        clubColor: topClub.primaryColor,
+        statHighlight: `LISTA OFICIAL · TEMPORADA 2027`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[11],
+          text: `Tremendo equipo armaron, a ver si aguantan el ritmo todo el año`,
+          likes: 13,
+        },
+      ],
+    },
+    {
+      id: `news-init-9-${startDateISO}`,
+      type: 'COMENTARIO',
+      handle: '@tercer.tiempo.ufro',
+      authorLabel: 'Tribuna Universitaria',
+      title: 'Clima en las galerías antes del pitazo inicial',
+      body: `"Nada le gana a una tarde de Intercarreras con la galería llena, mate en mano y la barra cantando desde el calentamiento. Este 2027 promete ser el mejor torneo de los últimos años 🙌🏟️"`,
+      dateISO: startDateISO,
+      likes: 221,
+      commentsCount: 33,
+      tag: 'AMBIENTE',
+      comments: [
+        {
+          handle: STUDENT_HANDLES[0],
+          text: `Confirmo, la ${userClub.fanClubName} ya está organizando el recibimiento`,
+          likes: 29,
+        },
+      ],
     },
   ];
+
+  if (div2Leader && div3Leader) {
+    posts.push({
+      id: `news-init-10-${startDateISO}`,
+      type: 'NOTICIA',
+      handle: '@notintercarreras',
+      authorLabel: 'NotiIntercarreras · Ascenso',
+      title: `Foco en Segunda y Tercera: ${div2Leader.sigla} y ${div3Leader.sigla} sueñan con subir`,
+      body: `Todas las divisiones de Fútbol 7 Varones se juegan en paralelo fecha a fecha. Tanto el título directo como las liguillas de ascenso 1ª/2ª y 2ª/3ª prometen dramatismo hasta noviembre.`,
+      dateISO: startDateISO,
+      likes: 167,
+      commentsCount: 25,
+      tag: 'ASCENSO',
+      visualMeta: {
+        clubSigla: div2Leader.sigla,
+        clubEscudo: div2Leader.escudo,
+        clubColor: div2Leader.primaryColor,
+        rivalSigla: div3Leader.sigla,
+        rivalEscudo: div3Leader.escudo,
+        statHighlight: 'PRIMERA · SEGUNDA · TERCERA EN SIMULTÁNEO',
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[3],
+          text: `Qué bueno que se siga igual de cerca el ascenso, Segunda está brava este año`,
+          likes: 16,
+        },
+      ],
+    });
+  }
+
+  return posts;
 }
 
 export function buildPostMatchNews(
@@ -214,20 +457,68 @@ export function buildPostMatchNews(
   const draw = match.homeScore === match.awayScore;
   const winner = match.homeScore >= match.awayScore ? home : away;
   const loser = match.homeScore >= match.awayScore ? away : home;
+  const scoreLabel = `${match.homeScore} - ${match.awayScore}`;
 
   const headline = draw
     ? `Reparto de puntos: ${home.sigla} ${match.homeScore}-${match.awayScore} ${away.sigla}`
     : `${winner.nombre} se impone ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`;
 
   const formalBody = draw
-    ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
-    : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura.` : ''}`;
+    ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes en las galerías de la UFRO, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
+    : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura del compromiso.` : ''}`;
+
+  const igBody = draw
+    ? `¡Final del partido en la UFRO! Empate ${scoreLabel} ante ${home.id === userClubId ? away.nombre : home.nombre} en un duelo sumamente parejo. Gracias a las ${match.attendance} personas que acompañaron. #Intercarreras2027`
+    : userWon
+      ? `¡TRIUNFAZO DE ${winner.sigla.toUpperCase()}! 🔥 Victoria ${scoreLabel} en ${match.roundLabel}. Gran entrega del plantel${match.mvpPlayerName ? ` con ${match.mvpPlayerName} desatado` : ''} y fiesta total con la hinchada. #VamosUFRO`
+      : `Final en cancha (${scoreLabel}). No se nos dio hoy frente a ${winner.nombre}, pero levantamos cabeza de inmediato pensando en la próxima fecha. ¡Gracias por el aguante! #Intercarreras`;
 
   const informalBody = userWon
-    ? `"LOCURA TOTAL en la cancha 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica. ¡Se ilusiona la carrera entera!"`
+    ? `"LOCURA TOTAL en la cancha 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica${match.mvpPlayerName ? ` y ${match.mvpPlayerName} jugó desnudo` : ''}. ¡Se ilusiona la carrera entera!"`
     : draw
-      ? `"Partido durísimo hoy entre ${home.sigla} y ${away.sigla}, estuvo para cualquiera en el cierre 😅. Se viene apretadísima la tabla."`
-      : `"Duro tropiezo hoy para ${loser.sigla}... la barra salió pidiendo más garra para la próxima fecha. A dar vuelta la página rápido."`;
+      ? `"Partido durísimo hoy entre ${home.sigla} y ${away.sigla}, estuvo para cualquiera en el cierre 😅. Cada punto va a valer oro cuando se cierre la tabla."`
+      : `"Duro tropiezo hoy para ${loser.sigla}... la barra salió pidiendo más garra y cambios antes para la próxima fecha. Igual queda torneo para dar vuelta esto."`;
+
+  const baseComments: DtNewsComment[] = userWon
+    ? [
+        {
+          handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
+          text: `${match.mvpPlayerName ? `${match.mvpPlayerName} merece citación a la selección UFRO ya` : `Partidazo de ${winner.sigla}, así da gusto ir a la cancha`} 🔥`,
+          likes: 18 + (match.attendance % 25),
+        },
+        {
+          handle: STUDENT_HANDLES[(match.attendance + 3) % STUDENT_HANDLES.length],
+          text: `Tremendo planteamiento del DT hoy, neutralizaron todo lo de ${loser.sigla} 👏`,
+          likes: 11 + (match.attendance % 15),
+        },
+      ]
+    : draw
+      ? [
+          {
+            handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
+            text: `Qué partidazo más apretado, en el último minuto casi lo gana cualquiera 😱`,
+            likes: 14 + (match.attendance % 18),
+          },
+          {
+            handle: STUDENT_HANDLES[(match.attendance + 5) % STUDENT_HANDLES.length],
+            text: `Con este empate se prende toda la tabla de posiciones`,
+            likes: 9 + (match.attendance % 12),
+          },
+        ]
+      : [
+          {
+            handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
+            text: `Faltó piernas en el segundo tiempo, hay que meter cambios más temprano profe 😅`,
+            likes: 15 + (match.attendance % 17),
+          },
+          {
+            handle: STUDENT_HANDLES[(match.attendance + 4) % STUDENT_HANDLES.length],
+            text: `A no bajar los brazos ${loser.sigla}, en la vuelta se cobra revancha 💪`,
+            likes: 12 + (match.attendance % 14),
+          },
+        ];
+
+  const userClub = home.id === userClubId ? home : away;
 
   return [
     {
@@ -238,23 +529,285 @@ export function buildPostMatchNews(
       title: headline,
       body: formalBody,
       dateISO: match.dateISO,
-      likes: 110 + (match.attendance % 190),
-      commentsCount: 18 + (match.attendance % 35),
+      likes: 125 + (match.attendance % 190),
+      commentsCount: 20 + (match.attendance % 35),
       tag: match.competition.replace('_', ' '),
+      visualMeta: {
+        clubSigla: home.sigla,
+        clubEscudo: home.escudo,
+        clubColor: winner.primaryColor,
+        rivalSigla: away.sigla,
+        rivalEscudo: away.escudo,
+        scoreLabel,
+        statHighlight: match.mvpPlayerName ? `MVP: ${match.mvpPlayerName}` : `${match.attendance} asistentes`,
+      },
+      comments: baseComments,
+    },
+    {
+      id: `news-pm-ig-${match.id}`,
+      type: 'INSTAGRAM',
+      handle: `@${slugifyHandle(userClub.sigla)}.ufro`,
+      authorLabel: `${userClub.nombre} · Instagram`,
+      title: `Postal post-partido: ${home.sigla} ${scoreLabel} ${away.sigla}`,
+      body: igBody,
+      dateISO: match.dateISO,
+      likes: 165 + (match.attendance % 210),
+      commentsCount: 28 + (match.attendance % 32),
+      tag: 'POST PARTIDO',
+      visualMeta: {
+        clubSigla: home.sigla,
+        clubEscudo: home.escudo,
+        clubColor: userClub.primaryColor,
+        rivalSigla: away.sigla,
+        rivalEscudo: away.escudo,
+        scoreLabel,
+        statHighlight: match.roundLabel.toUpperCase(),
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[(match.attendance + 2) % STUDENT_HANDLES.length],
+          text: userWon
+            ? `¡Vamos ${userClub.sigla} carajo! Gran victoria hoy 🙌`
+            : `Seguimos firmes apoyando desde la galería, vamos equipo 💙`,
+          likes: 21 + (match.attendance % 19),
+        },
+      ],
     },
     {
       id: `news-pm-2-${match.id}`,
       type: 'COMENTARIO',
       handle: '@memes.intercarreras',
-      authorLabel: 'Reacciones en Instagram',
+      authorLabel: 'Reacciones en Redes UFRO',
       title: `Lo que dejó el ${home.sigla} vs ${away.sigla}`,
       body: informalBody,
       dateISO: match.dateISO,
-      likes: 85 + (match.attendance % 160),
-      commentsCount: 22 + (match.attendance % 28),
+      likes: 98 + (match.attendance % 165),
+      commentsCount: 24 + (match.attendance % 30),
       tag: 'REDES UFRO',
+      visualMeta: {
+        clubSigla: home.sigla,
+        clubEscudo: home.escudo,
+        clubColor: winner.primaryColor,
+        rivalSigla: away.sigla,
+        rivalEscudo: away.escudo,
+        scoreLabel,
+      },
+      comments: baseComments,
     },
   ];
+}
+
+/**
+ * Generates organic daily/matchday campus buzz across ALL divisions:
+ * big AI match upsets, top scorers, title race, relegation tension, transfer talk,
+ * and humorous campus comments so the Central feed feels alive every week.
+ */
+export function buildDailyCampusPulsePost(
+  state: DtCareerState,
+  recentAiMatches: DtMatch[] = []
+): DtNewsPost | null {
+  const dateISO = state.currentDateISO;
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return null;
+
+  const seed =
+    dateISO.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
+    state.newsFeed.length * 13;
+
+  // 1. Highlight a notable AI match from today (especially blowouts or other divisions)
+  if (recentAiMatches.length > 0) {
+    const standout = [...recentAiMatches].sort(
+      (a, b) =>
+        Math.abs(b.homeScore - b.awayScore) +
+        (b.homeScore + b.awayScore) * 0.4 -
+        (Math.abs(a.homeScore - a.awayScore) + (a.homeScore + a.awayScore) * 0.4)
+    )[0];
+    const h = state.clubs.find((c) => c.id === standout.homeClubId);
+    const a = state.clubs.find((c) => c.id === standout.awayClubId);
+    if (h && a) {
+      const winner = standout.homeScore >= standout.awayScore ? h : a;
+      const divTag = standout.divisionLevel
+        ? getDivisionLabel(standout.divisionLevel, state.disciplineGroup === 'f7-h')
+        : standout.competition;
+      const scoreLabel = `${standout.homeScore} - ${standout.awayScore}`;
+      return {
+        id: `news-ai-${standout.id}`,
+        type: seed % 2 === 0 ? 'NOTICIA' : 'INSTAGRAM',
+        handle: seed % 2 === 0 ? '@notintercarreras' : `@${slugifyHandle(winner.sigla)}.ufro`,
+        authorLabel:
+          seed % 2 === 0
+            ? `NotiIntercarreras · ${divTag}`
+            : `${winner.nombre} · Instagram`,
+        title:
+          standout.homeScore === standout.awayScore
+            ? `Empate eléctrico en ${divTag}: ${h.sigla} ${scoreLabel} ${a.sigla}`
+            : `Golpe en ${divTag}: ${winner.nombre} festejó (${scoreLabel})`,
+        body:
+          standout.homeScore === standout.awayScore
+            ? `En duelo paralelo de ${standout.roundLabel}, ${h.nombre} y ${a.nombre} repartieron puntos en un partido de ida y vuelta.${standout.mvpPlayerName ? ` Destacó ${standout.mvpPlayerName}.` : ''}`
+            : `${winner.nombre} sumó un resultado clave en ${standout.roundLabel} y mete presión en la tabla de ${divTag}.${standout.mvpPlayerName ? ` Figura: ${standout.mvpPlayerName}.` : ''}`,
+        dateISO,
+        likes: 104 + (seed % 140),
+        commentsCount: 16 + (seed % 29),
+        tag: divTag.toUpperCase(),
+        visualMeta: {
+          clubSigla: h.sigla,
+          clubEscudo: h.escudo,
+          clubColor: winner.primaryColor,
+          rivalSigla: a.sigla,
+          rivalEscudo: a.escudo,
+          scoreLabel,
+          statHighlight: standout.roundLabel.toUpperCase(),
+        },
+        comments: [
+          {
+            handle: STUDENT_HANDLES[seed % STUDENT_HANDLES.length],
+            text: `Tremendo resultado de ${winner.sigla}, se está poniendo buenísima la tabla 🔥`,
+            likes: 12 + (seed % 18),
+          },
+          {
+            handle: STUDENT_HANDLES[(seed + 4) % STUDENT_HANDLES.length],
+            text: `Ojo con ${winner.sigla} si llega así a los Playoffs 👀`,
+            likes: 8 + (seed % 14),
+          },
+        ],
+      };
+    }
+  }
+
+  // 2. General campus chatter, top scorer spotlight, transfer-listed rumors, or fan banter
+  const topScorer = [...state.players]
+    .filter((p) => p.teamId !== 'FREE_AGENT' && p.stats.goalsOrPoints > 0)
+    .sort((a, b) => b.stats.goalsOrPoints - a.stats.goalsOrPoints)[0];
+
+  const listedUserPlayer = state.players.find(
+    (p) => p.teamId === userClub.id && p.transferListed
+  );
+
+  const variant = seed % 4;
+
+  if (variant === 0 && listedUserPlayer) {
+    return {
+      id: `news-rumor-${listedUserPlayer.id}-${dateISO}`,
+      type: 'NOTICIA',
+      handle: '@mercado.intercarreras',
+      authorLabel: 'Mercado UFRO · Rumores',
+      title: `Varios clubes preguntan condiciones por ${listedUserPlayer.name}`,
+      body: `Tras aparecer en la lista transferible de ${userClub.nombre}, representantes de clubes rivales ya consultan por la situación de ${listedUserPlayer.name} (${listedUserPlayer.position}, OVR ${listedUserPlayer.ovr}). Podrían llegar ofertas formales a la bandeja de notificaciones en los próximos días.`,
+      dateISO,
+      likes: 143 + (seed % 90),
+      commentsCount: 27 + (seed % 21),
+      tag: 'MERCADO',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `${listedUserPlayer.name} · OVR ${listedUserPlayer.ovr} · ${formatClp(listedUserPlayer.marketValue)}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[seed % STUDENT_HANDLES.length],
+          text: `Si lo venden bien se arman un equipazo para la segunda rueda 💸`,
+          likes: 17,
+        },
+      ],
+    };
+  }
+
+  if (variant === 1 && topScorer) {
+    const scorerClub = state.clubs.find((c) => c.id === topScorer.teamId);
+    return {
+      id: `news-scorer-${topScorer.id}-${dateISO}`,
+      type: 'INSTAGRAM',
+      handle: '@notintercarreras',
+      authorLabel: 'NotiIntercarreras · Figuras',
+      title: `${topScorer.name} lidera las estadísticas ofensivas del torneo`,
+      body: `El referente de ${scorerClub?.nombre ?? 'la UFRO'} acumula ${topScorer.stats.goalsOrPoints} anotaciones en ${topScorer.stats.pj} partidos y suena fuerte como candidato al premio MVP del Campeonato Intercarreras ${state.seasonYear}.`,
+      dateISO,
+      likes: 205 + (seed % 110),
+      commentsCount: 34 + (seed % 25),
+      tag: 'FIGURA DEL TORNEO',
+      visualMeta: {
+        clubSigla: scorerClub?.sigla,
+        clubEscudo: scorerClub?.escudo,
+        clubColor: scorerClub?.primaryColor ?? '#707ef9',
+        statHighlight: `${topScorer.stats.goalsOrPoints} ANOT. EN ${topScorer.stats.pj} PJ · OVR ${topScorer.ovr}`,
+      },
+      comments: [
+        {
+          handle: STUDENT_HANDLES[(seed + 1) % STUDENT_HANDLES.length],
+          text: `Imparable ${topScorer.name.split(' ')[0]}, cuando agarra ritmo no lo frena nadie 🔥`,
+          likes: 26,
+        },
+        {
+          handle: STUDENT_HANDLES[(seed + 5) % STUDENT_HANDLES.length],
+          text: `A marcarlo doble la próxima fecha jajaja`,
+          likes: 14,
+        },
+      ],
+    };
+  }
+
+  const chatterTemplates = [
+    {
+      handle: '@tercer.tiempo.ufro',
+      authorLabel: 'Comentarios del Campus',
+      title: '¿Quién tiene la mejor barra del Intercarreras?',
+      body: `"Entre bombos, papel picado y cánticos bajo la lluvia de Temuco, la ${userClub.fanClubName} se ha robado varias postales este semestre. ¡Se nota cuando un equipo juega con su carrera detrás!"`,
+      tag: 'HINCHADA',
+      c1: `Con lluvia en Temuco es cuando mejor se juega, nada de suspender 🌧️⚽`,
+      c2: `La ${userClub.fanClubName} nunca falla, llueva o truene`,
+    },
+    {
+      handle: '@confesiones.ufro.deportes',
+      authorLabel: 'Confesiones del Campus',
+      title: 'Semana de solemnes vs entrenamientos nocturnos',
+      body: `"El verdadero reto de ser DT en la UFRO no es la táctica: es lograr que lleguen todos a entrenar cuando hay prueba de Cálculo y Anatomía al día siguiente 😂📚"`,
+      tag: 'VIDA UFRO',
+      c1: `Real, en junio se nota altiro quién tiene el plantel más largo 😅`,
+      c2: `Primero el partido, después se trasnocha estudiando jajaja`,
+    },
+    {
+      handle: '@barra.campus.ufro',
+      authorLabel: 'Foro Intercarreras',
+      title: `Expectativa por el próximo cruce de ${userClub.sigla}`,
+      body: `"Dicen que ${state.manager.name} estuvo probando variantes tácticas toda la semana con ${userClub.nombre}. En las canchas del campus ya se siente clima de definición."`,
+      tag: 'PREVIA',
+      c1: `Mientras no saquen al goleador al descanso todo bien 🙌`,
+      c2: `Se viene partidazo este fin de semana en el campus`,
+    },
+  ];
+  const tpl = chatterTemplates[seed % chatterTemplates.length];
+
+  return {
+    id: `news-pulse-${dateISO}-${seed % 99}`,
+    type: 'COMENTARIO',
+    handle: tpl.handle,
+    authorLabel: tpl.authorLabel,
+    title: tpl.title,
+    body: tpl.body,
+    dateISO,
+    likes: 88 + (seed % 140),
+    commentsCount: 19 + (seed % 32),
+    tag: tpl.tag,
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+    },
+    comments: [
+      {
+        handle: STUDENT_HANDLES[seed % STUDENT_HANDLES.length],
+        text: tpl.c1,
+        likes: 15 + (seed % 21),
+      },
+      {
+        handle: STUDENT_HANDLES[(seed + 6) % STUDENT_HANDLES.length],
+        text: tpl.c2,
+        likes: 11 + (seed % 16),
+      },
+    ],
+  };
 }
 
 export function applyChatReplyToState(
@@ -269,10 +822,129 @@ export function applyChatReplyToState(
 
   let nextPlayers = [...state.players];
   let nextClubs = [...state.clubs];
+  let nextNews = [...state.newsFeed];
   let responseText = 'Entendido, profe. Quedo atento a las próximas decisiones.';
   const userClub = nextClubs.find((c) => c.id === state.userClubId);
 
-  if (thread.senderRole === 'JUGADOR' && thread.relatedPlayerId) {
+  // Incoming transfer offer handling (Accept / Counter +15% / Reject)
+  if (
+    thread.transferOfferClubId &&
+    thread.transferOfferFee &&
+    thread.relatedPlayerId &&
+    userClub
+  ) {
+    const targetPlayer = nextPlayers.find(
+      (p) => p.id === thread.relatedPlayerId && p.teamId === userClub.id
+    );
+    const buyerClub = nextClubs.find((c) => c.id === thread.transferOfferClubId);
+
+    if (targetPlayer && buyerClub) {
+      const completeSale = (finalFee: number) => {
+        const buyerDorsals = new Set(
+          nextPlayers.filter((p) => p.teamId === buyerClub.id).map((p) => p.dorsal)
+        );
+        let nextDorsal = targetPlayer.dorsal;
+        while (buyerDorsals.has(nextDorsal)) nextDorsal = (nextDorsal % 99) + 1;
+
+        nextPlayers = nextPlayers.map((p) =>
+          p.id === targetPlayer.id
+            ? {
+                ...p,
+                teamId: buyerClub.id,
+                dorsal: nextDorsal,
+                isExternal: p.career !== buyerClub.carrera,
+                transferListed: false,
+                wantToLeave: false,
+                morale: 84,
+                contractYearsLeft: 2,
+              }
+            : p
+        );
+
+        nextClubs = nextClubs.map((c) => {
+          if (c.id === userClub.id) {
+            return {
+              ...c,
+              budget: c.budget + finalFee,
+              tactics: {
+                ...c.tactics,
+                starterIds: c.tactics.starterIds.filter((id) => id !== targetPlayer.id),
+                benchIds: c.tactics.benchIds.filter((id) => id !== targetPlayer.id),
+              },
+            };
+          }
+          if (c.id === buyerClub.id) {
+            return {
+              ...c,
+              budget: Math.max(0, c.budget - finalFee),
+              tactics: {
+                ...c.tactics,
+                benchIds: c.tactics.benchIds.includes(targetPlayer.id)
+                  ? c.tactics.benchIds
+                  : [...c.tactics.benchIds, targetPlayer.id],
+              },
+            };
+          }
+          return c;
+        });
+
+        const salePost: DtNewsPost = {
+          id: `news-sale-${targetPlayer.id}-${state.currentDateISO}`,
+          type: 'INSTAGRAM',
+          handle: '@notintercarreras',
+          authorLabel: 'Mercado de Pases UFRO · Oficial',
+          title: `¡VENTA CERRADA! ${targetPlayer.name} parte a ${buyerClub.sigla}`,
+          body: `${userClub.nombre} concretó la transferencia de ${targetPlayer.name} (${targetPlayer.position}, OVR ${targetPlayer.ovr}) hacia ${buyerClub.nombre} por ${formatClp(finalFee)}. El monto ya ingresó a las arcas del club.`,
+          dateISO: state.currentDateISO,
+          likes: 192,
+          commentsCount: 34,
+          tag: 'TRASPASO OFICIAL',
+          visualMeta: {
+            clubSigla: userClub.sigla,
+            clubEscudo: userClub.escudo,
+            clubColor: buyerClub.primaryColor,
+            rivalSigla: buyerClub.sigla,
+            rivalEscudo: buyerClub.escudo,
+            statHighlight: `TRASPASO: ${formatClp(finalFee)}`,
+          },
+          comments: [
+            {
+              handle: STUDENT_HANDLES[2],
+              text: `Tremenda caja hizo ${userClub.sigla} con esa venta, ahora a traer un refuerzo 💸`,
+              likes: 19,
+            },
+          ],
+        };
+        nextNews = [salePost, ...nextNews].slice(0, 40);
+      };
+
+      if (chosen.tone === 'accept-offer') {
+        completeSale(thread.transferOfferFee);
+        responseText = `¡Trato cerrado! Hemos transferido ${formatClp(thread.transferOfferFee)} a la caja de ${userClub.nombre} y ${targetPlayer.name} ya se sumó a ${buyerClub.nombre}.`;
+      } else if (chosen.tone === 'counter-offer') {
+        const counterFee =
+          Math.round((thread.transferOfferFee * 1.15) / 5_000) * 5_000;
+        const canAfford = buyerClub.budget >= counterFee * 0.75 || counterFee <= targetPlayer.marketValue * 1.12;
+        if (canAfford) {
+          completeSale(counterFee);
+          responseText = `Negociación dura, pero aceptamos tu contraoferta de ${formatClp(counterFee)}. El dinero ya fue acreditado a ${userClub.nombre} y ${targetPlayer.name} es nuestro nuevo refuerzo.`;
+        } else {
+          responseText = `${formatClp(counterFee)} se escapa de nuestro presupuesto actual. Retiramos la oferta por ${targetPlayer.name}, aunque seguiremos atentos al mercado.`;
+        }
+      } else if (chosen.tone === 'reject-offer') {
+        if (targetPlayer.wantToLeave) {
+          nextPlayers = nextPlayers.map((p) =>
+            p.id === targetPlayer.id
+              ? { ...p, morale: Math.max(20, p.morale - 8) }
+              : p
+          );
+        }
+        responseText = `Respetamos la decisión de ${userClub.nombre}. Retiramos nuestra propuesta por ${targetPlayer.name}.`;
+      }
+    } else {
+      responseText = 'El jugador ya no forma parte del plantel, por lo que cerramos esta negociación.';
+    }
+  } else if (thread.senderRole === 'JUGADOR' && thread.relatedPlayerId) {
     const target = nextPlayers.find((p) => p.id === thread.relatedPlayerId);
     if (target) {
       if (chosen.tone === 'friendly') {
@@ -292,7 +964,6 @@ export function applyChatReplyToState(
         responseText =
           'Si así son las cosas, prefiero buscar minutos en otro club. Pido que escuchen ofertas por mí.';
       } else if (chosen.tone === 'keep') {
-        // Resolve >4 UFRO selection callup by asking player to decline callup and stay
         nextPlayers = nextPlayers.map((p) =>
           p.id === target.id
             ? {
@@ -306,7 +977,6 @@ export function applyChatReplyToState(
         responseText =
           'Me duele bajarme de la selección UFRO este semestre, pero respeto mi compromiso con el club y me quedo.';
       } else if (chosen.tone === 'release') {
-        // Release player to free agents so club stays <= 4 Seleccionados UFRO
         nextPlayers = nextPlayers.map((p) =>
           p.id === target.id
             ? {
@@ -397,6 +1067,7 @@ export function applyChatReplyToState(
     clubs: nextClubs,
     players: nextPlayers,
     threads: nextThreads,
+    newsFeed: nextNews,
   };
 }
 
@@ -416,7 +1087,6 @@ export function evaluateClubTransferOffer(params: {
 }): ClubNegotiationResponse {
   const { player, sellingClub, buyingClub, offeredFee, round } = params;
 
-  // Release clause auto-accept
   if (player.releaseClause && offeredFee >= player.releaseClause) {
     return {
       accepted: true,
@@ -475,7 +1145,6 @@ export function evaluatePlayerContractOffer(params: {
 }): PlayerNegotiationResponse {
   const { player, fromClubDivision, targetClub, offeredSalary, offeredRole, round, isRenewal } = params;
 
-  // Higher division star resisting drop to 2nd/3rd division
   const divisionDrop =
     fromClubDivision !== null && targetClub.divisionLevel > fromClubDivision;
 
