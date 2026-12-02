@@ -42,6 +42,12 @@ import {
   computeTotyCountdown,
   formatTotyDeadlineDisplay,
 } from '../domain/totyCountdown';
+import {
+  buildVotingHeaderSubtitle,
+  normalizeVotingSections,
+  resolveActiveVotingTab,
+  type VotingSectionKey,
+} from '../domain/votingConfig';
 import type {
   AppUserProfile,
   DisciplineId,
@@ -61,7 +67,7 @@ import {
   TotyWordmark,
 } from './TotyVisuals';
 
-type VotationTab = 'toty' | 'potm' | 'mvp' | 'posiciones';
+type VotationTab = VotingSectionKey;
 
 function normalizeSearchText(value: string): string {
   return value
@@ -549,7 +555,24 @@ export function VotationsView({
   onLoadTeamPlayers,
   onSearchPlayers,
 }: VotationsViewProps) {
-  const [activeTab, setActiveTab] = useState<VotationTab>('toty');
+  const votingSections = useMemo(
+    () => normalizeVotingSections(state.votingSections),
+    [state.votingSections]
+  );
+  const [activeTab, setActiveTab] = useState<VotationTab>(
+    () => resolveActiveVotingTab('toty', state.votingSections) ?? 'toty'
+  );
+  const resolvedActiveTab = useMemo(
+    () => resolveActiveVotingTab(activeTab, votingSections),
+    [activeTab, votingSections]
+  );
+
+  useEffect(() => {
+    if (resolvedActiveTab && resolvedActiveTab !== activeTab) {
+      setActiveTab(resolvedActiveTab);
+    }
+  }, [resolvedActiveTab, activeTab]);
+
   const [potmDisciplineFilter, setPotmDisciplineFilter] = useState<'ALL' | DisciplineId>(
     selectedDiscipline
   );
@@ -620,7 +643,7 @@ export function VotationsView({
   // Targeted remote search for TOTY Quick Assign (only when >= 2 chars)
   useEffect(() => {
     const trimmed = totyQuickSearch.trim();
-    if (activeTab !== 'toty' || !onSearchPlayers || trimmed.length < 2) {
+    if (resolvedActiveTab !== 'toty' || !onSearchPlayers || trimmed.length < 2) {
       return;
     }
     let cancelled = false;
@@ -636,12 +659,12 @@ export function VotationsView({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [totyQuickSearch, activeTab, selectedDiscipline, onSearchPlayers]);
+  }, [totyQuickSearch, resolvedActiveTab, selectedDiscipline, onSearchPlayers]);
 
   // Targeted remote search for Position Awards (only when >= 2 chars)
   useEffect(() => {
     const trimmed = positionPlayerSearch.trim();
-    if (activeTab !== 'posiciones' || !onSearchPlayers || trimmed.length < 2) {
+    if (resolvedActiveTab !== 'posiciones' || !onSearchPlayers || trimmed.length < 2) {
       return;
     }
     let cancelled = false;
@@ -657,7 +680,7 @@ export function VotationsView({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [positionPlayerSearch, activeTab, selectedDiscipline, onSearchPlayers]);
+  }, [positionPlayerSearch, resolvedActiveTab, selectedDiscipline, onSearchPlayers]);
 
   const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
 
@@ -1152,6 +1175,53 @@ export function VotationsView({
     }
   };
 
+  const visibleTabs = useMemo(
+    () =>
+      (
+        [
+          {
+            id: 'toty',
+            label: 'TOTYs',
+            sub: 'Arma tu formación ideal',
+            icon: Crown,
+          },
+          {
+            id: 'potm',
+            label: 'POTM',
+            sub: 'Jugador del partido',
+            icon: Star,
+          },
+          {
+            id: 'mvp',
+            label: 'MVP Torneo',
+            sub: '5 nominados oficiales',
+            icon: Trophy,
+          },
+          {
+            id: 'posiciones',
+            label: 'Por posición',
+            sub: `${sportPositions.length} categorías`,
+            icon: Award,
+          },
+        ] as const
+      ).filter((tab) => votingSections[tab.id]),
+    [sportPositions.length, votingSections]
+  );
+
+  const tabGridClass =
+    visibleTabs.length >= 4
+      ? 'grid-cols-2 lg:grid-cols-4'
+      : visibleTabs.length === 3
+      ? 'grid-cols-1 sm:grid-cols-3'
+      : visibleTabs.length === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : 'grid-cols-1 max-w-md';
+
+  const headerSubtitle = useMemo(
+    () => buildVotingHeaderSubtitle(votingSections),
+    [votingSections]
+  );
+
   return (
     <div className="min-h-[80vh] bg-[#050507] text-zinc-100 pb-20">
       {/* Obsidian Editorial Header */}
@@ -1163,9 +1233,7 @@ export function VotationsView({
               <h1 className="text-4xl sm:text-5xl font-medium tracking-[-0.035em] text-white mt-4">
                 Centro de <span className="font-editorial text-[#c8ceff]">votaciones</span>
               </h1>
-              <p className="text-sm text-zinc-400 mt-3 max-w-xl">
-                Arma tus TOTYs, elige al POTM de cada partido y vota al MVP del campeonato.
-              </p>
+              <p className="text-sm text-zinc-400 mt-3 max-w-xl">{headerSubtitle}</p>
             </div>
 
             {!currentUser ? (
@@ -1193,130 +1261,107 @@ export function VotationsView({
             )}
           </div>
 
-          {/* Discipline Switcher */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-white/[0.08] pt-5">
-            {DISCIPLINES.map((d) => {
-              const active = selectedDiscipline === d.id;
-              const hasUnsavedToty =
-                activeTab === 'toty' &&
-                (unsavedTotyDisciplineSet.has(d.id) || pendingTotyDisciplines.includes(d.id));
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => onSelectDiscipline(d.id)}
-                  className={`px-3.5 py-2 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border inline-flex items-center gap-1.5 ${
-                    active
-                      ? activeTab === 'toty'
-                        ? 'bg-[#2152d4] text-white border-[#8bbaff]/65'
-                        : 'bg-[#707ef9] text-white border-[#707ef9]'
-                      : hasUnsavedToty
-                      ? 'bg-[#0b183d] text-[#dbeeff] border-[#78b3ff]/45 hover:bg-[#102255]'
-                      : 'bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white hover:bg-white/[0.07]'
-                  }`}
-                >
-                  <span>{d.nombreCorto}</span>
-                  {hasUnsavedToty && (
-                    <span
-                      aria-label="Cambios TOTY pendientes"
-                      className="w-1.5 h-1.5 rounded-full bg-[#b8dcff]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* 4 Sub-tabs — TOTYs first */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {(
-              [
-                {
-                  id: 'toty',
-                  label: 'TOTYs',
-                  sub: 'Arma tu formación ideal',
-                  icon: Crown,
-                },
-                {
-                  id: 'potm',
-                  label: 'POTM',
-                  sub: 'Jugador del partido',
-                  icon: Star,
-                },
-                {
-                  id: 'mvp',
-                  label: 'MVP Torneo',
-                  sub: '5 nominados oficiales',
-                  icon: Trophy,
-                },
-                {
-                  id: 'posiciones',
-                  label: 'Por posición',
-                  sub: `${sportPositions.length} categorías`,
-                  icon: Award,
-                },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              const isTotyTab = tab.id === 'toty';
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setFeedbackMsg(null);
-                  }}
-                  className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
-                    isActive
-                      ? isTotyTab
-                        ? 'toty-tab-active text-white'
-                        : 'bg-white text-[#050507] border-white'
-                      : isTotyTab
-                      ? 'bg-[#09122c] text-white border-[#6ea8ff]/28 hover:border-[#9ec8ff]/50'
-                      : 'bg-[#0c0c10] text-white border-white/[0.08] hover:border-white/[0.18]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`text-base font-medium tracking-[-0.02em] whitespace-nowrap ${
-                        isTotyTab && isActive ? 'toty-text-ice font-semibold' : ''
+          {visibleTabs.length > 0 && (
+            <>
+              {/* Discipline Switcher */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-white/[0.08] pt-5">
+                {DISCIPLINES.map((d) => {
+                  const active = selectedDiscipline === d.id;
+                  const hasUnsavedToty =
+                    resolvedActiveTab === 'toty' &&
+                    (unsavedTotyDisciplineSet.has(d.id) || pendingTotyDisciplines.includes(d.id));
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => onSelectDiscipline(d.id)}
+                      className={`px-3.5 py-2 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border inline-flex items-center gap-1.5 ${
+                        active
+                          ? resolvedActiveTab === 'toty'
+                            ? 'bg-[#2152d4] text-white border-[#8bbaff]/65'
+                            : 'bg-[#707ef9] text-white border-[#707ef9]'
+                          : hasUnsavedToty
+                          ? 'bg-[#0b183d] text-[#dbeeff] border-[#78b3ff]/45 hover:bg-[#102255]'
+                          : 'bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white hover:bg-white/[0.07]'
                       }`}
                     >
-                      {tab.label}
-                    </span>
-                    {isTotyTab ? (
-                      <TotyCrestBadge
-                        className={`h-5 w-auto shrink-0 transition-opacity ${
-                          isActive ? 'opacity-100' : 'opacity-75'
+                      <span>{d.nombreCorto}</span>
+                      {hasUnsavedToty && (
+                        <span
+                          aria-label="Cambios TOTY pendientes"
+                          className="w-1.5 h-1.5 rounded-full bg-[#b8dcff]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active Voting Sub-tabs */}
+              <div className={`grid ${tabGridClass} gap-3`}>
+                {visibleTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = resolvedActiveTab === tab.id;
+                  const isTotyTab = tab.id === 'toty';
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setFeedbackMsg(null);
+                      }}
+                      className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                        isActive
+                          ? isTotyTab
+                            ? 'toty-tab-active text-white'
+                            : 'bg-white text-[#050507] border-white'
+                          : isTotyTab
+                          ? 'bg-[#09122c] text-white border-[#6ea8ff]/28 hover:border-[#9ec8ff]/50'
+                          : 'bg-[#0c0c10] text-white border-white/[0.08] hover:border-white/[0.18]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-base font-medium tracking-[-0.02em] whitespace-nowrap ${
+                            isTotyTab && isActive ? 'toty-text-ice font-semibold' : ''
+                          }`}
+                        >
+                          {tab.label}
+                        </span>
+                        {isTotyTab ? (
+                          <TotyCrestBadge
+                            className={`h-5 w-auto shrink-0 transition-opacity ${
+                              isActive ? 'opacity-100' : 'opacity-75'
+                            }`}
+                          />
+                        ) : (
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive ? 'text-[#707ef9]' : 'text-zinc-500'
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <p
+                        className={`text-xs mt-1 ${
+                          isActive
+                            ? isTotyTab
+                              ? 'text-[#d6e8ff]'
+                              : 'text-zinc-600'
+                            : isTotyTab
+                            ? 'text-[#9ec8ff]/75'
+                            : 'text-zinc-500'
                         }`}
-                      />
-                    ) : (
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-[#707ef9]' : 'text-zinc-500'
-                        }`}
-                      />
-                    )}
-                  </div>
-                  <p
-                    className={`text-xs mt-1 ${
-                      isActive
-                        ? isTotyTab
-                          ? 'text-[#d6e8ff]'
-                          : 'text-zinc-600'
-                        : isTotyTab
-                        ? 'text-[#9ec8ff]/75'
-                        : 'text-zinc-500'
-                    }`}
-                  >
-                    {tab.sub}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
+                      >
+                        {tab.sub}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -1328,8 +1373,21 @@ export function VotationsView({
           </div>
         )}
 
+        {resolvedActiveTab === null && (
+          <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-10 text-center space-y-3 max-w-2xl mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mx-auto text-zinc-400">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h2 className="text-xl font-medium text-white">Votaciones temporalmente pausadas</h2>
+            <p className="text-sm text-zinc-400 max-w-md mx-auto">
+              La organización desactivó temporalmente las secciones de votación. Vuelve pronto para
+              participar en los premios oficiales del campeonato.
+            </p>
+          </div>
+        )}
+
         {/* TAB 1: POTM */}
-        {activeTab === 'potm' && (
+        {resolvedActiveTab === 'potm' && (
           <div className="space-y-8">
             <MatchFilterBar
               idPrefix="potm"
@@ -1583,7 +1641,7 @@ export function VotationsView({
         )}
 
         {/* TAB 2: CHAMPIONSHIP MVP */}
-        {activeTab === 'mvp' && (
+        {resolvedActiveTab === 'mvp' && (
           <div className="space-y-6">
             <div className="rounded-3xl bg-[#0c0c10] border border-white/[0.08] p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
@@ -1737,7 +1795,7 @@ export function VotationsView({
         )}
 
         {/* TAB 3: POSITION AWARDS */}
-        {activeTab === 'posiciones' && activePositionStanding && (
+        {resolvedActiveTab === 'posiciones' && activePositionStanding && (
           <div className="space-y-6">
             <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
@@ -1980,7 +2038,7 @@ export function VotationsView({
         )}
 
         {/* TAB 1: TOTYs */}
-        {activeTab === 'toty' && (
+        {resolvedActiveTab === 'toty' && (
           <div className="space-y-6">
             {/* Bespoke TOTYs Cobalt-Sapphire-Ice Editorial Banner */}
             <div className="relative overflow-hidden rounded-[2rem] toty-stage-bg border border-[#9ec8ff]/30 shadow-[0_28px_72px_-36px_rgba(24,78,224,0.72)]">

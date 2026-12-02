@@ -50,6 +50,7 @@ interface MatchMvpModalProps {
   onOpenMatchInReferee?: (matchId: string) => void;
   onToggleFavoriteTeam?: (teamId: string) => void;
   onLoadTeamPlayers?: (teamId: string, disciplineId?: DisciplineId) => Promise<Player[]>;
+  potmVotingEnabled?: boolean;
 }
 
 export function MatchMvpModal({
@@ -64,6 +65,7 @@ export function MatchMvpModal({
   onOpenMatchInReferee,
   onToggleFavoriteTeam,
   onLoadTeamPlayers,
+  potmVotingEnabled = true,
 }: MatchMvpModalProps) {
   const [playerQuery, setPlayerQuery] = useState('');
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
@@ -80,7 +82,7 @@ export function MatchMvpModal({
   const homeTeam = teamMap.get(match.homeTeamId);
   const awayTeam = teamMap.get(match.awayTeamId);
   const revealData = shouldRevealPublicMatchData(match);
-  const votingOpen = canVoteMatchMvp(match);
+  const votingOpen = potmVotingEnabled && canVoteMatchMvp(match);
 
   const normQuery = playerQuery
     .normalize('NFD')

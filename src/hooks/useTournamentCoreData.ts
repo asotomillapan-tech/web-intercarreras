@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createInitialTournamentState } from '../data/ufroSeed';
 import type { NavSection } from '../domain/navigationRoutes';
+import { normalizeVotingSections } from '../domain/votingConfig';
 import {
   getLazyCollectionsForSection,
   isCacheTimestampFresh,
@@ -381,6 +382,9 @@ export function useTournamentCoreData({
           totyVotingDeadline: core.settings
             ? core.settings.totyVotingDeadline || undefined
             : prev.totyVotingDeadline,
+          votingSections: core.settings?.votingSections
+            ? normalizeVotingSections(core.settings.votingSections)
+            : prev.votingSections,
           driveUploadRootFolderId:
             core.settings?.driveUploadRootFolderId ?? prev.driveUploadRootFolderId,
           driveUploadRootFolderName:
@@ -693,6 +697,7 @@ export function useTournamentCoreData({
     initialSyncPhase,
     state.temporada,
     state.homeFeatured,
+    state.votingSections,
     state.totyVotingDeadline,
     state.configs,
     state.teams,

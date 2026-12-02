@@ -579,9 +579,18 @@ export interface HomeFeaturedConfig {
   updatedAt?: string;
 }
 
+export interface VotingSectionsConfig {
+  toty: boolean;
+  potm: boolean;
+  mvp: boolean;
+  posiciones: boolean;
+}
+
 export interface TournamentState {
   temporada: string;
   homeFeatured?: HomeFeaturedConfig;
+  /** Admin-controlled visibility for each voting section (TOTY, POTM, MVP, Posiciones). */
+  votingSections?: VotingSectionsConfig;
   configs: Record<DisciplineId, DisciplineFormatConfig>;
   teams: Team[];
   players: Player[];

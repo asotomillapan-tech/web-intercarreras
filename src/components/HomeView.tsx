@@ -48,6 +48,7 @@ import type {
 } from '../types/tournament';
 import { HomeMatchCalendar } from './HomeMatchCalendar';
 import { HomeTotySpotlight } from './HomeTotySpotlight';
+import { isVotingSectionEnabled } from '../domain/votingConfig';
 import { HomeTransfersSection } from './HomeTransfersSection';
 import { MatchFilterBar } from './MatchFilterBar';
 import { EDITORIAL_EASE, RevealSection, SectionKicker } from './MotionPrimitives';
@@ -527,11 +528,13 @@ export function HomeView({
       </section>
 
       {/* (02) TOTYs Spotlight */}
-      <HomeTotySpotlight
-        state={state}
-        onNavigate={onNavigate}
-        onSelectDiscipline={onSelectDiscipline}
-      />
+      {isVotingSectionEnabled(state.votingSections, 'toty') && (
+        <HomeTotySpotlight
+          state={state}
+          onNavigate={onNavigate}
+          onSelectDiscipline={onSelectDiscipline}
+        />
+      )}
 
       {/* (03) Noticias del Campeonato */}
       <section

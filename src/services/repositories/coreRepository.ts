@@ -7,6 +7,7 @@ import type {
   Match,
   Team,
   TournamentState,
+  VotingSectionsConfig,
 } from '../../types/tournament';
 import { tursoRequest } from '../tursoApiClient';
 
@@ -54,6 +55,7 @@ export async function saveFirestoreSettings(settings: {
   lastSyncedSpreadsheetId?: string;
   lastSyncedAt?: string;
   homeFeatured?: HomeFeaturedConfig;
+  votingSections?: VotingSectionsConfig;
   totyVotingDeadline?: string | null;
 }): Promise<void> {
   await tursoRequest('/settings', {

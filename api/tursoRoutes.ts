@@ -25,6 +25,12 @@ import {
   stripTeamPrivateFields,
 } from '../src/domain/tursoHelpers.ts';
 import { isTotyVotingClosed, parseTotyDeadlineMs } from '../src/domain/totyCountdown.ts';
+import {
+  isVotingSectionEnabled,
+  normalizeVotingSections,
+  parseVotingSectionsPayload,
+  type VotingSectionKey,
+} from '../src/domain/votingConfig.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -321,10 +327,14 @@ export function createTursoRouter({
         'read'
       );
 
-      const settings =
+      const rawSettings =
         settingsRs.rows.length > 0
           ? safeParseJson<Partial<TournamentState>>(settingsRs.rows[0].data_json, {})
           : {};
+      const settings: Partial<TournamentState> = {
+        ...rawSettings,
+        votingSections: normalizeVotingSections(rawSettings.votingSections),
+      };
 
       const configs: Partial<Record<DisciplineId, DisciplineFormatConfig>> = {};
       for (const row of configsRs.rows) {
@@ -1241,6 +1251,14 @@ export function createTursoRouter({
           res.status(400).json({ error: 'Fecha y hora de cierre TOTY inválida.' });
           return;
         }
+      }
+      if ('votingSections' in incomingBody) {
+        const parsedSections = parseVotingSectionsPayload(incomingBody.votingSections);
+        if (!parsedSections) {
+          res.status(400).json({ error: 'Configuración de secciones de votación inválida.' });
+          return;
+        }
+        merged.votingSections = parsedSections;
       }
       const now = new Date().toISOString();
 
@@ -2361,6 +2379,18 @@ export function createTursoRouter({
       return;
     }
     try {
+      const settingsRs = await client.execute({
+        sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
+        args: ['tournament'],
+      });
+      const currentSettings =
+        settingsRs.rows.length > 0
+          ? safeParseJson<Partial<TournamentState>>(settingsRs.rows[0].data_json, {})
+          : {};
+      if (!isVotingSectionEnabled(currentSettings.votingSections, 'potm' as VotingSectionKey)) {
+        res.status(403).json({ error: 'La votación POTM se encuentra desactivada por administración.' });
+        return;
+      }
       const voterUid = req.firebaseUser.uid;
       const id = `${body.matchId}_${voterUid}`;
       const now = new Date().toISOString();
@@ -2432,6 +2462,20 @@ export function createTursoRouter({
       return;
     }
     try {
+      const settingsRs = await client.execute({
+        sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
+        args: ['tournament'],
+      });
+      const currentSettings =
+        settingsRs.rows.length > 0
+          ? safeParseJson<Partial<TournamentState>>(settingsRs.rows[0].data_json, {})
+          : {};
+      if (!isVotingSectionEnabled(currentSettings.votingSections, 'mvp' as VotingSectionKey)) {
+        res.status(403).json({
+          error: 'La votación al MVP del campeonato se encuentra desactivada por administración.',
+        });
+        return;
+      }
       const voterUid = req.firebaseUser.uid;
       const id = `${body.disciplineId}_${voterUid}`;
       const now = new Date().toISOString();
@@ -2472,6 +2516,20 @@ export function createTursoRouter({
       return;
     }
     try {
+      const settingsRs = await client.execute({
+        sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
+        args: ['tournament'],
+      });
+      const currentSettings =
+        settingsRs.rows.length > 0
+          ? safeParseJson<Partial<TournamentState>>(settingsRs.rows[0].data_json, {})
+          : {};
+      if (!isVotingSectionEnabled(currentSettings.votingSections, 'posiciones' as VotingSectionKey)) {
+        res.status(403).json({
+          error: 'La votación por posición se encuentra desactivada por administración.',
+        });
+        return;
+      }
       const voterUid = req.firebaseUser.uid;
       const id = `${body.disciplineId}_${body.positionKey}_${voterUid}`;
       const now = new Date().toISOString();
@@ -2514,17 +2572,21 @@ export function createTursoRouter({
         sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
         args: ['tournament'],
       });
-      if (settingsRs.rows.length > 0) {
-        const currentSettings = safeParseJson<{ totyVotingDeadline?: string }>(
-          settingsRs.rows[0].data_json,
-          {}
-        );
-        if (isTotyVotingClosed(currentSettings.totyVotingDeadline)) {
-          res.status(403).json({
-            error: 'El plazo de votación para los TOTYs ha finalizado.',
-          });
-          return;
-        }
+      const currentSettings =
+        settingsRs.rows.length > 0
+          ? safeParseJson<Partial<TournamentState>>(settingsRs.rows[0].data_json, {})
+          : {};
+      if (!isVotingSectionEnabled(currentSettings.votingSections, 'toty' as VotingSectionKey)) {
+        res.status(403).json({
+          error: 'La votación de los TOTYs se encuentra desactivada por administración.',
+        });
+        return;
+      }
+      if (isTotyVotingClosed(currentSettings.totyVotingDeadline)) {
+        res.status(403).json({
+          error: 'El plazo de votación para los TOTYs ha finalizado.',
+        });
+        return;
       }
 
       const voterUid = req.firebaseUser.uid;

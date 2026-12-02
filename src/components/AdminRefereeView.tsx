@@ -74,6 +74,7 @@ import type {
   TournamentStage,
   TournamentState,
   UserRole,
+  VotingSectionsConfig,
 } from '../types/tournament';
 import { AdminAwardsManager } from './AdminAwardsManager';
 import { AdminFeaturedManager } from './AdminFeaturedManager';
@@ -156,6 +157,7 @@ interface AdminRefereeViewProps {
     linkedPlayerId?: string
   ) => Promise<void> | void;
   onSaveAwardNominees: (disciplineId: DisciplineId, nomineeIds: string[]) => Promise<void> | void;
+  onSaveVotingSections: (config: VotingSectionsConfig) => Promise<void>;
   totyLastSyncAt: string | null;
   totyRealtimeActive: boolean;
   onSaveTotyConfig: (config: DisciplineTotyConfig) => Promise<void>;
@@ -330,6 +332,7 @@ export function AdminRefereeView({
   onMarkSynced,
   onAdminChangeUserRole,
   onSaveAwardNominees,
+  onSaveVotingSections,
   totyLastSyncAt,
   totyRealtimeActive,
   onSaveTotyConfig,
@@ -1688,7 +1691,11 @@ export function AdminRefereeView({
         )}
 
         {effectivePanel === 'general' && effectiveSubTab === 'votaciones' && canGeneral && (
-          <AdminAwardsManager state={state} onSaveAwardNominees={onSaveAwardNominees} />
+          <AdminAwardsManager
+            state={state}
+            onSaveAwardNominees={onSaveAwardNominees}
+            onSaveVotingSections={onSaveVotingSections}
+          />
         )}
 
         {effectivePanel === 'general' && effectiveSubTab === 'toty' && canGeneral && (

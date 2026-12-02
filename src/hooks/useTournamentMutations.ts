@@ -29,6 +29,7 @@ import {
   updateFirestorePlayerStats,
 } from '../services/firestoreService';
 import { saveCachedPublicTournamentState } from '../services/localCache';
+import { normalizeVotingSections } from '../domain/votingConfig';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -45,6 +46,7 @@ import type {
   Team,
   TournamentState,
   TransferRecord,
+  VotingSectionsConfig,
 } from '../types/tournament';
 
 interface UseTournamentMutationsParams {
@@ -642,6 +644,19 @@ export function useTournamentMutations({
     });
   };
 
+  const handleSaveVotingSections = async (config: VotingSectionsConfig) => {
+    const normalized = normalizeVotingSections(config);
+    await saveFirestoreSettings({
+      temporada: state.temporada,
+      votingSections: normalized,
+    });
+    setState((prev) => {
+      const next = { ...prev, votingSections: normalized };
+      saveCachedPublicTournamentState(next);
+      return next;
+    });
+  };
+
   return {
     handleVoteMvp,
     handleSaveAwardNominees,
@@ -669,5 +684,6 @@ export function useTournamentMutations({
     handleRejectTransferRequest,
     handleUpdateConfig,
     handleSaveHomeFeatured,
+    handleSaveVotingSections,
   };
 }

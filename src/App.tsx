@@ -12,6 +12,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { SectionLoadingFallback } from './components/SectionLoadingFallback';
 import { isAdminOrModerator } from './domain/rbacEngine';
 import { shouldShowPublicReadNotice } from './domain/syncHealthEngine';
+import { isVotingSectionEnabled } from './domain/votingConfig';
 import { useSheetsAutoSync } from './hooks/useSheetsAutoSync';
 import { useTotySync } from './hooks/useTotySync';
 import { useTournamentAuth } from './hooks/useTournamentAuth';
@@ -250,6 +251,7 @@ function AppContent() {
     handleRejectTransferRequest,
     handleUpdateConfig,
     handleSaveHomeFeatured,
+    handleSaveVotingSections,
   } = useTournamentMutations({
     state,
     setState,
@@ -560,6 +562,7 @@ function AppContent() {
                     onMarkSynced={handleMarkSynced}
                     onAdminChangeUserRole={handleAdminChangeUserRole}
                     onSaveAwardNominees={handleSaveAwardNominees}
+                    onSaveVotingSections={handleSaveVotingSections}
                     totyLastSyncAt={totyLastSyncAt}
                     totyRealtimeActive={totyRealtimeActive}
                     onSaveTotyConfig={handleSaveTotyConfig}
@@ -631,6 +634,7 @@ function AppContent() {
             onOpenMatchInReferee={handleOpenMatchInReferee}
             onToggleFavoriteTeam={handleToggleFavoriteTeam}
             onLoadTeamPlayers={handleLoadTeamPlayers}
+            potmVotingEnabled={isVotingSectionEnabled(state.votingSections, 'potm')}
           />
         )}
 
