@@ -36,6 +36,7 @@ import { formatDorsalLabel } from '../domain/attendanceEngine';
 import {
   buildTotyFormationConfig,
   computeCommunityToty,
+  formatCrossPositionSummary,
   formatTotyFormationSummary,
   getDefaultPositionCountsForSport,
   getEligiblePlayersForPosition,
@@ -94,6 +95,7 @@ export function AdminTotyManager({
 }: AdminTotyManagerProps) {
   const [selectedDiscId, setSelectedDiscId] = useState<DisciplineId>('f7-h-1');
   const [viewMode, setViewMode] = useState<TallyViewMode>('summary');
+  const [consolidateOutOfPosition, setConsolidateOutOfPosition] = useState<boolean>(true);
 
   const discMeta = DISCIPLINE_MAP[selectedDiscId];
   const sportPositions = useMemo(
@@ -448,7 +450,8 @@ export function AdminTotyManager({
         state.totyBallots,
         state.players,
         state.teams,
-        draftConfigPreview
+        draftConfigPreview,
+        { consolidateOutOfPositionVotes: consolidateOutOfPosition }
       ),
     [
       selectedDiscId,
@@ -457,6 +460,7 @@ export function AdminTotyManager({
       state.players,
       state.teams,
       draftConfigPreview,
+      consolidateOutOfPosition,
     ]
   );
 
@@ -574,19 +578,25 @@ export function AdminTotyManager({
   };
 
   const handleCopyActa = async () => {
+    const consolidationLine = liveToty.consolidatedOutOfPositionVotes
+      ? `Consolidación fuera de posición: Activa (${liveToty.totalCrossPositionVotesConsolidated} votos sumados al puesto principal)`
+      : 'Consolidación fuera de posición: Desactivada (conteo estricto por posición)';
     const lines: string[] = [
       `ACTA OFICIAL TOTY · CAMPEONATO INTERCARRERAS UFRO ${state.temporada}`,
       `Disciplina: ${discMeta.nombre}`,
       `Formación: ${liveToty.formation.formationName} (${liveToty.formation.summaryText})`,
       `Papeletas contabilizadas: ${liveToty.totalBallots}`,
+      consolidationLine,
       `Fecha de corte: ${new Date().toLocaleString('es-CL')}`,
       '------------------------------------------------------------',
     ];
     for (const s of liveToty.slots) {
       if (s.winner) {
         const tieNote = s.isTiedWithRunnerUp ? ' [EMPATE EN CORTE]' : '';
+        const crossSummary = formatCrossPositionSummary(s.winner);
+        const crossNote = crossSummary ? ` [${crossSummary}]` : '';
         lines.push(
-          `${s.slot.shortCode.padEnd(6)} | ${s.slot.label.padEnd(20)} | ${s.winner.playerName} (${s.winner.teamSigla}) — ${s.winner.votes} votos (${s.winner.percentage}%)${tieNote}`
+          `${s.slot.shortCode.padEnd(6)} | ${s.slot.label.padEnd(20)} | ${s.winner.playerName} (${s.winner.teamSigla}) — ${s.winner.votes} votos (${s.winner.percentage}%)${crossNote}${tieNote}`
         );
       } else {
         lines.push(
@@ -1392,6 +1402,45 @@ export function AdminTotyManager({
             </button>
           </div>
 
+          <div className="px-5 py-3 border-b border-white/[0.08] bg-[#101016]/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-white">
+                Sumar votos fuera de posición
+                {consolidateOutOfPosition && liveToty.totalCrossPositionVotesConsolidated > 0 && (
+                  <span className="ml-2 font-mono text-[11px] font-normal text-[#a5b0ff] tabular-nums">
+                    · +{liveToty.totalCrossPositionVotesConsolidated}{' '}
+                    {liveToty.totalCrossPositionVotesConsolidated === 1
+                      ? 'voto reasignado'
+                      : 'votos reasignados'}
+                  </span>
+                )}
+              </p>
+              <p className="text-[11px] text-zinc-500">
+                {consolidateOutOfPosition
+                  ? 'Los votos recibidos en otra posición se suman a la posición principal del jugador.'
+                  : 'Conteo estricto: cada voto se cuenta solo en la posición exacta donde se marcó.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={consolidateOutOfPosition}
+              aria-label="Sumar votos fuera de posición"
+              onClick={() => setConsolidateOutOfPosition((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                consolidateOutOfPosition
+                  ? 'bg-[#707ef9] border-[#707ef9]'
+                  : 'bg-white/[0.06] border-white/[0.15]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                  consolidateOutOfPosition ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           {viewMode === 'summary' && (
             <div className="p-5 space-y-4">
               {liveToty.totalBallots === 0 && (
@@ -1481,6 +1530,11 @@ export function AdminTotyManager({
                             style={{ width: `${winner ? winner.percentage : 0}%` }}
                           />
                         </div>
+                        {winner && formatCrossPositionSummary(winner) && (
+                          <p className="text-[10px] font-mono text-[#a5b0ff] tabular-nums truncate">
+                            {formatCrossPositionSummary(winner)}
+                          </p>
+                        )}
                         {slotRes.runnerUps.length > 0 && (
                           <p className="text-[11px] text-zinc-500 truncate">
                             Sigue: {slotRes.runnerUps[0].playerName} ({slotRes.runnerUps[0].votes} v.)
@@ -1574,6 +1628,11 @@ export function AdminTotyManager({
                                     >
                                       {slotRes.winner.votes} votos ({slotRes.winner.percentage}%)
                                     </p>
+                                    {formatCrossPositionSummary(slotRes.winner) && (
+                                      <p className="text-[10px] font-mono text-[#a5b0ff] tabular-nums truncate">
+                                        {formatCrossPositionSummary(slotRes.winner)}
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
                               ) : (
@@ -1658,7 +1717,12 @@ export function AdminTotyManager({
                                     </div>
                                   </td>
                                   <td className="py-2.5 px-2 text-right font-mono text-white tabular-nums">
-                                    {cand.votes}
+                                    <div>{cand.votes}</div>
+                                    {formatCrossPositionSummary(cand) && (
+                                      <div className="text-[10px] text-[#a5b0ff] whitespace-nowrap">
+                                        {formatCrossPositionSummary(cand)}
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-2 text-right font-mono text-zinc-400 tabular-nums">
                                     {cand.percentage}%

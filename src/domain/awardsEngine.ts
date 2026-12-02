@@ -886,6 +886,13 @@ export function getEligiblePlayersForPosition(
   };
 }
 
+export interface CrossPositionVoteSource {
+  positionKey: string;
+  shortCode: string;
+  label: string;
+  votes: number;
+}
+
 export interface RankedVoteCandidate {
   playerId: string;
   playerName: string;
@@ -897,6 +904,29 @@ export interface RankedVoteCandidate {
   dorsal: number;
   votes: number;
   percentage: number;
+  /** Votes cast directly in the candidate's primary position. */
+  directVotes?: number;
+  /** Votes cast in other positions that were consolidated into the primary position. */
+  crossPositionVotes?: number;
+  /** Source positions from which out-of-position votes were consolidated. */
+  crossPositionBreakdown?: CrossPositionVoteSource[];
+}
+
+export function formatCrossPositionSummary(
+  candidate: Pick<RankedVoteCandidate, 'directVotes' | 'crossPositionVotes' | 'crossPositionBreakdown'>
+): string | null {
+  if (!candidate.crossPositionVotes || candidate.crossPositionVotes <= 0) {
+    return null;
+  }
+  const direct = candidate.directVotes ?? 0;
+  const sources = (candidate.crossPositionBreakdown ?? [])
+    .filter((src) => src.votes > 0)
+    .map((src) => `+${src.votes} ${src.shortCode}`)
+    .join(' ');
+  if (!sources) {
+    return `${direct} dir. +${candidate.crossPositionVotes} otra pos.`;
+  }
+  return `${direct} dir. ${sources}`;
 }
 
 /**
@@ -1042,12 +1072,23 @@ export interface TotyPositionBreakdown {
   candidates: RankedVoteCandidate[];
 }
 
+export interface ComputeCommunityTotyOptions {
+  /**
+   * When true (default), votes cast for a player in secondary/erroneous positions
+   * are consolidated into the active formation position where that player received
+   * the most votes (ties broken by the player's registered position, then formation order).
+   */
+  consolidateOutOfPositionVotes?: boolean;
+}
+
 export interface CommunityTotyResult {
   disciplineId: DisciplineId;
   formation: TotyFormationConfig;
   totalBallots: number;
   slots: TotySlotResult[];
   positionBreakdowns: TotyPositionBreakdown[];
+  consolidatedOutOfPositionVotes: boolean;
+  totalCrossPositionVotesConsolidated: number;
 }
 
 /**
@@ -1058,6 +1099,11 @@ export interface CommunityTotyResult {
  * For multi-slot positions (e.g. 2 defensas, 2 delanteros, 2 puntas, 2 centrales), votes
  * across all slots of that position are pooled so candidates don't split votes between
  * slot 1 and slot 2, and the top N distinct players fill those N spots cleanly.
+ *
+ * By default (`consolidateOutOfPositionVotes: true`), votes mistakenly cast for a player
+ * in another position (e.g., 15 votes as Defensa + 3 votes as Mediocampista) are consolidated
+ * into that player's primary position (18 total votes as Defensa), deduplicated per ballot so
+ * a single voter can never count the same player twice.
  */
 export function computeCommunityToty(
   disciplineId: DisciplineId,
@@ -1065,8 +1111,10 @@ export function computeCommunityToty(
   ballots: TotyBallotRecord[],
   players: Player[],
   teams: Team[],
-  customConfig?: DisciplineTotyConfig | null
+  customConfig?: DisciplineTotyConfig | null,
+  options?: ComputeCommunityTotyOptions
 ): CommunityTotyResult {
+  const consolidateOutOfPositionVotes = options?.consolidateOutOfPositionVotes ?? true;
   const formation = getTotyFormationForSport(sportType, customConfig);
   const categories = getPositionsForSport(sportType);
   const categoryMap = new Map(categories.map((c) => [c.key, c]));
@@ -1074,67 +1122,262 @@ export function computeCommunityToty(
   const teamMap = new Map(teams.map((t) => [t.id, t]));
   const discBallots = ballots.filter((b) => b.disciplineId === disciplineId);
 
-  // Group formation slots by positionKey
+  // Group formation slots by positionKey (preserving formation order)
   const slotsByPosition = new Map<string, TotyFormationSlot[]>();
   for (const slot of formation.slots) {
     const arr = slotsByPosition.get(slot.positionKey) ?? [];
     arr.push(slot);
     slotsByPosition.set(slot.positionKey, arr);
   }
+  const activePositionKeys = Array.from(slotsByPosition.keys());
 
-  // Aggregate unique votes per position pool across all ballots
-  // Even if the admin reconfigured slot counts (e.g. 2 -> 3 or 2 -> 1), read all raw keys matching posKey
+  // Sort sport category keys longest-first so prefix matching is unambiguous
+  const allCategoryKeysByLength = [...categories]
+    .map((c) => c.key)
+    .sort((a, b) => b.length - a.length);
+
+  const resolveRawSlotKeyToPosition = (rawKey: string): string | null => {
+    for (const posKey of allCategoryKeysByLength) {
+      if (rawKey === posKey || rawKey.startsWith(`${posKey}_`)) {
+        return posKey;
+      }
+    }
+    return null;
+  };
+
+  // Pass 1: Collect raw per-ballot picks across all sport positions
+  const directBallotIndicesByPos = new Map<string, Set<number>>();
+  for (const posKey of activePositionKeys) {
+    directBallotIndicesByPos.set(posKey, new Set<number>());
+  }
+
+  // playerId -> Map<ballotIdx, Set<posKey>>
+  const playerBallotPositions = new Map<string, Map<number, Set<string>>>();
+  // playerId -> Map<posKey, number> (number of ballots putting player in posKey)
+  const rawCountsByPlayerAndPos = new Map<string, Map<string, number>>();
+
+  discBallots.forEach((ballot, bIdx) => {
+    const rawSel = ballot.selections ?? {};
+    const perPlayerInThisBallot = new Map<string, Set<string>>();
+
+    for (const [rawKey, rawVal] of Object.entries(rawSel)) {
+      if (typeof rawVal !== 'string' || !rawVal.trim()) continue;
+      const pid = rawVal.trim();
+      const posKey = resolveRawSlotKeyToPosition(rawKey);
+      if (!posKey) continue;
+
+      if (slotsByPosition.has(posKey)) {
+        directBallotIndicesByPos.get(posKey)?.add(bIdx);
+      }
+
+      let posSet = perPlayerInThisBallot.get(pid);
+      if (!posSet) {
+        posSet = new Set<string>();
+        perPlayerInThisBallot.set(pid, posSet);
+      }
+      posSet.add(posKey);
+    }
+
+    for (const [pid, posSet] of perPlayerInThisBallot.entries()) {
+      let byBallot = playerBallotPositions.get(pid);
+      if (!byBallot) {
+        byBallot = new Map<number, Set<string>>();
+        playerBallotPositions.set(pid, byBallot);
+      }
+      byBallot.set(bIdx, posSet);
+
+      let byPos = rawCountsByPlayerAndPos.get(pid);
+      if (!byPos) {
+        byPos = new Map<string, number>();
+        rawCountsByPlayerAndPos.set(pid, byPos);
+      }
+      for (const posKey of posSet) {
+        byPos.set(posKey, (byPos.get(posKey) ?? 0) + 1);
+      }
+    }
+  });
+
+  const buildCandidate = (
+    playerId: string,
+    posMeta: PositionCategoryMeta,
+    votes: number,
+    poolBallots: number,
+    audit?: {
+      directVotes: number;
+      crossPositionVotes: number;
+      crossPositionBreakdown: CrossPositionVoteSource[];
+    }
+  ): RankedVoteCandidate => {
+    const player = playerMap.get(playerId);
+    const team = player ? teamMap.get(player.teamId) : undefined;
+    const candidate: RankedVoteCandidate = {
+      playerId,
+      playerName: player
+        ? `${player.nombre} ${player.apellidoPaterno}`.trim()
+        : playerId,
+      teamId: player?.teamId ?? '',
+      teamName: team?.nombre ?? 'Equipo UFRO',
+      teamSigla: team?.sigla ?? 'UFRO',
+      teamEscudo: team?.escudo,
+      posicion: player?.posicion ?? posMeta.label,
+      dorsal: player?.dorsal ?? 0,
+      votes,
+      percentage:
+        poolBallots > 0 ? Math.min(100, Math.round((votes / poolBallots) * 100)) : 0,
+    };
+    if (audit) {
+      candidate.directVotes = audit.directVotes;
+      candidate.crossPositionVotes = audit.crossPositionVotes;
+      if (audit.crossPositionBreakdown.length > 0) {
+        candidate.crossPositionBreakdown = audit.crossPositionBreakdown;
+      }
+    }
+    return candidate;
+  };
+
   const poolStats = new Map<
     string,
     { ballotsContributing: number; ranked: RankedVoteCandidate[] }
   >();
+  let totalCrossPositionVotesConsolidated = 0;
 
-  for (const [posKey] of slotsByPosition.entries()) {
-    const posMeta = categoryMap.get(posKey) ?? categories[0];
-    const counts = new Map<string, number>();
-    let ballotsContributing = 0;
-
-    for (const ballot of discBallots) {
-      const uniquePicksInGroup = new Set<string>();
-      const rawSel = ballot.selections ?? {};
-      for (const [k, v] of Object.entries(rawSel)) {
-        if (typeof v !== 'string' || !v.trim()) continue;
-        if (k === posKey || k.startsWith(`${posKey}_`)) {
-          uniquePicksInGroup.add(v.trim());
-        }
-      }
-      if (uniquePicksInGroup.size === 0) continue;
-      ballotsContributing += 1;
-      for (const pid of uniquePicksInGroup) {
-        counts.set(pid, (counts.get(pid) ?? 0) + 1);
-      }
+  if (consolidateOutOfPositionVotes) {
+    // Pass 2: Assign each voted player to their single primary active position
+    // (highest direct vote count; ties broken by registered natural position, then formation order)
+    const consolidatedEntriesByPos = new Map<
+      string,
+      Array<{
+        playerId: string;
+        votes: number;
+        directVotes: number;
+        crossPositionVotes: number;
+        crossPositionBreakdown: CrossPositionVoteSource[];
+      }>
+    >();
+    const effectiveBallotsByPos = new Map<string, Set<number>>();
+    for (const posKey of activePositionKeys) {
+      consolidatedEntriesByPos.set(posKey, []);
+      effectiveBallotsByPos.set(posKey, new Set(directBallotIndicesByPos.get(posKey)));
     }
 
-    const ranked: RankedVoteCandidate[] = Array.from(counts.entries())
-      .map(([playerId, count]) => {
-        const player = playerMap.get(playerId);
-        const team = player ? teamMap.get(player.teamId) : undefined;
-        return {
-          playerId,
-          playerName: player
-            ? `${player.nombre} ${player.apellidoPaterno}`.trim()
-            : playerId,
-          teamId: player?.teamId ?? '',
-          teamName: team?.nombre ?? 'Equipo UFRO',
-          teamSigla: team?.sigla ?? 'UFRO',
-          teamEscudo: team?.escudo,
-          posicion: player?.posicion ?? posMeta.label,
-          dorsal: player?.dorsal ?? 0,
-          votes: count,
-          percentage:
-            ballotsContributing > 0
-              ? Math.min(100, Math.round((count / ballotsContributing) * 100))
-              : 0,
-        };
-      })
-      .sort((a, b) => b.votes - a.votes || a.playerName.localeCompare(b.playerName, 'es'));
+    for (const [pid, byBallot] of playerBallotPositions.entries()) {
+      const player = playerMap.get(pid);
+      const naturalPosKey = player
+        ? matchPlayerToPositionKey(player.posicion, sportType)
+        : null;
+      const rawCounts = rawCountsByPlayerAndPos.get(pid) ?? new Map<string, number>();
 
-    poolStats.set(posKey, { ballotsContributing, ranked });
+      // Find highest direct count among active formation positions
+      let maxDirect = 0;
+      for (const posKey of activePositionKeys) {
+        const c = rawCounts.get(posKey) ?? 0;
+        if (c > maxDirect) maxDirect = c;
+      }
+
+      let primaryPosKey: string | null = null;
+      if (maxDirect > 0) {
+        const tiedTopKeys = activePositionKeys.filter(
+          (posKey) => (rawCounts.get(posKey) ?? 0) === maxDirect
+        );
+        if (tiedTopKeys.length === 1) {
+          primaryPosKey = tiedTopKeys[0];
+        } else if (naturalPosKey && tiedTopKeys.includes(naturalPosKey)) {
+          primaryPosKey = naturalPosKey;
+        } else {
+          primaryPosKey = tiedTopKeys[0];
+        }
+      } else if (naturalPosKey && slotsByPosition.has(naturalPosKey)) {
+        // Player only received votes in a disabled/0-slot position -> route to registered active position
+        primaryPosKey = naturalPosKey;
+      }
+
+      if (!primaryPosKey) continue;
+
+      let directVotes = 0;
+      let crossPositionVotes = 0;
+      const crossSourceCounts = new Map<string, number>();
+      const targetBallots = effectiveBallotsByPos.get(primaryPosKey);
+
+      for (const [bIdx, posSet] of byBallot.entries()) {
+        targetBallots?.add(bIdx);
+        if (posSet.has(primaryPosKey)) {
+          // Ballot voted for this player in their primary position (deduplicated even if also picked elsewhere)
+          directVotes += 1;
+        } else {
+          // Ballot voted for this player ONLY in another position -> consolidate into primary position
+          crossPositionVotes += 1;
+          const firstSourceKey = Array.from(posSet)[0];
+          if (firstSourceKey) {
+            crossSourceCounts.set(
+              firstSourceKey,
+              (crossSourceCounts.get(firstSourceKey) ?? 0) + 1
+            );
+          }
+        }
+      }
+
+      const totalVotes = directVotes + crossPositionVotes;
+      if (totalVotes <= 0) continue;
+
+      totalCrossPositionVotesConsolidated += crossPositionVotes;
+
+      const crossPositionBreakdown: CrossPositionVoteSource[] = Array.from(
+        crossSourceCounts.entries()
+      )
+        .map(([srcKey, count]) => {
+          const srcMeta = categoryMap.get(srcKey);
+          return {
+            positionKey: srcKey,
+            shortCode: srcMeta?.shortCode ?? srcKey.toUpperCase(),
+            label: srcMeta?.label ?? srcKey,
+            votes: count,
+          };
+        })
+        .sort(
+          (a, b) => b.votes - a.votes || a.shortCode.localeCompare(b.shortCode, 'es')
+        );
+
+      consolidatedEntriesByPos.get(primaryPosKey)?.push({
+        playerId: pid,
+        votes: totalVotes,
+        directVotes,
+        crossPositionVotes,
+        crossPositionBreakdown,
+      });
+    }
+
+    for (const posKey of activePositionKeys) {
+      const posMeta = categoryMap.get(posKey) ?? categories[0];
+      const ballotsContributing = effectiveBallotsByPos.get(posKey)?.size ?? 0;
+      const entries = consolidatedEntriesByPos.get(posKey) ?? [];
+      const ranked = entries
+        .map((entry) =>
+          buildCandidate(entry.playerId, posMeta, entry.votes, ballotsContributing, {
+            directVotes: entry.directVotes,
+            crossPositionVotes: entry.crossPositionVotes,
+            crossPositionBreakdown: entry.crossPositionBreakdown,
+          })
+        )
+        .sort((a, b) => b.votes - a.votes || a.playerName.localeCompare(b.playerName, 'es'));
+
+      poolStats.set(posKey, { ballotsContributing, ranked });
+    }
+  } else {
+    // Strict per-position tallying (no cross-position consolidation)
+    for (const posKey of activePositionKeys) {
+      const posMeta = categoryMap.get(posKey) ?? categories[0];
+      const ballotsContributing = directBallotIndicesByPos.get(posKey)?.size ?? 0;
+      const ranked: RankedVoteCandidate[] = [];
+
+      for (const [pid, byPos] of rawCountsByPlayerAndPos.entries()) {
+        const count = byPos.get(posKey) ?? 0;
+        if (count <= 0) continue;
+        ranked.push(buildCandidate(pid, posMeta, count, ballotsContributing));
+      }
+
+      ranked.sort((a, b) => b.votes - a.votes || a.playerName.localeCompare(b.playerName, 'es'));
+      poolStats.set(posKey, { ballotsContributing, ranked });
+    }
   }
 
   // Assign distinct winners across the full formation so no player appears twice on the pitch/court
@@ -1196,5 +1439,7 @@ export function computeCommunityToty(
     totalBallots: discBallots.length,
     slots,
     positionBreakdowns,
+    consolidatedOutOfPositionVotes: consolidateOutOfPositionVotes,
+    totalCrossPositionVotesConsolidated,
   };
 }

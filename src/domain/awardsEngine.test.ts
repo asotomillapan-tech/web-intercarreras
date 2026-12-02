@@ -13,6 +13,7 @@ import {
   aggregatePositionAwardVotes,
   buildTotyFormationConfig,
   computeCommunityToty,
+  formatCrossPositionSummary,
   getPositionsForSport,
   getTotyFormationForSport,
   matchPlayerToPositionKey,
@@ -453,3 +454,174 @@ test('computeCommunityToty honors custom formation, pools legacy/reconfigured ke
   assert.equal(fwBreakdown.hasCutoffTie, true);
   assert.equal(fwBreakdown.candidates.length, 2);
 });
+
+test('computeCommunityToty consolidates out-of-position votes into a player primary position (15 DEF + 3 MED = 18 DEF)', () => {
+  const juanito = makePlayer('p-juanito', 'Juanito', 'Defensa Central', 't1');
+  const rivalDef = makePlayer('p-def-rival', 'RivalDef', 'Defensa', 't2');
+  const realMid = makePlayer('p-mid-real', 'RealMid', 'Mediocampista', 't1');
+  const players = [...samplePlayers, juanito, rivalDef, realMid];
+
+  const ballots: TotyBallotRecord[] = [];
+  // 15 voters vote Juanito as Defensa (+ RivalDef as Defensa 2)
+  for (let i = 0; i < 15; i++) {
+    ballots.push({
+      id: `f7-h-1_def_${i}`,
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: `def_${i}`,
+      selections: {
+        defensa_1: 'p-juanito',
+        defensa_2: 'p-def-rival',
+        mediocampista_1: 'p-mid-real',
+      },
+      updatedAt: '2026-05-04T10:00:00Z',
+    });
+  }
+  // 3 voters mistakenly vote Juanito as Mediocampista (and pick RivalDef + p-def-1 in Defensa)
+  // Without consolidation: RivalDef has 18, Juanito has 15 in DEF and 3 in MED.
+  // Wait: let's have 1 voter pick RivalDef in DEF (so RivalDef has 16 total vs Juanito 15+3=18) to verify overtake!
+  ballots.push({
+    id: 'f7-h-1_extra_rival',
+    disciplineId: 'f7-h-1',
+    temporada: '2026',
+    voterUid: 'extra_rival',
+    selections: {
+      defensa_1: 'p-def-rival',
+      mediocampista_1: 'p-mid-real',
+    },
+    updatedAt: '2026-05-04T10:01:00Z',
+  });
+  for (let i = 0; i < 3; i++) {
+    ballots.push({
+      id: `f7-h-1_err_${i}`,
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: `err_${i}`,
+      selections: {
+        defensa_1: 'p-def-1',
+        mediocampista_1: 'p-juanito',
+      },
+      updatedAt: '2026-05-04T10:02:00Z',
+    });
+  }
+
+  const consolidated = computeCommunityToty('f7-h-1', 'futbol7', ballots, players, sampleTeams);
+  assert.equal(consolidated.consolidatedOutOfPositionVotes, true);
+  assert.equal(consolidated.totalCrossPositionVotesConsolidated, 3);
+
+  const defBreakdown = consolidated.positionBreakdowns.find((b) => b.position.key === 'defensa');
+  const midBreakdown = consolidated.positionBreakdowns.find(
+    (b) => b.position.key === 'mediocampista'
+  );
+  assert.ok(defBreakdown);
+  assert.ok(midBreakdown);
+
+  // Juanito overtakes RivalDef (18 vs 16) and finishes #1 in Defensa
+  assert.equal(defBreakdown.candidates[0]?.playerId, 'p-juanito');
+  assert.equal(defBreakdown.candidates[0]?.votes, 18);
+  assert.equal(defBreakdown.candidates[0]?.directVotes, 15);
+  assert.equal(defBreakdown.candidates[0]?.crossPositionVotes, 3);
+  assert.deepEqual(defBreakdown.candidates[0]?.crossPositionBreakdown, [
+    { positionKey: 'mediocampista', shortCode: 'MED', label: 'Mediocampista', votes: 3 },
+  ]);
+  assert.equal(formatCrossPositionSummary(defBreakdown.candidates[0]), '15 dir. +3 MED');
+  assert.equal(defBreakdown.candidates[1]?.playerId, 'p-def-rival');
+  assert.equal(defBreakdown.candidates[1]?.votes, 16);
+
+  // Juanito must NOT appear separately in Mediocampista
+  assert.equal(
+    midBreakdown.candidates.some((c) => c.playerId === 'p-juanito'),
+    false
+  );
+  assert.equal(midBreakdown.candidates[0]?.playerId, 'p-mid-real');
+  assert.equal(midBreakdown.candidates[0]?.votes, 16);
+
+  // When disabled via options, strict per-position tallying is preserved
+  const strict = computeCommunityToty('f7-h-1', 'futbol7', ballots, players, sampleTeams, null, {
+    consolidateOutOfPositionVotes: false,
+  });
+  assert.equal(strict.consolidatedOutOfPositionVotes, false);
+  assert.equal(strict.totalCrossPositionVotesConsolidated, 0);
+  const strictDef = strict.positionBreakdowns.find((b) => b.position.key === 'defensa');
+  const strictMid = strict.positionBreakdowns.find((b) => b.position.key === 'mediocampista');
+  assert.equal(strictDef?.candidates[0]?.playerId, 'p-def-rival');
+  assert.equal(strictDef?.candidates[0]?.votes, 16);
+  assert.equal(strictDef?.candidates.find((c) => c.playerId === 'p-juanito')?.votes, 15);
+  assert.equal(strictMid?.candidates.find((c) => c.playerId === 'p-juanito')?.votes, 3);
+});
+
+test('computeCommunityToty breaks equal position vote ties using natural registered position and deduplicates malformed ballots', () => {
+  const juanito = makePlayer('p-juanito', 'Juanito', 'Defensa', 't1');
+  const players = [...samplePlayers, juanito];
+
+  const ballots: TotyBallotRecord[] = [
+    // 2 votes as Defensa
+    {
+      id: 'b1',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u1',
+      selections: { defensa_1: 'p-juanito' },
+      updatedAt: '2026-05-04T11:00:00Z',
+    },
+    {
+      id: 'b2',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u2',
+      selections: { defensa_2: 'p-juanito' },
+      updatedAt: '2026-05-04T11:01:00Z',
+    },
+    // 2 votes as Mediocampista (exact 2-2 tie -> broken by registered position 'Defensa')
+    {
+      id: 'b3',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u3',
+      selections: { mediocampista_1: 'p-juanito' },
+      updatedAt: '2026-05-04T11:02:00Z',
+    },
+    {
+      id: 'b4',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u4',
+      selections: { mediocampista_2: 'p-juanito' },
+      updatedAt: '2026-05-04T11:03:00Z',
+    },
+    // 1 vote as Delantero (multi-source breakdown)
+    {
+      id: 'b5',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u5',
+      selections: { delantero_1: 'p-juanito' },
+      updatedAt: '2026-05-04T11:04:00Z',
+    },
+    // 1 malformed ballot putting Juanito in BOTH Defensa and Mediocampista -> must count ONCE (as direct Defensa)
+    {
+      id: 'b6',
+      disciplineId: 'f7-h-1',
+      temporada: '2026',
+      voterUid: 'u6',
+      selections: { defensa_1: 'p-juanito', mediocampista_1: 'p-juanito' },
+      updatedAt: '2026-05-04T11:05:00Z',
+    },
+  ];
+
+  const toty = computeCommunityToty('f7-h-1', 'futbol7', ballots, players, sampleTeams);
+  const defBreakdown = toty.positionBreakdowns.find((b) => b.position.key === 'defensa');
+  const midBreakdown = toty.positionBreakdowns.find((b) => b.position.key === 'mediocampista');
+  const fwBreakdown = toty.positionBreakdowns.find((b) => b.position.key === 'delantero');
+
+  const cand = defBreakdown?.candidates.find((c) => c.playerId === 'p-juanito');
+  assert.ok(cand);
+  // Total unique ballots = 6 (3 direct Defensa including b6, + 2 MED + 1 DEL = 6)
+  assert.equal(cand.votes, 6);
+  assert.equal(cand.directVotes, 3);
+  assert.equal(cand.crossPositionVotes, 3);
+  assert.equal(formatCrossPositionSummary(cand), '3 dir. +2 MED +1 DEL');
+  assert.equal(midBreakdown?.candidates.some((c) => c.playerId === 'p-juanito'), false);
+  assert.equal(fwBreakdown?.candidates.some((c) => c.playerId === 'p-juanito'), false);
+});
+
