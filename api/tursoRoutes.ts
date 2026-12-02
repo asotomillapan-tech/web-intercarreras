@@ -24,7 +24,11 @@ import {
   stripPlayerPii,
   stripTeamPrivateFields,
 } from '../src/domain/tursoHelpers.ts';
-import { isTotyVotingClosed, parseTotyDeadlineMs } from '../src/domain/totyCountdown.ts';
+import {
+  isTotyVotingClosed,
+  parseTotyDeadlineMs,
+  validateTotyRevealSchedule,
+} from '../src/domain/totyCountdown.ts';
 import {
   isVotingSectionEnabled,
   normalizeVotingSections,
@@ -902,11 +906,18 @@ export function createTursoRouter({
           : null;
       const settingsObj =
         settingsRs.rows.length > 0
-          ? safeParseJson<{ totyVotingDeadline?: string }>(settingsRs.rows[0].data_json, {})
+          ? safeParseJson<{ totyVotingDeadline?: string; totyRevealAt?: string }>(
+              settingsRs.rows[0].data_json,
+              {}
+            )
           : {};
       const totyVotingDeadline =
         typeof settingsObj.totyVotingDeadline === 'string' && settingsObj.totyVotingDeadline.trim()
           ? settingsObj.totyVotingDeadline
+          : null;
+      const totyRevealAt =
+        typeof settingsObj.totyRevealAt === 'string' && settingsObj.totyRevealAt.trim()
+          ? settingsObj.totyRevealAt
           : null;
 
       let ownBallot: TotyBallotRecord | null = null;
@@ -921,7 +932,7 @@ export function createTursoRouter({
         }
       }
 
-      res.json({ config, ownBallot, totyVotingDeadline });
+      res.json({ config, ownBallot, totyVotingDeadline, totyRevealAt });
     } catch (err) {
       console.error('[Turso] GET /toty/public failed:', err);
       res.status(500).json({ error: 'No se pudo cargar la configuración de TOTYs.' });
@@ -1249,6 +1260,25 @@ export function createTursoRouter({
           merged.totyVotingDeadline = new Date(parseTotyDeadlineMs(rawDeadline)!).toISOString();
         } else {
           res.status(400).json({ error: 'Fecha y hora de cierre TOTY inválida.' });
+          return;
+        }
+      }
+      if ('totyRevealAt' in incomingBody) {
+        const rawReveal = incomingBody.totyRevealAt;
+        if (rawReveal === null || rawReveal === '') {
+          delete merged.totyRevealAt;
+        } else if (typeof rawReveal === 'string') {
+          const check = validateTotyRevealSchedule(
+            rawReveal,
+            typeof merged.totyVotingDeadline === 'string' ? merged.totyVotingDeadline : null
+          );
+          if (!check.valid || !check.normalizedIso) {
+            res.status(400).json({ error: check.error || 'Fecha y hora de revelación TOTY inválida.' });
+            return;
+          }
+          merged.totyRevealAt = check.normalizedIso;
+        } else {
+          res.status(400).json({ error: 'Fecha y hora de revelación TOTY inválida.' });
           return;
         }
       }

@@ -21,6 +21,10 @@ import {
   type TotyBallotSubmissionInput,
 } from '../domain/totyBatchQueue';
 import {
+  isTotyVotingClosed,
+  validateTotyRevealSchedule,
+} from '../domain/totyCountdown';
+import {
   deleteFirestoreTotyConfig,
   fetchAllFirestoreTotyData,
   fetchAllPlayersForAdmin,
@@ -154,14 +158,15 @@ export function useTotySync({
 
     inFlightTotyDisciplinesRef.current.add(selectedDiscipline);
     fetchPublicTotyConfigAndOwnBallot(selectedDiscipline, currentUserUid ?? undefined)
-      .then(async ({ config, ownBallot, totyVotingDeadline }) => {
+      .then(async ({ config, ownBallot, totyVotingDeadline, totyRevealAt }) => {
         let resolvedBallot = ownBallot;
         if (
           !resolvedBallot &&
           currentUserUid &&
           cachedOwnBallot &&
           cachedOwnBallot.voterUid === currentUserUid &&
-          Object.keys(cachedOwnBallot.selections || {}).length > 0
+          Object.keys(cachedOwnBallot.selections || {}).length > 0 &&
+          !isTotyVotingClosed(totyVotingDeadline)
         ) {
           resolvedBallot = cachedOwnBallot;
           void saveFirestoreTotyBallotsBatch([
@@ -179,8 +184,15 @@ export function useTotySync({
           applyDisciplineTotyToState(selectedDiscipline, ballotList, config);
           setState((prev) => {
             const nextDeadline = totyVotingDeadline || undefined;
-            if (prev.totyVotingDeadline === nextDeadline) return prev;
-            return { ...prev, totyVotingDeadline: nextDeadline };
+            const nextRevealAt = totyRevealAt || undefined;
+            if (prev.totyVotingDeadline === nextDeadline && prev.totyRevealAt === nextRevealAt) {
+              return prev;
+            }
+            return {
+              ...prev,
+              totyVotingDeadline: nextDeadline,
+              totyRevealAt: nextRevealAt,
+            };
           });
           setTotyLastSyncAt(new Date().toISOString());
         }
@@ -484,6 +496,32 @@ export function useTotySync({
     }
   };
 
+  const handleSaveTotyRevealAt = async (revealIso: string | null) => {
+    if (!isAdminOrModerator(currentUser)) {
+      throw new Error('Solo administración puede programar la revelación de los TOTYs.');
+    }
+    const validation = validateTotyRevealSchedule(
+      revealIso,
+      stateRef.current.totyVotingDeadline
+    );
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Fecha y hora de revelación TOTY inválida.');
+    }
+    try {
+      await saveFirestoreSettings({
+        temporada: stateRef.current.temporada,
+        totyRevealAt: validation.normalizedIso,
+      });
+      setState((prev) => ({
+        ...prev,
+        totyRevealAt: validation.normalizedIso ?? undefined,
+      }));
+    } catch (err) {
+      reportCloudError('Error guardando fecha de revelación TOTY', err);
+      throw err;
+    }
+  };
+
   const handleSubmitTotyBallot = async (
     disciplineIdOrBatch: DisciplineId | TotyBallotSubmissionInput[],
     selections?: Record<string, string>
@@ -491,6 +529,9 @@ export function useTotySync({
     if (!currentUser) {
       onRequireAuth();
       return { committedCount: 0, queuedCount: 0, skippedCount: 0 };
+    }
+    if (isTotyVotingClosed(stateRef.current.totyVotingDeadline)) {
+      throw new Error('El plazo de votación para los TOTYs ha finalizado.');
     }
 
     const isExplicitBatch = Array.isArray(disciplineIdOrBatch);
@@ -623,6 +664,7 @@ export function useTotySync({
     handleSaveTotyConfig,
     handleResetTotyConfig,
     handleSaveTotyDeadline,
+    handleSaveTotyRevealAt,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   };

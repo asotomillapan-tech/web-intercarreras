@@ -8,8 +8,23 @@ export interface TotyCountdownSnapshot {
   seconds: number;
 }
 
+export type TotyLifecyclePhase =
+  | 'voting_open'
+  | 'closed_pending_reveal'
+  | 'closed_reveal_scheduled'
+  | 'reveal_ready';
+
+export interface TotyScheduleSnapshot {
+  phase: TotyLifecyclePhase;
+  votingClosed: boolean;
+  votingCountdown: TotyCountdownSnapshot;
+  revealCountdown: TotyCountdownSnapshot;
+  revealScheduled: boolean;
+  revealReady: boolean;
+}
+
 /**
- * Parses an ISO-8601 deadline string into epoch milliseconds, returning null if empty or invalid.
+ * Parses an ISO-8601 timestamp string into epoch milliseconds, returning null if empty or invalid.
  */
 export function parseTotyDeadlineMs(deadlineIso?: string | null): number | null {
   if (!deadlineIso || typeof deadlineIso !== 'string') return null;
@@ -32,7 +47,7 @@ export function isTotyVotingClosed(
 }
 
 /**
- * Computes the remaining days, hours, minutes, and seconds until the TOTY voting deadline.
+ * Computes the remaining days, hours, minutes, and seconds until a target TOTY timestamp.
  */
 export function computeTotyCountdown(
   deadlineIso?: string | null,
@@ -78,6 +93,73 @@ export function computeTotyCountdown(
     hours,
     minutes,
     seconds,
+  };
+}
+
+/**
+ * Computes the unified TOTY lifecycle phase from voting close deadline and scheduled reveal time.
+ */
+export function computeTotyScheduleSnapshot(
+  votingDeadlineIso?: string | null,
+  revealAtIso?: string | null,
+  nowMs: number = Date.now()
+): TotyScheduleSnapshot {
+  const votingCountdown = computeTotyCountdown(votingDeadlineIso, nowMs);
+  const revealCountdown = computeTotyCountdown(revealAtIso, nowMs);
+  const votingClosed = votingCountdown.configured && votingCountdown.expired;
+  const revealScheduled = revealCountdown.configured;
+  const revealReady = votingClosed && revealCountdown.configured && revealCountdown.expired;
+
+  let phase: TotyLifecyclePhase;
+  if (!votingClosed) {
+    phase = 'voting_open';
+  } else if (!revealCountdown.configured) {
+    phase = 'closed_pending_reveal';
+  } else if (!revealCountdown.expired) {
+    phase = 'closed_reveal_scheduled';
+  } else {
+    phase = 'reveal_ready';
+  }
+
+  return {
+    phase,
+    votingClosed,
+    votingCountdown,
+    revealCountdown,
+    revealScheduled,
+    revealReady,
+  };
+}
+
+/**
+ * Validates that a scheduled reveal timestamp is valid and not earlier than the voting close deadline.
+ */
+export function validateTotyRevealSchedule(
+  revealIso: string | null | undefined,
+  votingDeadlineIso?: string | null
+): { valid: boolean; normalizedIso: string | null; error?: string } {
+  if (revealIso === null || revealIso === undefined || revealIso.trim() === '') {
+    return { valid: true, normalizedIso: null };
+  }
+  const revealMs = parseTotyDeadlineMs(revealIso);
+  if (revealMs === null) {
+    return {
+      valid: false,
+      normalizedIso: null,
+      error: 'Fecha y hora de revelación TOTY inválida.',
+    };
+  }
+  const deadlineMs = parseTotyDeadlineMs(votingDeadlineIso);
+  if (deadlineMs !== null && revealMs < deadlineMs) {
+    return {
+      valid: false,
+      normalizedIso: null,
+      error: 'La fecha de revelación debe ser posterior al cierre de votaciones.',
+    };
+  }
+  return {
+    valid: true,
+    normalizedIso: new Date(revealMs).toISOString(),
   };
 }
 

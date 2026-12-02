@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarClock,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -22,10 +23,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  computeTotyCountdown,
+  computeTotyScheduleSnapshot,
   formatTotyDeadlineDisplay,
   isoToLocalDateAndTime,
   localDateAndTimeToIso,
+  parseTotyDeadlineMs,
+  validateTotyRevealSchedule,
 } from '../domain/totyCountdown';
 import { loadAllCachedTotyData } from '../services/totyIndexedCache';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
@@ -58,6 +61,7 @@ interface AdminTotyManagerProps {
   onSaveTotyConfig: (config: DisciplineTotyConfig) => Promise<void>;
   onResetTotyConfig: (disciplineId: DisciplineId) => Promise<void>;
   onSaveTotyDeadline?: (deadlineIso: string | null) => Promise<void>;
+  onSaveTotyRevealAt?: (revealIso: string | null) => Promise<void>;
   onMigrateTotyFromFirestore?: () => Promise<{
     migratedBallots: number;
     migratedConfigs: number;
@@ -84,6 +88,7 @@ export function AdminTotyManager({
   onSaveTotyConfig,
   onResetTotyConfig,
   onSaveTotyDeadline,
+  onSaveTotyRevealAt,
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
 }: AdminTotyManagerProps) {
@@ -189,15 +194,27 @@ export function AdminTotyManager({
     }
   };
 
-  // --- TOTY Voting Countdown Timer Config ---
+  // --- TOTY Voting Countdown & Scheduled Reveal Config ---
   const initialDeadlineParts = useMemo(
     () => isoToLocalDateAndTime(state.totyVotingDeadline),
     [state.totyVotingDeadline]
+  );
+  const initialRevealParts = useMemo(
+    () => isoToLocalDateAndTime(state.totyRevealAt),
+    [state.totyRevealAt]
   );
   const [deadlineDate, setDeadlineDate] = useState<string>(initialDeadlineParts.date);
   const [deadlineTime, setDeadlineTime] = useState<string>(initialDeadlineParts.time || '23:59');
   const [savingDeadline, setSavingDeadline] = useState(false);
   const [deadlineFeedback, setDeadlineFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const [revealDate, setRevealDate] = useState<string>(initialRevealParts.date);
+  const [revealTime, setRevealTime] = useState<string>(initialRevealParts.time || '20:00');
+  const [savingReveal, setSavingReveal] = useState(false);
+  const [revealFeedback, setRevealFeedback] = useState<{
     tone: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -210,15 +227,23 @@ export function AdminTotyManager({
   }, [state.totyVotingDeadline]);
 
   useEffect(() => {
-    if (!state.totyVotingDeadline) return;
+    const parts = isoToLocalDateAndTime(state.totyRevealAt);
+    setRevealDate(parts.date);
+    setRevealTime(parts.time || '20:00');
+  }, [state.totyRevealAt]);
+
+  useEffect(() => {
+    if (!state.totyVotingDeadline && !state.totyRevealAt) return;
     const id = window.setInterval(() => setNowTickMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [state.totyVotingDeadline]);
+  }, [state.totyVotingDeadline, state.totyRevealAt]);
 
-  const activeCountdown = useMemo(
-    () => computeTotyCountdown(state.totyVotingDeadline, nowTickMs),
-    [state.totyVotingDeadline, nowTickMs]
+  const totySchedule = useMemo(
+    () => computeTotyScheduleSnapshot(state.totyVotingDeadline, state.totyRevealAt, nowTickMs),
+    [state.totyVotingDeadline, state.totyRevealAt, nowTickMs]
   );
+  const activeCountdown = totySchedule.votingCountdown;
+  const activeRevealCountdown = totySchedule.revealCountdown;
 
   const handleApplyDeadlinePreset = (hoursFromNow: number) => {
     const targetIso = new Date(Date.now() + hoursFromNow * 3600 * 1000).toISOString();
@@ -226,6 +251,15 @@ export function AdminTotyManager({
     setDeadlineDate(parts.date);
     setDeadlineTime(parts.time);
     setDeadlineFeedback(null);
+  };
+
+  const handleApplyRevealPreset = (hoursAfterAnchor: number) => {
+    const anchorMs = parseTotyDeadlineMs(state.totyVotingDeadline) ?? Date.now();
+    const targetIso = new Date(anchorMs + hoursAfterAnchor * 3600 * 1000).toISOString();
+    const parts = isoToLocalDateAndTime(targetIso);
+    setRevealDate(parts.date);
+    setRevealTime(parts.time);
+    setRevealFeedback(null);
   };
 
   const handleSaveDeadlineClick = async () => {
@@ -276,6 +310,65 @@ export function AdminTotyManager({
       });
     } finally {
       setSavingDeadline(false);
+    }
+  };
+
+  const handleSaveRevealClick = async () => {
+    if (!onSaveTotyRevealAt || savingReveal) return;
+    const iso = localDateAndTimeToIso(revealDate, revealTime);
+    if (!iso) {
+      setRevealFeedback({
+        tone: 'error',
+        text: 'Selecciona una fecha y hora de revelación válidas antes de guardar.',
+      });
+      return;
+    }
+    const validation = validateTotyRevealSchedule(iso, state.totyVotingDeadline);
+    if (!validation.valid || !validation.normalizedIso) {
+      setRevealFeedback({
+        tone: 'error',
+        text: validation.error || 'Fecha y hora de revelación inválidas.',
+      });
+      return;
+    }
+    setSavingReveal(true);
+    setRevealFeedback(null);
+    try {
+      await onSaveTotyRevealAt(validation.normalizedIso);
+      setNowTickMs(Date.now());
+      setRevealFeedback({
+        tone: 'success',
+        text: `Revelación oficial TOTY programada para el ${formatTotyDeadlineDisplay(validation.normalizedIso)}.`,
+      });
+    } catch (err) {
+      setRevealFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo programar la revelación TOTY.',
+      });
+    } finally {
+      setSavingReveal(false);
+    }
+  };
+
+  const handleClearRevealClick = async () => {
+    if (!onSaveTotyRevealAt || savingReveal) return;
+    setSavingReveal(true);
+    setRevealFeedback(null);
+    try {
+      await onSaveTotyRevealAt(null);
+      setRevealDate('');
+      setRevealTime('20:00');
+      setRevealFeedback({
+        tone: 'success',
+        text: 'Fecha de revelación eliminada. Al cerrar las votaciones se indicará que la revelación será pronto.',
+      });
+    } catch (err) {
+      setRevealFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo quitar la fecha de revelación.',
+      });
+    } finally {
+      setSavingReveal(false);
     }
   };
 
@@ -774,6 +867,150 @@ export function AdminTotyManager({
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               )}
               <span>{deadlineFeedback.text}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Programmable TOTY Official Reveal Schedule */}
+      {onSaveTotyRevealAt && (
+        <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-[#9ec8ff]" />
+                <h3 className="text-sm font-medium text-white">
+                  Programación de revelación TOTY
+                </h3>
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Define cuándo se realizará la revelación oficial tras el cierre de votaciones. Al
+                terminar el plazo de votación, el público verá el aviso de cierre junto a esta fecha.
+              </p>
+            </div>
+
+            <div className="shrink-0 flex items-center gap-2 text-xs font-mono">
+              {activeRevealCountdown.configured ? (
+                activeRevealCountdown.expired ? (
+                  <span className="text-emerald-300 tabular-nums">
+                    Hora alcanzada · {formatTotyDeadlineDisplay(state.totyRevealAt)}
+                  </span>
+                ) : (
+                  <span className="text-[#c7e2ff] tabular-nums">
+                    {formatTotyDeadlineDisplay(state.totyRevealAt)} · Restan{' '}
+                    {activeRevealCountdown.days}d {String(activeRevealCountdown.hours).padStart(2, '0')}h{' '}
+                    {String(activeRevealCountdown.minutes).padStart(2, '0')}m{' '}
+                    {String(activeRevealCountdown.seconds).padStart(2, '0')}s
+                  </span>
+                )
+              ) : (
+                <span className="text-zinc-400">Sin fecha de revelación programada</span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-4 space-y-1.5">
+              <label
+                htmlFor="toty-reveal-date"
+                className="block text-[11px] uppercase tracking-wider text-zinc-400"
+              >
+                Fecha de revelación
+              </label>
+              <input
+                id="toty-reveal-date"
+                type="date"
+                value={revealDate}
+                onChange={(e) => {
+                  setRevealDate(e.target.value);
+                  setRevealFeedback(null);
+                }}
+                className="w-full px-3 py-2 rounded-xl text-xs bg-[#0b0b10] border border-white/[0.12] text-white focus:border-[#707ef9] focus:outline-none [color-scheme:dark]"
+              />
+            </div>
+
+            <div className="sm:col-span-3 space-y-1.5">
+              <label
+                htmlFor="toty-reveal-time"
+                className="block text-[11px] uppercase tracking-wider text-zinc-400"
+              >
+                Hora de revelación
+              </label>
+              <input
+                id="toty-reveal-time"
+                type="time"
+                value={revealTime}
+                onChange={(e) => {
+                  setRevealTime(e.target.value);
+                  setRevealFeedback(null);
+                }}
+                className="w-full px-3 py-2 rounded-xl text-xs bg-[#0b0b10] border border-white/[0.12] text-white focus:border-[#707ef9] focus:outline-none [color-scheme:dark]"
+              />
+            </div>
+
+            <div className="sm:col-span-5 flex flex-wrap items-center gap-2 sm:justify-end">
+              <button
+                type="button"
+                onClick={handleSaveRevealClick}
+                disabled={savingReveal || !revealDate}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#707ef9] text-white hover:bg-[#5c6bf0] disabled:opacity-45 transition-colors cursor-pointer"
+              >
+                {savingReveal ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>Guardar revelación</span>
+              </button>
+
+              {state.totyRevealAt && (
+                <button
+                  type="button"
+                  onClick={handleClearRevealClick}
+                  disabled={savingReveal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium border border-white/[0.12] bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.09] disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Quitar</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
+            <span className="text-[11px] text-zinc-500">
+              Atajos{state.totyVotingDeadline ? ' (tras el cierre)' : ''}:
+            </span>
+            {[
+              { label: '+24 horas', hours: 24 },
+              { label: '+48 horas', hours: 48 },
+              { label: '+72 horas', hours: 72 },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => handleApplyRevealPreset(preset.hours)}
+                className="px-2.5 py-1 rounded-full text-[11px] text-zinc-300 bg-white/[0.04] border border-white/[0.08] hover:border-[#707ef9]/50 hover:text-white transition-colors cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          {revealFeedback && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2 border ${
+                revealFeedback.tone === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              {revealFeedback.tone === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{revealFeedback.text}</span>
             </div>
           )}
         </div>

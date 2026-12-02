@@ -114,11 +114,14 @@ export function resolveActiveVotingTab(
 }
 
 export function buildVotingHeaderSubtitle(
-  config?: Partial<VotingSectionsConfig> | null
+  config?: Partial<VotingSectionsConfig> | null,
+  options?: { totyClosed?: boolean }
 ): string {
   const normalized = normalizeVotingSections(config);
   const parts: string[] = [];
-  if (normalized.toty) parts.push('arma tus TOTYs');
+  if (normalized.toty) {
+    parts.push(options?.totyClosed ? 'sigue la revelación de los TOTYs' : 'arma tus TOTYs');
+  }
   if (normalized.potm) parts.push('elige al POTM de cada partido');
   if (normalized.mvp) parts.push('vota al MVP del campeonato');
   if (normalized.posiciones) parts.push('escoge al mejor por posición');

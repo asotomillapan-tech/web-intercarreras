@@ -57,6 +57,7 @@ export async function saveFirestoreSettings(settings: {
   homeFeatured?: HomeFeaturedConfig;
   votingSections?: VotingSectionsConfig;
   totyVotingDeadline?: string | null;
+  totyRevealAt?: string | null;
 }): Promise<void> {
   await tursoRequest('/settings', {
     method: 'PUT',

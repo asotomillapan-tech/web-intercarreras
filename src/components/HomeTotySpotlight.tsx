@@ -1,5 +1,10 @@
-import { ArrowRight, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, ChevronRight, Lock } from 'lucide-react';
 import { DISCIPLINES } from '../data/ufroSeed';
+import {
+  computeTotyScheduleSnapshot,
+  formatTotyDeadlineDisplay,
+} from '../domain/totyCountdown';
 import type { DisciplineId, TournamentState } from '../types/tournament';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
@@ -46,6 +51,23 @@ export function HomeTotySpotlight({
   onNavigate,
   onSelectDiscipline,
 }: HomeTotySpotlightProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!state.totyVotingDeadline && !state.totyRevealAt) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state.totyVotingDeadline, state.totyRevealAt]);
+
+  const totySchedule = useMemo(
+    () => computeTotyScheduleSnapshot(state.totyVotingDeadline, state.totyRevealAt, nowMs),
+    [state.totyVotingDeadline, state.totyRevealAt, nowMs]
+  );
+
+  const votingClosed = totySchedule.votingClosed;
+  const revealDisplay = formatTotyDeadlineDisplay(state.totyRevealAt);
+
   return (
     <section
       aria-labelledby="home-toty-heading"
@@ -76,7 +98,9 @@ export function HomeTotySpotlight({
             <div className="lg:col-span-7 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#b8dcff]/20 pb-5">
                 <span className="text-xs font-medium tracking-[0.22em] uppercase text-[#c7e2ff]">
-                  Votación Oficial TOTYs {state.temporada}
+                  {votingClosed
+                    ? `Votación TOTYs ${state.temporada} Cerrada`
+                    : `Votación Oficial TOTYs ${state.temporada}`}
                 </span>
                 <TotyCoBrandLockup compact />
               </div>
@@ -86,14 +110,30 @@ export function HomeTotySpotlight({
                   TOTYs — Team of the Year {state.temporada}
                 </h2>
                 <TotyWordmark size="hero" />
-                <p className="text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#d9ecff] pt-1">
-                  Vota por tus favoritos.
-                </p>
-                <p className="text-sm text-[#c7dcff]/80 max-w-xl leading-relaxed">
-                  Arma tu formación titular en cualquiera de las {DISCIPLINES.length} disciplinas del
-                  campeonato y elige a las figuras de los{' '}
-                  <span className="font-editorial text-white text-base">TOTYs</span>.
-                </p>
+                {votingClosed ? (
+                  <>
+                    <p className="text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#d9ecff] pt-1 flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-[#9ec8ff] shrink-0" />
+                      <span>Votaciones cerradas.</span>
+                    </p>
+                    <p className="text-sm text-[#c7dcff]/80 max-w-xl leading-relaxed">
+                      {totySchedule.phase === 'closed_reveal_scheduled' && revealDisplay
+                        ? `El periodo de votación finalizó. Pronto revelaremos a los equipos ideales oficiales el ${revealDisplay}.`
+                        : `El periodo de votación finalizó. Pronto se realizará la revelación oficial de los equipos ideales de los TOTYs ${state.temporada}.`}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#d9ecff] pt-1">
+                      Vota por tus favoritos.
+                    </p>
+                    <p className="text-sm text-[#c7dcff]/80 max-w-xl leading-relaxed">
+                      Arma tu formación titular en cualquiera de las {DISCIPLINES.length} disciplinas del
+                      campeonato y elige a las figuras de los{' '}
+                      <span className="font-editorial text-white text-base">TOTYs</span>.
+                    </p>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -102,11 +142,15 @@ export function HomeTotySpotlight({
                   onClick={() => onNavigate('votaciones')}
                   className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-gradient-to-r from-[#eef6ff] via-white to-[#d2e7ff] hover:brightness-105 text-[#06102e] text-sm font-semibold shadow-[0_14px_32px_-12px_rgba(184,220,255,0.75)] transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
                 >
-                  <span>Votar en los TOTYs</span>
+                  <span>{votingClosed ? 'Ver estado de los TOTYs' : 'Votar en los TOTYs'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <span className="text-xs text-[#c7e2ff]/80">
-                  Votación abierta · {DISCIPLINES.length} disciplinas
+                  {votingClosed
+                    ? revealDisplay
+                      ? `Revelación programada · ${revealDisplay}`
+                      : 'Revelación próximamente'
+                    : `Votación abierta · ${DISCIPLINES.length} disciplinas`}
                 </span>
               </div>
             </div>
@@ -117,10 +161,10 @@ export function HomeTotySpotlight({
                 <div className="flex items-center justify-between gap-3 border-b border-[#b8dcff]/15 pb-3.5">
                   <div>
                     <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#9ec8ff]">
-                      Formaciones TOTYs
+                      {votingClosed ? 'Equipos ideales' : 'Formaciones TOTYs'}
                     </p>
                     <p className="text-base font-medium text-white mt-0.5">
-                      Elige tu disciplina
+                      {votingClosed ? 'Categorías en espera de revelación' : 'Elige tu disciplina'}
                     </p>
                   </div>
                   <span className="font-editorial text-lg text-[#c7e2ff]">{state.temporada}</span>

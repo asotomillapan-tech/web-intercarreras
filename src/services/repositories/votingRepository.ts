@@ -92,16 +92,19 @@ export async function fetchPublicTotyConfigAndOwnBallot(
   config: DisciplineTotyConfig | null;
   ownBallot: TotyBallotRecord | null;
   totyVotingDeadline: string | null;
+  totyRevealAt: string | null;
 }> {
   const res = await tursoRequest<{
     config: DisciplineTotyConfig | null;
     ownBallot: TotyBallotRecord | null;
     totyVotingDeadline?: string | null;
+    totyRevealAt?: string | null;
   }>(`/toty/public/${encodeURIComponent(disciplineId)}`);
   return {
     config: res.config ?? null,
     ownBallot: res.ownBallot ?? null,
     totyVotingDeadline: res.totyVotingDeadline ?? null,
+    totyRevealAt: res.totyRevealAt ?? null,
   };
 }
 

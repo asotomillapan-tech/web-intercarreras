@@ -83,6 +83,10 @@ test('buildVotingHeaderSubtitle accurately reflects active sections', () => {
     'Arma tus TOTYs, elige al POTM de cada partido y vota al MVP del campeonato.'
   );
   assert.equal(
+    buildVotingHeaderSubtitle(DEFAULT_VOTING_SECTIONS, { totyClosed: true }),
+    'Sigue la revelación de los TOTYs, elige al POTM de cada partido y vota al MVP del campeonato.'
+  );
+  assert.equal(
     buildVotingHeaderSubtitle({ toty: true, potm: false, mvp: false, posiciones: false }),
     'Arma tus TOTYs.'
   );

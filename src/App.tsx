@@ -176,6 +176,7 @@ function AppContent() {
     handleSaveTotyConfig,
     handleResetTotyConfig,
     handleSaveTotyDeadline,
+    handleSaveTotyRevealAt,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   } = useTotySync({
@@ -568,6 +569,7 @@ function AppContent() {
                     onSaveTotyConfig={handleSaveTotyConfig}
                     onResetTotyConfig={handleResetTotyConfig}
                     onSaveTotyDeadline={handleSaveTotyDeadline}
+                    onSaveTotyRevealAt={handleSaveTotyRevealAt}
                     onMigrateTotyFromFirestore={handleMigrateTotyFromFirestore}
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}
                     onSaveHomeFeatured={handleSaveHomeFeatured}

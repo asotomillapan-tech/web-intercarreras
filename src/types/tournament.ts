@@ -607,6 +607,8 @@ export interface TournamentState {
   totyConfigs: Partial<Record<DisciplineId, DisciplineTotyConfig>>;
   /** Optional ISO-8601 closing timestamp for TOTY voting countdown across all disciplines. */
   totyVotingDeadline?: string;
+  /** Optional ISO-8601 scheduled timestamp for the official TOTY reveal announcement. */
+  totyRevealAt?: string;
   photos: PhotoEntry[];
   news: NewsArticle[];
   leyendasLeaderboard: LeyendasLeaderboardEntry[];

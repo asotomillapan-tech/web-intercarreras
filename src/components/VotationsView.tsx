@@ -39,7 +39,7 @@ import {
   type TotyBallotSubmissionInput,
 } from '../domain/totyBatchQueue';
 import {
-  computeTotyCountdown,
+  computeTotyScheduleSnapshot,
   formatTotyDeadlineDisplay,
 } from '../domain/totyCountdown';
 import {
@@ -596,19 +596,21 @@ export function VotationsView({
   const [totyNowMs, setTotyNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    if (!state.totyVotingDeadline) return;
+    if (!state.totyVotingDeadline && !state.totyRevealAt) return;
     setTotyNowMs(Date.now());
     const timerId = window.setInterval(() => {
       setTotyNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timerId);
-  }, [state.totyVotingDeadline]);
+  }, [state.totyVotingDeadline, state.totyRevealAt]);
 
-  const totyCountdown = useMemo(
-    () => computeTotyCountdown(state.totyVotingDeadline, totyNowMs),
-    [state.totyVotingDeadline, totyNowMs]
+  const totySchedule = useMemo(
+    () => computeTotyScheduleSnapshot(state.totyVotingDeadline, state.totyRevealAt, totyNowMs),
+    [state.totyVotingDeadline, state.totyRevealAt, totyNowMs]
   );
-  const totyVotingClosed = totyCountdown.configured && totyCountdown.expired;
+  const totyCountdown = totySchedule.votingCountdown;
+  const totyRevealCountdown = totySchedule.revealCountdown;
+  const totyVotingClosed = totySchedule.votingClosed;
 
   const discMeta = DISCIPLINE_MAP[selectedDiscipline];
   const activeTotyConfig = state.totyConfigs?.[selectedDiscipline] ?? null;
@@ -1182,7 +1184,7 @@ export function VotationsView({
           {
             id: 'toty',
             label: 'TOTYs',
-            sub: 'Arma tu formación ideal',
+            sub: totyVotingClosed ? 'Votaciones cerradas' : 'Arma tu formación ideal',
             icon: Crown,
           },
           {
@@ -1205,7 +1207,7 @@ export function VotationsView({
           },
         ] as const
       ).filter((tab) => votingSections[tab.id]),
-    [sportPositions.length, votingSections]
+    [sportPositions.length, votingSections, totyVotingClosed]
   );
 
   const tabGridClass =
@@ -1218,8 +1220,8 @@ export function VotationsView({
       : 'grid-cols-1 max-w-md';
 
   const headerSubtitle = useMemo(
-    () => buildVotingHeaderSubtitle(votingSections),
-    [votingSections]
+    () => buildVotingHeaderSubtitle(votingSections, { totyClosed: totyVotingClosed }),
+    [votingSections, totyVotingClosed]
   );
 
   return (
@@ -1263,42 +1265,50 @@ export function VotationsView({
 
           {visibleTabs.length > 0 && (
             <>
-              {/* Discipline Switcher */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-white/[0.08] pt-5">
-                {DISCIPLINES.map((d) => {
-                  const active = selectedDiscipline === d.id;
-                  const hasUnsavedToty =
-                    resolvedActiveTab === 'toty' &&
-                    (unsavedTotyDisciplineSet.has(d.id) || pendingTotyDisciplines.includes(d.id));
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => onSelectDiscipline(d.id)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border inline-flex items-center gap-1.5 ${
-                        active
-                          ? resolvedActiveTab === 'toty'
-                            ? 'bg-[#2152d4] text-white border-[#8bbaff]/65'
-                            : 'bg-[#707ef9] text-white border-[#707ef9]'
-                          : hasUnsavedToty
-                          ? 'bg-[#0b183d] text-[#dbeeff] border-[#78b3ff]/45 hover:bg-[#102255]'
-                          : 'bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white hover:bg-white/[0.07]'
-                      }`}
-                    >
-                      <span>{d.nombreCorto}</span>
-                      {hasUnsavedToty && (
-                        <span
-                          aria-label="Cambios TOTY pendientes"
-                          className="w-1.5 h-1.5 rounded-full bg-[#b8dcff]"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Discipline Switcher (hidden on closed TOTY announcement screen) */}
+              {!(resolvedActiveTab === 'toty' && totyVotingClosed) && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-white/[0.08] pt-5">
+                  {DISCIPLINES.map((d) => {
+                    const active = selectedDiscipline === d.id;
+                    const hasUnsavedToty =
+                      resolvedActiveTab === 'toty' &&
+                      (unsavedTotyDisciplineSet.has(d.id) || pendingTotyDisciplines.includes(d.id));
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => onSelectDiscipline(d.id)}
+                        className={`px-3.5 py-2 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border inline-flex items-center gap-1.5 ${
+                          active
+                            ? resolvedActiveTab === 'toty'
+                              ? 'bg-[#2152d4] text-white border-[#8bbaff]/65'
+                              : 'bg-[#707ef9] text-white border-[#707ef9]'
+                            : hasUnsavedToty
+                            ? 'bg-[#0b183d] text-[#dbeeff] border-[#78b3ff]/45 hover:bg-[#102255]'
+                            : 'bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white hover:bg-white/[0.07]'
+                        }`}
+                      >
+                        <span>{d.nombreCorto}</span>
+                        {hasUnsavedToty && (
+                          <span
+                            aria-label="Cambios TOTY pendientes"
+                            className="w-1.5 h-1.5 rounded-full bg-[#b8dcff]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Active Voting Sub-tabs */}
-              <div className={`grid ${tabGridClass} gap-3`}>
+              <div
+                className={`grid ${tabGridClass} gap-3 ${
+                  resolvedActiveTab === 'toty' && totyVotingClosed
+                    ? 'border-t border-white/[0.08] pt-5'
+                    : ''
+                }`}
+              >
                 {visibleTabs.map((tab) => {
                   const Icon = tab.icon;
                   const isActive = resolvedActiveTab === tab.id;
@@ -2040,6 +2050,104 @@ export function VotationsView({
         {/* TAB 1: TOTYs */}
         {resolvedActiveTab === 'toty' && (
           <div className="space-y-6">
+            {totyVotingClosed ? (
+              /* Closed TOTY Voting & Scheduled Reveal Notice (only view shown once countdown hits zero) */
+              <section
+                aria-labelledby="toty-closed-heading"
+                className="relative overflow-hidden rounded-[2rem] toty-stage-bg border border-[#9ec8ff]/30 shadow-[0_28px_72px_-36px_rgba(24,78,224,0.72)]"
+              >
+                <div aria-hidden="true" className="absolute inset-0 toty-grain" />
+
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none hidden md:flex items-center justify-center absolute right-14 lg:right-24 top-1/2 -translate-y-1/2 h-[82%] opacity-30"
+                >
+                  <TotyDoubleShieldFrame className="h-full w-auto" />
+                </div>
+
+                <div className="relative z-10 p-6 sm:p-8 lg:p-10 space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#b8dcff]/20 pb-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#c7e2ff]">
+                      <Lock className="w-3.5 h-3.5 text-[#9ec8ff] shrink-0" />
+                      <span className="font-mono uppercase tracking-[0.18em]">
+                        TOTYs {state.temporada}
+                      </span>
+                      <span aria-hidden="true" className="text-[#9ec8ff]/50">
+                        ·
+                      </span>
+                      <span>Votaciones cerradas</span>
+                    </div>
+                    <TotyCoBrandLockup compact />
+                  </div>
+
+                  <div className="max-w-2xl space-y-4">
+                    <TotyWordmark size="banner" />
+                    <h2
+                      id="toty-closed-heading"
+                      className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white pt-1"
+                    >
+                      Votaciones <span className="font-editorial text-[#c7e2ff]">cerradas</span>
+                    </h2>
+                    <p className="text-sm sm:text-base text-[#dbeeff]/85 leading-relaxed">
+                      El plazo para votar en los TOTYs {state.temporada} finalizó el{' '}
+                      <strong className="font-medium text-white">
+                        {formatTotyDeadlineDisplay(state.totyVotingDeadline)}
+                      </strong>
+                      . Gracias a toda la comunidad por elegir a sus equipos ideales.
+                    </p>
+                  </div>
+
+                  <div className="border-t border-[#9ec8ff]/22 pt-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                    <div className="space-y-1.5 max-w-xl">
+                      <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#9ec8ff] flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-[#c7e2ff] shrink-0" />
+                        <span>
+                          {totySchedule.phase === 'closed_reveal_scheduled'
+                            ? 'Próxima revelación oficial'
+                            : totySchedule.phase === 'reveal_ready'
+                            ? 'Revelación oficial'
+                            : 'Revelación próximamente'}
+                        </span>
+                      </p>
+                      <p className="text-sm text-[#d6e8ff]/90 leading-relaxed">
+                        {totySchedule.phase === 'closed_reveal_scheduled'
+                          ? `Pronto se hará la revelación oficial de los equipos ideales TOTYs ${state.temporada}. Programada para el ${formatTotyDeadlineDisplay(state.totyRevealAt)}.`
+                          : totySchedule.phase === 'reveal_ready'
+                          ? `Llegó el horario programado (${formatTotyDeadlineDisplay(state.totyRevealAt)}). Muy pronto anunciaremos oficialmente a los ganadores de los TOTYs ${state.temporada}.`
+                          : `Pronto se realizará la revelación oficial de los equipos ideales de cada disciplina. Mantente atento a las novedades del campeonato.`}
+                      </p>
+                    </div>
+
+                    {totySchedule.phase === 'closed_reveal_scheduled' && (
+                      <div
+                        aria-label="Tiempo restante para la revelación oficial de los TOTYs"
+                        className="grid grid-cols-4 gap-2.5 shrink-0"
+                      >
+                        {[
+                          { value: String(totyRevealCountdown.days).padStart(2, '0'), label: 'Días' },
+                          { value: String(totyRevealCountdown.hours).padStart(2, '0'), label: 'Hrs' },
+                          { value: String(totyRevealCountdown.minutes).padStart(2, '0'), label: 'Min' },
+                          { value: String(totyRevealCountdown.seconds).padStart(2, '0'), label: 'Seg' },
+                        ].map((unit) => (
+                          <div
+                            key={unit.label}
+                            className="min-w-[60px] rounded-xl border border-[#9ec8ff]/28 bg-[#060f2e]/85 px-3 py-2 text-center"
+                          >
+                            <p className="text-xl sm:text-2xl font-semibold text-white tabular-nums leading-tight">
+                              {unit.value}
+                            </p>
+                            <p className="text-[10px] font-mono uppercase tracking-wider text-[#9ec8ff]/80">
+                              {unit.label}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <>
             {/* Bespoke TOTYs Cobalt-Sapphire-Ice Editorial Banner */}
             <div className="relative overflow-hidden rounded-[2rem] toty-stage-bg border border-[#9ec8ff]/30 shadow-[0_28px_72px_-36px_rgba(24,78,224,0.72)]">
               <div aria-hidden="true" className="absolute inset-0 toty-grain" />
@@ -2092,51 +2200,42 @@ export function VotationsView({
 
               {totyCountdown.configured && (
                 <div className="relative z-10 px-6 sm:px-8 lg:px-10 py-4 border-t border-[#9ec8ff]/20 bg-[#050b20]/70 backdrop-blur-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  {totyVotingClosed ? (
-                    <div className="flex items-center gap-2.5 text-xs sm:text-sm text-rose-200">
-                      <Lock className="w-4 h-4 text-rose-300 shrink-0" />
-                      <span className="font-medium">Votaciones TOTY cerradas</span>
-                      <span className="text-rose-200/75 text-xs">
-                        · Cerró el {formatTotyDeadlineDisplay(state.totyVotingDeadline)}
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="space-y-0.5">
-                        <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#9ec8ff] flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-[#b8dcff]" />
-                          <span>Cierre de votaciones TOTY</span>
-                        </p>
-                        <p className="text-xs text-[#d6e8ff]/80">
-                          Cierra el {formatTotyDeadlineDisplay(state.totyVotingDeadline)}
-                        </p>
-                      </div>
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#9ec8ff] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#b8dcff]" />
+                      <span>Cierre de votaciones TOTY</span>
+                    </p>
+                    <p className="text-xs text-[#d6e8ff]/80">
+                      Cierra el {formatTotyDeadlineDisplay(state.totyVotingDeadline)}
+                      {state.totyRevealAt && (
+                        <> · Revelación programada: {formatTotyDeadlineDisplay(state.totyRevealAt)}</>
+                      )}
+                    </p>
+                  </div>
 
+                  <div
+                    aria-label="Tiempo restante para votar TOTYs"
+                    className="grid grid-cols-4 gap-2 shrink-0"
+                  >
+                    {[
+                      { value: String(totyCountdown.days).padStart(2, '0'), label: 'Días' },
+                      { value: String(totyCountdown.hours).padStart(2, '0'), label: 'Hrs' },
+                      { value: String(totyCountdown.minutes).padStart(2, '0'), label: 'Min' },
+                      { value: String(totyCountdown.seconds).padStart(2, '0'), label: 'Seg' },
+                    ].map((unit) => (
                       <div
-                        aria-label="Tiempo restante para votar TOTYs"
-                        className="grid grid-cols-4 gap-2 shrink-0"
+                        key={unit.label}
+                        className="min-w-[54px] rounded-xl border border-[#9ec8ff]/25 bg-[#081336]/85 px-2.5 py-1.5 text-center"
                       >
-                        {[
-                          { value: String(totyCountdown.days).padStart(2, '0'), label: 'Días' },
-                          { value: String(totyCountdown.hours).padStart(2, '0'), label: 'Hrs' },
-                          { value: String(totyCountdown.minutes).padStart(2, '0'), label: 'Min' },
-                          { value: String(totyCountdown.seconds).padStart(2, '0'), label: 'Seg' },
-                        ].map((unit) => (
-                          <div
-                            key={unit.label}
-                            className="min-w-[54px] rounded-xl border border-[#9ec8ff]/25 bg-[#081336]/85 px-2.5 py-1.5 text-center"
-                          >
-                            <p className="text-lg sm:text-xl font-semibold text-white tabular-nums leading-tight">
-                              {unit.value}
-                            </p>
-                            <p className="text-[10px] font-mono uppercase tracking-wider text-[#9ec8ff]/80">
-                              {unit.label}
-                            </p>
-                          </div>
-                        ))}
+                        <p className="text-lg sm:text-xl font-semibold text-white tabular-nums leading-tight">
+                          {unit.value}
+                        </p>
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-[#9ec8ff]/80">
+                          {unit.label}
+                        </p>
                       </div>
-                    </>
-                  )}
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -2559,6 +2658,8 @@ export function VotationsView({
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
       </RevealSection>

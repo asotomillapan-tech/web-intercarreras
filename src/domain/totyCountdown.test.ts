@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeTotyCountdown,
+  computeTotyScheduleSnapshot,
   isTotyVotingClosed,
   isoToLocalDateAndTime,
   localDateAndTimeToIso,
   parseTotyDeadlineMs,
+  validateTotyRevealSchedule,
 } from './totyCountdown.ts';
 
 test('parseTotyDeadlineMs handles valid ISO strings and rejects empty or invalid values', () => {
@@ -49,6 +51,50 @@ test('computeTotyCountdown marks expired when current time reaches or passes dea
   assert.equal(isTotyVotingClosed(deadline, atDeadline), true);
   assert.equal(isTotyVotingClosed(deadline, afterDeadline), true);
   assert.equal(isTotyVotingClosed(undefined, afterDeadline), false);
+});
+
+test('computeTotyScheduleSnapshot resolves all 4 lifecycle phases accurately', () => {
+  const deadline = '2026-12-02T02:59:00.000Z';
+  const revealAt = '2026-12-04T22:00:00.000Z';
+
+  // 1. Before deadline -> voting_open
+  const beforeClose = computeTotyScheduleSnapshot(deadline, revealAt, Date.parse('2026-12-01T20:00:00.000Z'));
+  assert.equal(beforeClose.phase, 'voting_open');
+  assert.equal(beforeClose.votingClosed, false);
+  assert.equal(beforeClose.revealScheduled, true);
+  assert.equal(beforeClose.revealReady, false);
+
+  // 2. After deadline without reveal date -> closed_pending_reveal
+  const closedNoReveal = computeTotyScheduleSnapshot(deadline, undefined, Date.parse('2026-12-02T03:00:00.000Z'));
+  assert.equal(closedNoReveal.phase, 'closed_pending_reveal');
+  assert.equal(closedNoReveal.votingClosed, true);
+  assert.equal(closedNoReveal.revealScheduled, false);
+  assert.equal(closedNoReveal.revealReady, false);
+
+  // 3. After deadline with future reveal date -> closed_reveal_scheduled
+  const closedScheduled = computeTotyScheduleSnapshot(deadline, revealAt, Date.parse('2026-12-02T22:00:00.000Z'));
+  assert.equal(closedScheduled.phase, 'closed_reveal_scheduled');
+  assert.equal(closedScheduled.votingClosed, true);
+  assert.equal(closedScheduled.revealCountdown.days, 2);
+  assert.equal(closedScheduled.revealReady, false);
+
+  // 4. After reveal date -> reveal_ready
+  const atReveal = computeTotyScheduleSnapshot(deadline, revealAt, Date.parse('2026-12-04T22:00:00.000Z'));
+  assert.equal(atReveal.phase, 'reveal_ready');
+  assert.equal(atReveal.votingClosed, true);
+  assert.equal(atReveal.revealReady, true);
+});
+
+test('validateTotyRevealSchedule rejects invalid timestamps and dates earlier than voting deadline', () => {
+  const deadline = '2026-12-02T02:59:00.000Z';
+
+  assert.deepEqual(validateTotyRevealSchedule(null, deadline), { valid: true, normalizedIso: null });
+  assert.equal(validateTotyRevealSchedule('bad-date', deadline).valid, false);
+  assert.equal(validateTotyRevealSchedule('2026-12-01T23:00:00.000Z', deadline).valid, false);
+
+  const ok = validateTotyRevealSchedule('2026-12-03T20:00:00.000Z', deadline);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.normalizedIso, '2026-12-03T20:00:00.000Z');
 });
 
 test('localDateAndTimeToIso and isoToLocalDateAndTime round-trip local date and time accurately', () => {
