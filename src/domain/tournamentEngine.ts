@@ -14,7 +14,7 @@ import type {
   Team,
   TransferRecord,
 } from '../types/tournament';
-import { normalizeMatchDateToIso } from './calendarEngine';
+import { normalizeMatchDateToIso } from './calendarEngine.ts';
 
 /**
  * Validates a Chilean RUT using modulo-11 verifier digit algorithm.

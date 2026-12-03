@@ -11,14 +11,14 @@ import type {
   TotyRevealCardAccent,
   TotyRevealConfig,
 } from '../types/tournament';
-import { computeCommunityToty } from './awardsEngine';
+import { computeCommunityToty } from './awardsEngine.ts';
 import {
   computeCrestContentHash,
   MAX_STORED_CREST_DATA_URL_LENGTH,
   parseCrestDataUrl,
-} from './crestUrlEngine';
-import { isAdminOrModerator } from './rbacEngine';
-import { computeStandings } from './tournamentEngine';
+} from './crestUrlEngine.ts';
+import { isAdminOrModerator } from './rbacEngine.ts';
+import { computeStandings } from './tournamentEngine.ts';
 
 export const MIN_TOTY_REVEAL_BLANK_CARDS = 1;
 export const MAX_TOTY_REVEAL_BLANK_CARDS = 8;
