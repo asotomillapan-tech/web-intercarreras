@@ -183,6 +183,8 @@ function AppContent() {
     handleSaveTotyDeadline,
     handleSaveTotyRevealAt,
     handleSaveTotyRevealConfig,
+    handleUploadTotyPlayerCard,
+    handleDeleteTotyPlayerCard,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   } = useTotySync({
@@ -584,6 +586,8 @@ function AppContent() {
                     onSaveTotyDeadline={handleSaveTotyDeadline}
                     onSaveTotyRevealAt={handleSaveTotyRevealAt}
                     onSaveTotyRevealConfig={handleSaveTotyRevealConfig}
+                    onUploadTotyPlayerCard={handleUploadTotyPlayerCard}
+                    onDeleteTotyPlayerCard={handleDeleteTotyPlayerCard}
                     onOpenTotyReveal={() => handleNavigate('toty')}
                     onMigrateTotyFromFirestore={handleMigrateTotyFromFirestore}
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}

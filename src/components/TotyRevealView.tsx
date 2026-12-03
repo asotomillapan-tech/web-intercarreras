@@ -94,10 +94,18 @@ export function TotyRevealView({
         teams: state.teams,
         matches: state.matches,
         totyConfig: state.totyConfigs?.[disc.id] ?? null,
+        playerCardImages: state.totyPlayerCards,
       });
     }
     return map;
-  }, [state.totyBallots, state.players, state.teams, state.matches, state.totyConfigs]);
+  }, [
+    state.totyBallots,
+    state.players,
+    state.teams,
+    state.matches,
+    state.totyConfigs,
+    state.totyPlayerCards,
+  ]);
 
   const activeDiscipline = DISCIPLINE_MAP[activeDisciplineId];
   const activeLineup = lineupsByDiscipline[activeDisciplineId];
@@ -524,7 +532,7 @@ export function TotyRevealView({
                     </strong>
                   </span>
                   <p className="text-[11px] text-[#8bbaff]/70 mt-0.5">
-                    Presiona cualquier carta para abrir su presentación y estadísticas
+                    Presiona cualquier carta para revelar al jugador y el resultado de su equipo
                   </p>
                 </div>
               </div>
@@ -704,7 +712,7 @@ export function TotyRevealView({
                         stiffness: 240,
                         damping: 26,
                       }}
-                      className="w-full max-w-[260px] sm:max-w-[330px] lg:max-w-[360px] flex justify-center"
+                      className="w-full max-w-[270px] sm:max-w-[345px] lg:max-w-[395px] flex justify-center"
                     >
                       <TotyWinnerCollectorCard
                         item={selectedCard}
@@ -726,7 +734,7 @@ export function TotyRevealView({
                   </div>
                 </div>
 
-                {/* LEFT on Desktop / BOTTOM on Mobile: Player Stats & Team Division Standing */}
+                {/* LEFT on Desktop / BOTTOM on Mobile: Nombre, Equipo & Instancia alcanzada */}
                 <motion.div
                   key={`details-${activeDisciplineId}-${selectedCard.slotKey}`}
                   initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -24 }}
@@ -735,45 +743,23 @@ export function TotyRevealView({
                   transition={{ duration: 0.42, ease: FLUID_EASE }}
                   className="order-2 lg:order-1 lg:col-span-7 space-y-6"
                 >
-                  {/* Editorial Player Header */}
+                  {/* 1. Division, Position & Player Full Name */}
                   <div className="space-y-3">
                     <p className="text-xs uppercase tracking-[0.22em] text-[#8bbaff] font-semibold">
-                      {activeDiscipline.nombreCorto} · {selectedCard.awardTitle}
+                      {activeDiscipline.nombre} · {selectedCard.awardTitle}
                       {selectedCard.player ? ` · ${formatDorsalLabel(selectedCard.player.dorsal)}` : ''}
                     </p>
 
                     {selectedCard.player ? (
-                      <>
-                        <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight text-white leading-[1.06]">
-                          <span className="font-editorial italic font-normal text-[#dbeeff] mr-2.5">
-                            {selectedCard.player.nombre}
-                          </span>
-                          <span>
-                            {selectedCard.player.apellidoPaterno}{' '}
-                            {selectedCard.player.apellidoMaterno}
-                          </span>
-                        </h2>
-
-                        <div className="flex flex-wrap items-center gap-3 pt-1">
-                          {selectedCard.team && (
-                            <TeamCrest
-                              escudo={selectedCard.team.escudo}
-                              sigla={selectedCard.team.sigla}
-                              nombre={selectedCard.team.nombre}
-                              size="md"
-                              className="bg-[#071130] border-[#b8dcff]/28"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-base sm:text-lg font-medium text-white truncate">
-                              {selectedCard.team ? selectedCard.team.nombre : 'Equipo UFRO'}
-                            </p>
-                            <p className="text-xs text-[#b8dcff]/75 truncate">
-                              {selectedCard.player.carrera} · {selectedCard.player.posicion}
-                            </p>
-                          </div>
-                        </div>
-                      </>
+                      <h2 className="text-3xl sm:text-5xl lg:text-[54px] font-semibold tracking-tight text-white leading-[1.04]">
+                        <span className="font-editorial italic font-normal text-[#dbeeff] mr-2.5">
+                          {selectedCard.player.nombre}
+                        </span>
+                        <span>
+                          {selectedCard.player.apellidoPaterno}{' '}
+                          {selectedCard.player.apellidoMaterno}
+                        </span>
+                      </h2>
                     ) : (
                       <div className="space-y-2">
                         <h2 className="text-2xl sm:text-4xl font-semibold text-white">
@@ -787,107 +773,112 @@ export function TotyRevealView({
                     )}
                   </div>
 
-                  {/* Player Season Statistics + TOTY Support */}
+                  {/* 2. Equipo */}
                   {selectedCard.player && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xs uppercase tracking-[0.2em] text-[#8bbaff] font-semibold">
-                          Estadísticas de la temporada
-                        </h3>
-                        <span className="text-xs text-[#dbeeff]/85 tabular-nums">
-                          Respaldo TOTY:{' '}
-                          <strong className="text-white">{selectedCard.votes}</strong>{' '}
-                          {selectedCard.votes === 1 ? 'voto' : 'votos'} ({selectedCard.voteSharePct}%)
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        {selectedCard.stats.map((stat) => (
-                          <div
-                            key={stat.key}
-                            className={`rounded-2xl border px-4 py-3.5 ${
-                              stat.highlight
-                                ? 'border-[#8bbaff]/35 bg-[#1842b8]/22'
-                                : 'border-[#b8dcff]/14 bg-[#071130]/65'
-                            }`}
-                          >
-                            <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
-                              {stat.label}
-                            </p>
-                            <p className="mt-1.5 text-2xl sm:text-3xl font-semibold text-white tabular-nums">
-                              {stat.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-
-                      {selectedCard.crossPositionVotes > 0 && (
-                        <p className="text-xs text-[#b8dcff]/70 tabular-nums">
-                          Incluye {selectedCard.directPositionVotes} votos directos en la posición y{' '}
-                          {selectedCard.crossPositionVotes} consolidados desde otras posiciones.
-                        </p>
+                    <div className="rounded-3xl border border-[#b8dcff]/18 bg-[#071130]/70 p-5 sm:p-6 flex items-center gap-4">
+                      {selectedCard.team && (
+                        <TeamCrest
+                          escudo={selectedCard.team.escudo}
+                          sigla={selectedCard.team.sigla}
+                          nombre={selectedCard.team.nombre}
+                          size="lg"
+                          className="bg-[#050b1f] border-[#b8dcff]/30 shrink-0"
+                        />
                       )}
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-[11px] uppercase tracking-[0.2em] text-[#8bbaff]/85 font-semibold">
+                          Equipo
+                        </p>
+                        <p className="text-xl sm:text-2xl font-semibold text-white truncate">
+                          {selectedCard.team ? selectedCard.team.nombre : 'Equipo UFRO'}
+                        </p>
+                        <p className="text-xs sm:text-sm text-[#b8dcff]/80 truncate">
+                          {selectedCard.player.carrera}
+                          {selectedCard.team?.sigla ? ` · ${selectedCard.team.sigla}` : ''}
+                        </p>
+                      </div>
                     </div>
                   )}
 
-                  {/* Team Standing in Division */}
-                  {selectedCard.team && selectedCard.teamStanding && (
-                    <div className="rounded-3xl border border-[#b8dcff]/18 bg-[linear-gradient(145deg,rgba(12,28,84,0.62),rgba(5,10,28,0.86))] p-5 space-y-4">
+                  {/* 3. Instancia o lugar al que llegó el equipo */}
+                  {selectedCard.team && selectedCard.teamAchievement && (
+                    <div
+                      className={`rounded-3xl border p-5 sm:p-6 space-y-4 ${
+                        selectedCard.teamAchievement.stageCategory === 'champion'
+                          ? 'border-amber-300/40 bg-[linear-gradient(145deg,rgba(120,78,12,0.34),rgba(10,20,58,0.88))]'
+                          : selectedCard.teamAchievement.stageCategory === 'finalist' ||
+                              selectedCard.teamAchievement.stageCategory === 'podium'
+                            ? 'border-[#b8dcff]/35 bg-[linear-gradient(145deg,rgba(24,66,184,0.42),rgba(6,12,34,0.9))]'
+                            : 'border-[#b8dcff]/18 bg-[linear-gradient(145deg,rgba(12,28,84,0.62),rgba(5,10,28,0.86))]'
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
-                          <Trophy className="w-4 h-4 text-[#8bbaff]" />
+                          <Trophy
+                            className={`w-4 h-4 ${
+                              selectedCard.teamAchievement.stageCategory === 'champion'
+                                ? 'text-amber-300'
+                                : 'text-[#8bbaff]'
+                            }`}
+                          />
                           <h3 className="text-xs uppercase tracking-[0.2em] text-[#dbeeff] font-semibold">
-                            Posición de su equipo en la división
+                            Instancia alcanzada por el equipo
                           </h3>
                         </div>
-                        <span className="text-xs text-[#b8dcff]/80 tabular-nums">
-                          {selectedCard.teamStanding.groupName} · {activeDiscipline.nombreCorto}
+                        <span className="text-xs text-[#b8dcff]/75">
+                          {activeDiscipline.nombreCorto}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 items-end">
-                        <div>
-                          <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
-                            Puesto actual
+                      <div className="space-y-1.5">
+                        <p
+                          className={`text-3xl sm:text-4xl font-bold tracking-tight leading-tight ${
+                            selectedCard.teamAchievement.stageCategory === 'champion'
+                              ? 'text-amber-200'
+                              : 'toty-text-ice'
+                          }`}
+                        >
+                          {selectedCard.teamAchievement.stageLabel}
+                        </p>
+                        {selectedCard.teamAchievement.detailText && (
+                          <p className="text-sm text-[#dbeeff]/82 tabular-nums">
+                            {selectedCard.teamAchievement.detailText}
                           </p>
-                          <p className="mt-1 text-3xl sm:text-4xl font-bold toty-text-ice tabular-nums leading-none">
-                            #{selectedCard.teamStanding.rank}
-                            <span className="text-sm font-normal text-[#b8dcff]/70 ml-1.5">
-                              de {selectedCard.teamStanding.totalInGroup}
-                            </span>
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
-                            Puntos
-                          </p>
-                          <p className="mt-1 text-2xl font-semibold text-white tabular-nums leading-none">
-                            {selectedCard.teamStanding.puntos}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
-                            Campaña (G-E-P)
-                          </p>
-                          <p className="mt-1 text-lg sm:text-xl font-semibold text-white tabular-nums leading-none">
-                            {selectedCard.teamStanding.pg}-{selectedCard.teamStanding.pe}-
-                            {selectedCard.teamStanding.pp}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
-                            Diferencia
-                          </p>
-                          <p className="mt-1 text-lg sm:text-xl font-semibold text-white tabular-nums leading-none">
-                            {selectedCard.teamStanding.diferencia > 0
-                              ? `+${selectedCard.teamStanding.diferencia}`
-                              : selectedCard.teamStanding.diferencia}
-                          </p>
-                        </div>
+                        )}
                       </div>
+
+                      {selectedCard.teamAchievement.groupStanding &&
+                        selectedCard.teamAchievement.groupStanding.pj > 0 && (
+                          <div className="grid grid-cols-3 gap-4 pt-4 border-t border-white/[0.08]">
+                            <div>
+                              <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
+                                {selectedCard.teamAchievement.groupStanding.groupName}
+                              </p>
+                              <p className="mt-1 text-lg sm:text-xl font-semibold text-white tabular-nums leading-none">
+                                {selectedCard.teamAchievement.groupStanding.rank}° de{' '}
+                                {selectedCard.teamAchievement.groupStanding.totalInGroup}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
+                                Campaña (G-E-P)
+                              </p>
+                              <p className="mt-1 text-lg sm:text-xl font-semibold text-white tabular-nums leading-none">
+                                {selectedCard.teamAchievement.groupStanding.pg}-
+                                {selectedCard.teamAchievement.groupStanding.pe}-
+                                {selectedCard.teamAchievement.groupStanding.pp}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] uppercase tracking-[0.16em] text-[#b8dcff]/70">
+                                Puntos
+                              </p>
+                              <p className="mt-1 text-lg sm:text-xl font-semibold text-white tabular-nums leading-none">
+                                {selectedCard.teamAchievement.groupStanding.puntos}
+                              </p>
+                            </div>
+                          </div>
+                        )}
                     </div>
                   )}
                 </motion.div>

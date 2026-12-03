@@ -169,6 +169,12 @@ const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_toty_ballots_disc ON toty_ballots(discipline_id)`,
   `CREATE INDEX IF NOT EXISTS idx_toty_ballots_voter ON toty_ballots(voter_uid)`,
+  `CREATE TABLE IF NOT EXISTS toty_player_cards (
+    player_id TEXT PRIMARY KEY,
+    image_data TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS leyendas_leaderboard (
     id TEXT PRIMARY KEY,
     sport_key TEXT NOT NULL,

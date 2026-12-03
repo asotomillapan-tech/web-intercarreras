@@ -111,15 +111,45 @@ export async function fetchPublicTotyConfigAndOwnBallot(
 export async function fetchAllFirestoreTotyData(): Promise<{
   ballots: TotyBallotRecord[];
   configs: Partial<Record<DisciplineId, DisciplineTotyConfig>>;
+  playerCards: Record<string, string>;
 }> {
   const res = await tursoRequest<{
     ballots: TotyBallotRecord[];
     configs: Partial<Record<DisciplineId, DisciplineTotyConfig>>;
+    playerCards?: Record<string, string>;
   }>('/toty/admin-all', { requiresAuth: true });
   return {
     ballots: res.ballots ?? [],
     configs: res.configs ?? {},
+    playerCards: res.playerCards ?? {},
   };
+}
+
+export async function fetchTotyPlayerCards(): Promise<Record<string, string>> {
+  const res = await tursoRequest<{ cards?: Record<string, string> }>('/toty/player-cards');
+  return res.cards ?? {};
+}
+
+export async function uploadTotyPlayerCard(
+  playerId: string,
+  imageDataUrl: string
+): Promise<string> {
+  const res = await tursoRequest<{ ok: boolean; playerId: string; imageUrl: string }>(
+    `/toty/player-card/${encodeURIComponent(playerId)}`,
+    {
+      method: 'PUT',
+      requiresAuth: true,
+      body: { imageDataUrl },
+    }
+  );
+  return res.imageUrl;
+}
+
+export async function deleteTotyPlayerCard(playerId: string): Promise<void> {
+  await tursoRequest(`/toty/player-card/${encodeURIComponent(playerId)}`, {
+    method: 'DELETE',
+    requiresAuth: true,
+  });
 }
 
 export async function saveFirestoreTotyBallotsBatch(

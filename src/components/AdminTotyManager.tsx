@@ -66,6 +66,8 @@ interface AdminTotyManagerProps {
   onSaveTotyDeadline?: (deadlineIso: string | null) => Promise<void>;
   onSaveTotyRevealAt?: (revealIso: string | null) => Promise<void>;
   onSaveTotyRevealConfig?: (config: TotyRevealConfig) => Promise<void>;
+  onUploadTotyPlayerCard?: (playerId: string, imageDataUrl: string) => Promise<string>;
+  onDeleteTotyPlayerCard?: (playerId: string) => Promise<void>;
   onOpenTotyReveal?: () => void;
   onMigrateTotyFromFirestore?: () => Promise<{
     migratedBallots: number;
@@ -95,6 +97,8 @@ export function AdminTotyManager({
   onSaveTotyDeadline,
   onSaveTotyRevealAt,
   onSaveTotyRevealConfig,
+  onUploadTotyPlayerCard,
+  onDeleteTotyPlayerCard,
   onOpenTotyReveal,
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
@@ -1032,11 +1036,14 @@ export function AdminTotyManager({
         </div>
       )}
 
-      {/* Interactive /toty Reveal Stage Launcher & Editable Blank Cards */}
+      {/* Interactive /toty Reveal Stage Launcher, Per-Player Custom Cards & Editable Blank Cards */}
       {onSaveTotyRevealConfig && (
         <AdminTotyRevealEditor
+          state={state}
           config={state.totyRevealConfig}
           onSaveConfig={onSaveTotyRevealConfig}
+          onUploadPlayerCard={onUploadTotyPlayerCard}
+          onDeletePlayerCard={onDeleteTotyPlayerCard}
           onOpenTotyReveal={onOpenTotyReveal}
         />
       )}

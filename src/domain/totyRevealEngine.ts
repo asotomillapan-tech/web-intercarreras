@@ -3,6 +3,7 @@ import type {
   DisciplineId,
   DisciplineTotyConfig,
   Match,
+  MatchPhase,
   Player,
   SportType,
   Team,
@@ -23,8 +24,22 @@ import { computeStandings } from './tournamentEngine.ts';
 export const MIN_TOTY_REVEAL_BLANK_CARDS = 1;
 export const MAX_TOTY_REVEAL_BLANK_CARDS = 8;
 
+/** Official empty TOTY volcanic-gold shield card template (transparent PNG, exact 3:4 aspect). */
+export const TOTY_EMPTY_CARD_IMAGE = '/assets/aistudio/TOTY_VACIO_ed9e6221.png';
+
+/** Maximum stored data-URI length for a single custom transparent WebP/PNG TOTY player card. */
+export const MAX_TOTY_PLAYER_CARD_DATA_URL_LENGTH = 700_000;
+
 const VALID_ACCENT_TONES = new Set<TotyRevealCardAccent>(['ice', 'cobalt', 'gold', 'obsidian']);
 const SAFE_CARD_ID_REGEX = /^[a-zA-Z0-9_-]{1,48}$/;
+
+const ALLOWED_PLAYER_CARD_MIMES: Record<string, string> = {
+  png: 'image/png',
+  webp: 'image/webp',
+  jpeg: 'image/jpeg',
+  jpg: 'image/jpeg',
+  'svg+xml': 'image/svg+xml',
+};
 
 export const DEFAULT_TOTY_REVEAL_BLANK_CARDS: ReadonlyArray<TotyRevealBlankCard> = [
   {
@@ -87,11 +102,19 @@ export function canAccessTotyRevealPreview(user: AppUserProfile | null | undefin
 }
 
 /**
- * Checks whether a card image URL points to our own backend binary proxy endpoint.
+ * Checks whether a card image URL points to our own backend binary proxy endpoint (intro blank cards).
  */
 export function isTotyRevealCardProxyUrl(url: string | undefined | null): boolean {
   if (typeof url !== 'string') return false;
   return /^\/api\/db\/toty\/reveal-card\/[^/?#]+(?:\?.*)?$/i.test(url.trim());
+}
+
+/**
+ * Checks whether a URL points to our backend per-player custom TOTY card binary endpoint.
+ */
+export function isTotyPlayerCardProxyUrl(url: string | undefined | null): boolean {
+  if (typeof url !== 'string') return false;
+  return /^\/api\/db\/toty\/player-card\/[^/?#]+(?:\?.*)?$/i.test(url.trim());
 }
 
 /**
@@ -104,13 +127,60 @@ export function isRenderableRevealCardImage(url: string | undefined | null): boo
   return (
     trimmed.startsWith('data:image/') ||
     /^https?:\/\//i.test(trimmed) ||
-    isTotyRevealCardProxyUrl(trimmed)
+    trimmed.startsWith('/assets/') ||
+    isTotyRevealCardProxyUrl(trimmed) ||
+    isTotyPlayerCardProxyUrl(trimmed)
   );
 }
 
 export function buildTotyRevealCardApiUrl(cardId: string, rawDataUrl: string): string {
   const hash = computeCrestContentHash(rawDataUrl);
   return `/api/db/toty/reveal-card/${encodeURIComponent(cardId.trim())}?v=${hash}`;
+}
+
+export function buildTotyPlayerCardApiUrl(playerId: string, contentHash: string): string {
+  return `/api/db/toty/player-card/${encodeURIComponent(playerId.trim())}?v=${encodeURIComponent(contentHash.trim())}`;
+}
+
+/**
+ * Decodes and validates a base64 `data:image/...` payload for a per-player custom TOTY card.
+ * Preserves transparent WebP/PNG/SVG artwork up to MAX_TOTY_PLAYER_CARD_DATA_URL_LENGTH.
+ */
+export function parseTotyPlayerCardDataUrl(
+  dataUrl: string
+): { mimeType: string; bytes: Uint8Array } | null {
+  if (typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  if (!trimmed || trimmed.length > MAX_TOTY_PLAYER_CARD_DATA_URL_LENGTH) return null;
+
+  const match = /^data:image\/(png|webp|jpeg|jpg|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+    trimmed
+  );
+  if (!match) return null;
+
+  const subtype = match[1].toLowerCase();
+  const mimeType = ALLOWED_PLAYER_CARD_MIMES[subtype];
+  if (!mimeType) return null;
+
+  const cleanBase64 = match[2].replace(/\s+/g, '');
+  if (!cleanBase64) return null;
+
+  try {
+    if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.length === 0) return null;
+      return { mimeType, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+    }
+    const binary = atob(cleanBase64);
+    if (binary.length === 0) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return { mimeType, bytes };
+  } catch {
+    return null;
+  }
 }
 
 function sanitizeShortText(value: unknown, fallback: string, maxLen: number): string {
@@ -344,6 +414,17 @@ export interface TotyRevealTeamStanding {
   diferencia: number;
 }
 
+export type TotyTeamStageCategory = 'champion' | 'finalist' | 'podium' | 'playoff' | 'group';
+
+export interface TotyRevealTeamAchievement {
+  /** Primary display label: e.g. "Campeón", "Subcampeón", "3° Lugar", "Semifinalista", "1° en Grupo A" */
+  stageLabel: string;
+  stageCategory: TotyTeamStageCategory;
+  /** Concise secondary context: e.g. "1° de 6 en Grupo A · 12 pts" */
+  detailText: string;
+  groupStanding: TotyRevealTeamStanding | null;
+}
+
 export interface TotyRevealCardItem {
   slotKey: string;
   positionKey: string;
@@ -354,6 +435,8 @@ export interface TotyRevealCardItem {
   rowLabel: string;
   player: Player | null;
   team: Team | null;
+  /** Optional admin-uploaded custom TOTY card PNG/WebP URL for this specific player. */
+  customCardUrl?: string;
   votes: number;
   voteSharePct: number;
   directPositionVotes: number;
@@ -363,6 +446,7 @@ export interface TotyRevealCardItem {
   runnerUpVotes: number;
   stats: TotyRevealStatItem[];
   teamStanding: TotyRevealTeamStanding | null;
+  teamAchievement: TotyRevealTeamAchievement | null;
 }
 
 export interface TotyRevealDisciplineLineup {
@@ -376,7 +460,7 @@ export interface TotyRevealDisciplineLineup {
 }
 
 /**
- * Formats sport-specific player stats cleanly for the TOTY reveal spotlight panel.
+ * Formats sport-specific player stats cleanly (kept for reference/utilities).
  */
 export function buildPlayerRevealStats(player: Player, sportType: SportType): TotyRevealStatItem[] {
   const s = player.stats;
@@ -421,8 +505,7 @@ export function buildPlayerRevealStats(player: Player, sportType: SportType): To
 }
 
 /**
- * Computes a team's live group standing within its discipline so the TOTY spotlight
- * displays both player performance and their squad's competitive rank.
+ * Computes a team's live group standing within its discipline.
  */
 export function computeTeamStandingForReveal(
   team: Team | null,
@@ -467,11 +550,171 @@ export function computeTeamStandingForReveal(
   };
 }
 
+function getPlayoffMatchWinnerTeamId(match: Match): string | null {
+  if (match.status !== 'FINALIZADO') return null;
+  if (match.homeScore > match.awayScore) return match.homeTeamId;
+  if (match.awayScore > match.homeScore) return match.awayTeamId;
+  if (match.penaltyScore) {
+    if (match.penaltyScore.home > match.penaltyScore.away) return match.homeTeamId;
+    if (match.penaltyScore.away > match.penaltyScore.home) return match.awayTeamId;
+  }
+  return null;
+}
+
+const PLAYOFF_PHASE_DEPTH: ReadonlyArray<MatchPhase> = [
+  'Final',
+  'Tercer Lugar',
+  'Semifinal',
+  'Cuartos',
+  'Octavos',
+];
+
+/**
+ * Determines the exact tournament instance or final placement reached by a team
+ * (Campeón, Subcampeón, 3° Lugar, 4° Lugar, Semifinalista, Cuartos de Final,
+ * Octavos de Final, or Group Stage standing).
+ */
+export function computeTeamTournamentAchievement(
+  team: Team | null,
+  disciplineTeams: Team[],
+  disciplineMatches: Match[],
+  sportType: SportType
+): TotyRevealTeamAchievement | null {
+  if (!team) return null;
+
+  const groupStanding = computeTeamStandingForReveal(
+    team,
+    disciplineTeams,
+    disciplineMatches,
+    sportType
+  );
+  const groupDetail =
+    groupStanding && groupStanding.pj > 0
+      ? `${groupStanding.rank}° de ${groupStanding.totalInGroup} en ${groupStanding.groupName} · ${groupStanding.puntos} pts`
+      : groupStanding
+        ? `${groupStanding.groupName} · ${groupStanding.totalInGroup} equipos`
+        : 'Fase regular';
+
+  const teamPlayoffMatches = disciplineMatches.filter(
+    (m) =>
+      m.disciplineId === team.disciplineId &&
+      m.fase !== 'Grupos' &&
+      (m.homeTeamId === team.id || m.awayTeamId === team.id)
+  );
+
+  for (const phase of PLAYOFF_PHASE_DEPTH) {
+    const phaseMatches = teamPlayoffMatches.filter((m) => m.fase === phase);
+    if (phaseMatches.length === 0) continue;
+
+    if (phase === 'Final') {
+      const decided = phaseMatches.find((m) => m.status === 'FINALIZADO');
+      if (decided) {
+        const winnerId = getPlayoffMatchWinnerTeamId(decided);
+        if (winnerId === team.id) {
+          return {
+            stageLabel: 'Campeón',
+            stageCategory: 'champion',
+            detailText: `1° Lugar de la división · ${groupDetail}`,
+            groupStanding,
+          };
+        }
+        if (winnerId && winnerId !== team.id) {
+          return {
+            stageLabel: 'Subcampeón',
+            stageCategory: 'finalist',
+            detailText: `2° Lugar de la división · ${groupDetail}`,
+            groupStanding,
+          };
+        }
+      }
+      return {
+        stageLabel: 'Finalista',
+        stageCategory: 'finalist',
+        detailText: `Clasificado a la Final · ${groupDetail}`,
+        groupStanding,
+      };
+    }
+
+    if (phase === 'Tercer Lugar') {
+      const decided = phaseMatches.find((m) => m.status === 'FINALIZADO');
+      if (decided) {
+        const winnerId = getPlayoffMatchWinnerTeamId(decided);
+        if (winnerId === team.id) {
+          return {
+            stageLabel: '3° Lugar',
+            stageCategory: 'podium',
+            detailText: `Podio oficial de la división · ${groupDetail}`,
+            groupStanding,
+          };
+        }
+        if (winnerId && winnerId !== team.id) {
+          return {
+            stageLabel: '4° Lugar',
+            stageCategory: 'playoff',
+            detailText: `Semifinalista · ${groupDetail}`,
+            groupStanding,
+          };
+        }
+      }
+      return {
+        stageLabel: 'Disputa 3° Lugar',
+        stageCategory: 'playoff',
+        detailText: `Semifinalista · ${groupDetail}`,
+        groupStanding,
+      };
+    }
+
+    if (phase === 'Semifinal') {
+      return {
+        stageLabel: 'Semifinalista',
+        stageCategory: 'playoff',
+        detailText: `Top 4 de la división · ${groupDetail}`,
+        groupStanding,
+      };
+    }
+
+    if (phase === 'Cuartos') {
+      return {
+        stageLabel: 'Cuartos de Final',
+        stageCategory: 'playoff',
+        detailText: `Top 8 de la división · ${groupDetail}`,
+        groupStanding,
+      };
+    }
+
+    if (phase === 'Octavos') {
+      return {
+        stageLabel: 'Octavos de Final',
+        stageCategory: 'playoff',
+        detailText: `Clasificado a Playoffs · ${groupDetail}`,
+        groupStanding,
+      };
+    }
+  }
+
+  // No playoff matches recorded -> fall back cleanly to group stage standing
+  if (groupStanding && groupStanding.pj > 0) {
+    return {
+      stageLabel: `${groupStanding.rank}° en ${groupStanding.groupName}`,
+      stageCategory: 'group',
+      detailText: `${groupStanding.rank}° de ${groupStanding.totalInGroup} · ${groupStanding.puntos} pts (${groupStanding.pg}G-${groupStanding.pe}E-${groupStanding.pp}P)`,
+      groupStanding,
+    };
+  }
+
+  return {
+    stageLabel: groupStanding ? `Fase de Grupos (${groupStanding.groupName})` : 'Fase de Grupos',
+    stageCategory: 'group',
+    detailText: groupDetail,
+    groupStanding,
+  };
+}
+
 /**
  * Builds the full interactive TOTY reveal lineup for a single division, combining:
  * - Cross-position consolidated TOTY winners (`computeCommunityToty`)
- * - Sport-specific player statistics
- * - Live team standing & division group position
+ * - Per-player custom TOTY card artwork URL (if uploaded by admin)
+ * - Exact team instance / final tournament placement (`computeTeamTournamentAchievement`)
  */
 export function buildTotyRevealLineupForDiscipline(params: {
   disciplineId: DisciplineId;
@@ -481,8 +724,18 @@ export function buildTotyRevealLineupForDiscipline(params: {
   teams: Team[];
   matches: Match[];
   totyConfig?: DisciplineTotyConfig | null;
+  playerCardImages?: Record<string, string>;
 }): TotyRevealDisciplineLineup {
-  const { disciplineId, sportType, ballots, players, teams, matches, totyConfig } = params;
+  const {
+    disciplineId,
+    sportType,
+    ballots,
+    players,
+    teams,
+    matches,
+    totyConfig,
+    playerCardImages,
+  } = params;
 
   const community = computeCommunityToty(
     disciplineId,
@@ -498,15 +751,20 @@ export function buildTotyRevealLineupForDiscipline(params: {
   const teamMap = new Map(teams.map((t) => [t.id, t]));
   const disciplineTeams = teams.filter((t) => t.disciplineId === disciplineId);
   const disciplineMatches = matches.filter((m) => m.disciplineId === disciplineId);
-  const standingCache = new Map<string, TotyRevealTeamStanding | null>();
+  const achievementCache = new Map<string, TotyRevealTeamAchievement | null>();
 
-  const getStanding = (team: Team | null): TotyRevealTeamStanding | null => {
+  const getAchievement = (team: Team | null): TotyRevealTeamAchievement | null => {
     if (!team) return null;
-    if (standingCache.has(team.id)) {
-      return standingCache.get(team.id) ?? null;
+    if (achievementCache.has(team.id)) {
+      return achievementCache.get(team.id) ?? null;
     }
-    const computed = computeTeamStandingForReveal(team, disciplineTeams, disciplineMatches, sportType);
-    standingCache.set(team.id, computed);
+    const computed = computeTeamTournamentAchievement(
+      team,
+      disciplineTeams,
+      disciplineMatches,
+      sportType
+    );
+    achievementCache.set(team.id, computed);
     return computed;
   };
 
@@ -517,6 +775,10 @@ export function buildTotyRevealLineupForDiscipline(params: {
       ? teamMap.get(winner.teamId) ?? (player ? teamMap.get(player.teamId) ?? null : null)
       : null;
     const topRunnerUp = slotResult.runnerUps[0] ?? null;
+    const achievement = getAchievement(team);
+    const rawCustomUrl = player && playerCardImages ? playerCardImages[player.id] : undefined;
+    const customCardUrl =
+      rawCustomUrl && isRenderableRevealCardImage(rawCustomUrl) ? rawCustomUrl : undefined;
 
     return {
       slotKey: slotResult.slot.slotKey,
@@ -528,6 +790,7 @@ export function buildTotyRevealLineupForDiscipline(params: {
       rowLabel: slotResult.slot.rowLabel,
       player,
       team,
+      ...(customCardUrl ? { customCardUrl } : {}),
       votes: winner?.votes ?? 0,
       voteSharePct: winner?.percentage ?? 0,
       directPositionVotes: winner?.directVotes ?? winner?.votes ?? 0,
@@ -536,7 +799,8 @@ export function buildTotyRevealLineupForDiscipline(params: {
       runnerUpName: topRunnerUp ? topRunnerUp.playerName : null,
       runnerUpVotes: topRunnerUp?.votes ?? 0,
       stats: player ? buildPlayerRevealStats(player, sportType) : [],
-      teamStanding: getStanding(team),
+      teamStanding: achievement?.groupStanding ?? null,
+      teamAchievement: achievement,
     };
   });
 

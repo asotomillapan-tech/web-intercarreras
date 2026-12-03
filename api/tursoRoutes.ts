@@ -46,7 +46,9 @@ import {
   toPublicTeamCrestUrl,
 } from '../src/domain/crestUrlEngine.ts';
 import {
+  buildTotyPlayerCardApiUrl,
   normalizeTotyRevealConfig,
+  parseTotyPlayerCardDataUrl,
   resolveTotyRevealConfigOnSave,
   toPublicTotyRevealConfig,
 } from '../src/domain/totyRevealEngine.ts';
@@ -522,6 +524,187 @@ export function createTursoRouter({
       res.status(500).end();
     }
   });
+
+  // Dedicated lightweight index of per-player custom TOTY card URLs
+  router.get('/toty/player-cards', async (_req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const rs = await client.execute({
+        sql: 'SELECT player_id, content_hash FROM toty_player_cards',
+        args: [],
+      });
+      const cards: Record<string, string> = {};
+      for (const row of rs.rows) {
+        const pid = String(row.player_id || '').trim();
+        const hash = String(row.content_hash || '').trim();
+        if (pid && hash) {
+          cards[pid] = buildTotyPlayerCardApiUrl(pid, hash);
+        }
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ cards });
+    } catch (err) {
+      console.error('[Turso] GET /toty/player-cards failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar el índice de cartas TOTY personalizadas.' });
+    }
+  });
+
+  // Dedicated cached binary endpoint for a single player's custom transparent TOTY card
+  router.get('/toty/player-card/:playerId', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    const playerId = String(req.params.playerId || '').trim();
+    if (!isValidEntityId(playerId)) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const rs = await client.execute({
+        sql: 'SELECT image_data, content_hash FROM toty_player_cards WHERE player_id = ? LIMIT 1',
+        args: [playerId],
+      });
+      if (rs.rows.length === 0) {
+        res.status(404).end();
+        return;
+      }
+      const rawImg = typeof rs.rows[0].image_data === 'string' ? rs.rows[0].image_data.trim() : '';
+      const contentHash =
+        typeof rs.rows[0].content_hash === 'string' && rs.rows[0].content_hash.trim()
+          ? rs.rows[0].content_hash.trim()
+          : computeCrestContentHash(rawImg);
+
+      if (!rawImg) {
+        res.status(404).end();
+        return;
+      }
+      if (/^https?:\/\//i.test(rawImg)) {
+        res.redirect(302, rawImg);
+        return;
+      }
+      const parsed = parseTotyPlayerCardDataUrl(rawImg);
+      if (!parsed) {
+        res.status(404).end();
+        return;
+      }
+
+      const etag = `"toty-player-card-${contentHash}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', parsed.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('ETag', etag);
+      if (parsed.mimeType === 'image/svg+xml') {
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        );
+      }
+      const hasVersionTag = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+      res.setHeader(
+        'Cache-Control',
+        hasVersionTag
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=300, stale-while-revalidate=86400'
+      );
+      res.send(Buffer.from(parsed.bytes));
+    } catch (err) {
+      console.error('[Turso] GET /toty/player-card/:playerId failed:', err);
+      res.status(500).end();
+    }
+  });
+
+  // Upload or replace a single player's custom TOTY card (Admin/Moderator only)
+  router.put(
+    '/toty/player-card/:playerId',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const client = await getDbOrRespond(res);
+      if (!client) return;
+      const playerId = String(req.params.playerId || '').trim();
+      if (!isValidEntityId(playerId)) {
+        res.status(400).json({ error: 'ID de jugador inválido.' });
+        return;
+      }
+      try {
+        const actor = await resolveActorProfile(client, req.firebaseUser);
+        if (!actor || !isAdminOrModeratorRole(actor.role)) {
+          res.status(403).json({
+            error: 'Solo administración puede subir cartas TOTY personalizadas.',
+          });
+          return;
+        }
+        const imageDataUrl =
+          typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
+        if (!imageDataUrl) {
+          res.status(400).json({ error: 'Debes adjuntar la imagen de la carta personalizada.' });
+          return;
+        }
+        const parsed = parseTotyPlayerCardDataUrl(imageDataUrl);
+        if (!parsed) {
+          res.status(400).json({
+            error:
+              'La carta debe ser una imagen PNG, WebP, JPG o SVG válida (máximo ~500 KB optimizados).',
+          });
+          return;
+        }
+        const contentHash = computeCrestContentHash(imageDataUrl);
+        const now = new Date().toISOString();
+        await client.execute({
+          sql: `INSERT INTO toty_player_cards (player_id, image_data, content_hash, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(player_id) DO UPDATE SET
+                  image_data = excluded.image_data,
+                  content_hash = excluded.content_hash,
+                  updated_at = excluded.updated_at`,
+          args: [playerId, imageDataUrl, contentHash, now],
+        });
+        res.json({
+          ok: true,
+          playerId,
+          imageUrl: buildTotyPlayerCardApiUrl(playerId, contentHash),
+        });
+      } catch (err) {
+        console.error('[Turso] PUT /toty/player-card/:playerId failed:', err);
+        res.status(500).json({ error: 'No se pudo guardar la carta personalizada en la nube.' });
+      }
+    }
+  );
+
+  // Remove a player's custom TOTY card so it reverts to TOTY_VACIO base (Admin/Moderator only)
+  router.delete(
+    '/toty/player-card/:playerId',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const client = await getDbOrRespond(res);
+      if (!client) return;
+      const playerId = String(req.params.playerId || '').trim();
+      if (!isValidEntityId(playerId)) {
+        res.status(400).json({ error: 'ID de jugador inválido.' });
+        return;
+      }
+      try {
+        const actor = await resolveActorProfile(client, req.firebaseUser);
+        if (!actor || !isAdminOrModeratorRole(actor.role)) {
+          res.status(403).json({
+            error: 'Solo administración puede quitar cartas TOTY personalizadas.',
+          });
+          return;
+        }
+        await client.execute({
+          sql: 'DELETE FROM toty_player_cards WHERE player_id = ?',
+          args: [playerId],
+        });
+        res.json({ ok: true, playerId });
+      } catch (err) {
+        console.error('[Turso] DELETE /toty/player-card/:playerId failed:', err);
+        res.status(500).json({ error: 'No se pudo eliminar la carta personalizada.' });
+      }
+    }
+  );
 
   // -------------------------------------------------------------------------
   // 2. Public Players (Bounded preview, single-team roster, partial search, by ID)
@@ -1101,10 +1284,11 @@ export function createTursoRouter({
         res.status(403).json({ error: 'Solo administración puede ver el recuento completo de TOTYs.' });
         return;
       }
-      const [ballotsRs, configsRs] = await client.batch(
+      const [ballotsRs, configsRs, playerCardsRs] = await client.batch(
         [
           { sql: 'SELECT data_json FROM toty_ballots ORDER BY updated_at DESC', args: [] },
           { sql: 'SELECT discipline_id, data_json FROM toty_configs', args: [] },
+          { sql: 'SELECT player_id, content_hash FROM toty_player_cards', args: [] },
         ],
         'read'
       );
@@ -1119,7 +1303,15 @@ export function createTursoRouter({
           if (parsed) configs[d] = parsed;
         }
       }
-      res.json({ ballots, configs });
+      const playerCards: Record<string, string> = {};
+      for (const row of playerCardsRs.rows) {
+        const pid = String(row.player_id || '').trim();
+        const hash = String(row.content_hash || '').trim();
+        if (pid && hash) {
+          playerCards[pid] = buildTotyPlayerCardApiUrl(pid, hash);
+        }
+      }
+      res.json({ ballots, configs, playerCards });
     } catch (err) {
       console.error('[Turso] GET /toty/admin-all failed:', err);
       res.status(500).json({ error: 'No se pudo cargar el panel TOTY.' });

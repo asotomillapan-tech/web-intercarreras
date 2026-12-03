@@ -30,15 +30,18 @@ import {
 } from '../domain/totyRevealEngine';
 import {
   deleteFirestoreTotyConfig,
+  deleteTotyPlayerCard,
   fetchAllFirestoreTotyData,
   fetchAllPlayersForAdmin,
   fetchPlayerById,
   fetchPublicTotyConfigAndOwnBallot,
+  fetchTotyPlayerCards,
   importAdminTotyBallotsToTurso,
   migrateTotyBallotsFromFirestoreToTurso,
   saveFirestoreSettings,
   saveFirestoreTotyBallotsBatch,
   saveFirestoreTotyConfig,
+  uploadTotyPlayerCard,
 } from '../services/firestoreService';
 import {
   areAllTotyDisciplinesFresh,
@@ -274,7 +277,7 @@ export function useTotySync({
 
     if (!areAllTotyDisciplinesFresh() || realtimeRetryNonce > 0) {
       fetchAllFirestoreTotyData()
-        .then(({ ballots, configs }) => {
+        .then(({ ballots, configs, playerCards }) => {
           if (cancelled) return;
           persistedTotyBallotsRef.current = ballots;
           if (ballots.length > 0 || cachedAll.ballots.length === 0) {
@@ -292,6 +295,7 @@ export function useTotySync({
                 ? mergeTotyBallotsIntoState(ballots, pendingBallots)
                 : ballots,
             totyConfigs: configs,
+            totyPlayerCards: playerCards,
           }));
           setTotyLastSyncAt(new Date().toISOString());
           setTotyRealtimeActive(true);
@@ -303,6 +307,15 @@ export function useTotySync({
         });
     } else {
       setTotyRealtimeActive(true);
+      fetchTotyPlayerCards()
+        .then((playerCards) => {
+          if (cancelled) return;
+          setState((prev) => ({
+            ...prev,
+            totyPlayerCards: playerCards,
+          }));
+        })
+        .catch(() => undefined);
     }
 
     if (!adminFullPlayersLoadedRef.current) {
@@ -551,6 +564,49 @@ export function useTotySync({
     }
   };
 
+  const handleUploadTotyPlayerCard = async (
+    playerId: string,
+    imageDataUrl: string
+  ): Promise<string> => {
+    if (!isAdminOrModerator(currentUser)) {
+      throw new Error('Solo administración puede subir cartas personalizadas TOTY.');
+    }
+    try {
+      const imageUrl = await uploadTotyPlayerCard(playerId, imageDataUrl);
+      setState((prev) => ({
+        ...prev,
+        totyPlayerCards: {
+          ...(prev.totyPlayerCards ?? {}),
+          [playerId]: imageUrl,
+        },
+      }));
+      return imageUrl;
+    } catch (err) {
+      reportCloudError('Error subiendo carta personalizada TOTY del jugador', err);
+      throw err;
+    }
+  };
+
+  const handleDeleteTotyPlayerCard = async (playerId: string): Promise<void> => {
+    if (!isAdminOrModerator(currentUser)) {
+      throw new Error('Solo administración puede quitar cartas personalizadas TOTY.');
+    }
+    try {
+      await deleteTotyPlayerCard(playerId);
+      setState((prev) => {
+        const nextCards = { ...(prev.totyPlayerCards ?? {}) };
+        delete nextCards[playerId];
+        return {
+          ...prev,
+          totyPlayerCards: nextCards,
+        };
+      });
+    } catch (err) {
+      reportCloudError('Error eliminando carta personalizada TOTY del jugador', err);
+      throw err;
+    }
+  };
+
   const handleSubmitTotyBallot = async (
     disciplineIdOrBatch: DisciplineId | TotyBallotSubmissionInput[],
     selections?: Record<string, string>
@@ -695,6 +751,8 @@ export function useTotySync({
     handleSaveTotyDeadline,
     handleSaveTotyRevealAt,
     handleSaveTotyRevealConfig,
+    handleUploadTotyPlayerCard,
+    handleDeleteTotyPlayerCard,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   };

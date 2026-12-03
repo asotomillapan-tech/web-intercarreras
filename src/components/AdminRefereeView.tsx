@@ -171,6 +171,8 @@ interface AdminRefereeViewProps {
   onSaveTotyDeadline?: (deadlineIso: string | null) => Promise<void>;
   onSaveTotyRevealAt?: (revealIso: string | null) => Promise<void>;
   onSaveTotyRevealConfig?: (config: TotyRevealConfig) => Promise<void>;
+  onUploadTotyPlayerCard?: (playerId: string, imageDataUrl: string) => Promise<string>;
+  onDeleteTotyPlayerCard?: (playerId: string) => Promise<void>;
   onOpenTotyReveal?: () => void;
   onMigrateTotyFromFirestore?: () => Promise<{
     migratedBallots: number;
@@ -351,6 +353,8 @@ export function AdminRefereeView({
   onSaveTotyDeadline,
   onSaveTotyRevealAt,
   onSaveTotyRevealConfig,
+  onUploadTotyPlayerCard,
+  onDeleteTotyPlayerCard,
   onOpenTotyReveal,
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
@@ -1724,6 +1728,8 @@ export function AdminRefereeView({
             onSaveTotyDeadline={onSaveTotyDeadline}
             onSaveTotyRevealAt={onSaveTotyRevealAt}
             onSaveTotyRevealConfig={onSaveTotyRevealConfig}
+            onUploadTotyPlayerCard={onUploadTotyPlayerCard}
+            onDeleteTotyPlayerCard={onDeleteTotyPlayerCard}
             onOpenTotyReveal={onOpenTotyReveal}
             onMigrateTotyFromFirestore={onMigrateTotyFromFirestore}
             onImportLocalTotyBackup={onImportLocalTotyBackup}

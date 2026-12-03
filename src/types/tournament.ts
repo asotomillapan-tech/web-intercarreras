@@ -631,6 +631,8 @@ export interface TournamentState {
   totyRevealAt?: string;
   /** Admin-editable configuration for the interactive /toty reveal experience and intro blank cards. */
   totyRevealConfig?: TotyRevealConfig;
+  /** Per-player custom TOTY card artwork URLs (playerId -> cached binary proxy URL). */
+  totyPlayerCards?: Record<string, string>;
   photos: PhotoEntry[];
   news: NewsArticle[];
   leyendasLeaderboard: LeyendasLeaderboardEntry[];
