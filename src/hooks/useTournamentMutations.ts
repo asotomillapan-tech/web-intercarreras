@@ -269,35 +269,62 @@ export function useTournamentMutations({
     );
   };
 
-  const handleAdminAddTeam = (team: Team) => {
-    if (!currentUser || !isAdminOrModerator(currentUser)) return;
+  const handleAdminAddTeam = async (team: Team): Promise<void> => {
+    if (!currentUser || !isAdminOrModerator(currentUser)) {
+      throw new Error('No tienes permisos de administración para crear equipos.');
+    }
     const enriched: Team = { ...team, createdByUid: currentUser.uid };
-    setState((prev) => ({
-      ...prev,
-      teams: [...prev.teams, enriched],
-    }));
-    queueMasterSyncForDiscipline(enriched.disciplineId);
-    void saveFirestoreTeam(enriched, currentUser.uid, true, currentUser.role).catch((err) =>
-      reportCloudError('Error agregando equipo en la base de datos', err)
-    );
+    try {
+      const saved = await saveFirestoreTeam(enriched, currentUser.uid, true, currentUser.role);
+      const canonicalTeam: Team = {
+        ...enriched,
+        escudo: saved.escudo || undefined,
+      };
+      setState((prev) => {
+        const next = {
+          ...prev,
+          teams: [...prev.teams, canonicalTeam],
+        };
+        saveCachedPublicTournamentState(next);
+        return next;
+      });
+      queueMasterSyncForDiscipline(canonicalTeam.disciplineId);
+    } catch (err) {
+      reportCloudError('Error agregando equipo en la base de datos', err);
+      throw err;
+    }
   };
 
-  const handleUpdateTeam = (team: Team) => {
-    if (!currentUser) return;
+  const handleUpdateTeam = async (team: Team): Promise<void> => {
+    if (!currentUser) {
+      throw new Error('Debes iniciar sesión para actualizar un equipo.');
+    }
     const isStaff = isAdminOrModerator(currentUser);
     const isAuthorizedDelegado =
       currentUser.role === 'delegado' &&
       (currentUser.delegatedTeamId === team.id || team.createdByUid === currentUser.uid);
-    if (!isStaff && !isAuthorizedDelegado) return;
+    if (!isStaff && !isAuthorizedDelegado) {
+      throw new Error('No tienes permisos para editar este equipo.');
+    }
 
-    setState((prev) => ({
-      ...prev,
-      teams: prev.teams.map((t) => (t.id === team.id ? { ...t, ...team } : t)),
-    }));
-    queueMasterSyncForDiscipline(team.disciplineId);
-    void saveFirestoreTeam(team, currentUser.uid, false, currentUser.role).catch((err) =>
-      reportCloudError('Error actualizando equipo en la base de datos', err)
-    );
+    try {
+      const saved = await saveFirestoreTeam(team, currentUser.uid, false, currentUser.role);
+      const canonicalEscudo = saved.escudo || undefined;
+      setState((prev) => {
+        const next = {
+          ...prev,
+          teams: prev.teams.map((t) =>
+            t.id === team.id ? { ...t, ...team, escudo: canonicalEscudo } : t
+          ),
+        };
+        saveCachedPublicTournamentState(next);
+        return next;
+      });
+      queueMasterSyncForDiscipline(team.disciplineId);
+    } catch (err) {
+      reportCloudError('Error actualizando equipo en la base de datos', err);
+      throw err;
+    }
   };
 
   const handleBulkUpdateTeams = async (

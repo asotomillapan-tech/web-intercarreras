@@ -25,7 +25,7 @@ interface RegistrationViewProps {
   state: TournamentState;
   currentUser: AppUserProfile | null;
   onRegisterTeam: (team: Team, roster: Player[]) => void;
-  onUpdateTeam: (team: Team) => void;
+  onUpdateTeam: (team: Team) => Promise<void> | void;
   onUpdatePlayer: (updated: Player) => void;
   onAddPlayerToTeam: (player: Player) => void;
   onOpenSheetsSync: () => void;
@@ -101,6 +101,7 @@ export function RegistrationView({
   ]);
   const [errors, setErrors] = useState<string[]>([]);
   const [successInfo, setSuccessInfo] = useState<{ teamName: string; count: number } | null>(null);
+  const [savingIdentity, setSavingIdentity] = useState(false);
 
   const canManage = canManageRegistrationsAndTransfers(currentUser);
   const managedTeams = useMemo(() => {
@@ -364,9 +365,9 @@ export function RegistrationView({
     setRoster([createEmptyPlayer(selectedCareerObj.carrera, selectedCareerObj.facultad, 0)]);
   };
 
-  const handleSaveTeamIdentity = (e: FormEvent) => {
+  const handleSaveTeamIdentity = async (e: FormEvent) => {
     e.preventDefault();
-    if (!effectiveManagedTeam) return;
+    if (!effectiveManagedTeam || savingIdentity) return;
     const trimmedYear = editTeamAnio.trim();
     const parsedYear = trimmedYear ? Number(trimmedYear) : undefined;
     if (
@@ -383,10 +384,23 @@ export function RegistrationView({
       anioFundacion: parsedYear,
       logrosAnteriores: editTeamLogros.trim().slice(0, 160),
     };
-    onUpdateTeam(updatedTeam);
+    setSavingIdentity(true);
     setRosterErrors([]);
-    setRosterMsg(`Identidad y escudo de ${effectiveManagedTeam.nombre} actualizados correctamente.`);
-    setShowIdentityEditor(false);
+    try {
+      await onUpdateTeam(updatedTeam);
+      setRosterMsg(
+        `Identidad y escudo de ${effectiveManagedTeam.nombre} guardados en la nube y visibles para todos.`
+      );
+      setShowIdentityEditor(false);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar el escudo en el servidor. Intenta nuevamente.';
+      setRosterErrors([msg]);
+    } finally {
+      setSavingIdentity(false);
+    }
   };
 
   const handleSaveEditedMember = (e: FormEvent) => {
@@ -794,9 +808,10 @@ export function RegistrationView({
                     <div className="flex justify-end">
                       <button
                         type="submit"
-                        className="px-6 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+                        disabled={savingIdentity}
+                        className="px-6 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 disabled:opacity-50 text-xs font-medium transition-colors cursor-pointer"
                       >
-                        Guardar identidad
+                        {savingIdentity ? 'Guardando en la nube...' : 'Guardar identidad'}
                       </button>
                     </div>
                   </form>

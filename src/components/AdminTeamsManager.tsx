@@ -22,8 +22,8 @@ import { TeamCrest } from './TeamCrest';
 
 interface AdminTeamsManagerProps {
   state: TournamentState;
-  onAddTeam: (team: Team) => void;
-  onUpdateTeam: (team: Team) => void;
+  onAddTeam: (team: Team) => Promise<void> | void;
+  onUpdateTeam: (team: Team) => Promise<void> | void;
   onDeleteTeam: (team: Team) => void;
   onBulkUpdateTeams?: (
     updates: Array<{ team: Team; clearAnioFundacion?: boolean }>
@@ -107,6 +107,7 @@ export function AdminTeamsManager({
   const [siglaTouched, setSiglaTouched] = useState(false);
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [savingTeam, setSavingTeam] = useState(false);
   const [pendingDeleteTeam, setPendingDeleteTeam] = useState<Team | null>(null);
 
   // Bulk management state
@@ -311,9 +312,9 @@ export function AdminTeamsManager({
     setMode('edit');
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draft) return;
+    if (!draft || savingTeam) return;
 
     const errs: string[] = [];
     const trimmedName = draft.nombre.trim();
@@ -379,19 +380,32 @@ export function AdminTeamsManager({
         : '',
     };
 
-    if (mode === 'create') {
-      onAddTeam(teamRecord);
-      setStatusMsg(
-        `Equipo "${teamRecord.nombre}" (${teamRecord.sigla}) agregado a ${DISCIPLINE_MAP[teamRecord.disciplineId].nombreCorto}.`
-      );
-    } else {
-      onUpdateTeam(teamRecord);
-      setStatusMsg(`Equipo "${teamRecord.nombre}" actualizado correctamente.`);
-    }
-
-    setMode('none');
-    setDraft(null);
+    setSavingTeam(true);
     setFormErrors([]);
+    try {
+      if (mode === 'create') {
+        await onAddTeam(teamRecord);
+        setStatusMsg(
+          `Equipo "${teamRecord.nombre}" (${teamRecord.sigla}) guardado en la nube y visible para todos.`
+        );
+      } else {
+        await onUpdateTeam(teamRecord);
+        setStatusMsg(
+          `Equipo "${teamRecord.nombre}" actualizado en el servidor y visible para todos.`
+        );
+      }
+      setMode('none');
+      setDraft(null);
+      setFormErrors([]);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar el equipo en el servidor. Intenta nuevamente.';
+      setFormErrors([msg]);
+    } finally {
+      setSavingTeam(false);
+    }
   };
 
   const confirmDeleteTeam = () => {
@@ -688,9 +702,14 @@ export function AdminTeamsManager({
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-full bg-[#707ef9] hover:bg-[#5c6bf0] text-xs font-medium text-white transition-colors cursor-pointer"
+              disabled={savingTeam}
+              className="px-6 py-2.5 rounded-full bg-[#707ef9] hover:bg-[#5c6bf0] disabled:opacity-50 text-xs font-medium text-white transition-colors cursor-pointer"
             >
-              {mode === 'create' ? 'Registrar equipo' : 'Guardar cambios'}
+              {savingTeam
+                ? 'Guardando en la nube...'
+                : mode === 'create'
+                ? 'Registrar equipo'
+                : 'Guardar cambios'}
             </button>
           </div>
         </form>

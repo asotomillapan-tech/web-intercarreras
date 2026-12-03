@@ -16,6 +16,7 @@ import {
   isRefereeOrChiefRole,
   validateRoleChange,
 } from '../domain/rbacEngine';
+import { validateUserDeletion } from '../domain/multiAccountEngine';
 import { mergeLazyPlayersPreservingPii } from '../domain/readOptimizationEngine';
 import {
   initGoogleAuth,
@@ -23,6 +24,8 @@ import {
   signOutGoogle,
 } from '../services/firebaseAuth';
 import {
+  adminBulkDeleteFirestoreUsers,
+  adminDeleteFirestoreUser,
   adminUpdateFirestoreUserRole,
   ensureAllConfigsInFirestore,
   fetchPlayerById,
@@ -451,6 +454,66 @@ export function useTournamentAuth({
     });
   };
 
+  const handleAdminDeleteUser = async (targetUid: string, purgeVotes: boolean = true) => {
+    const targetUser = state.users.find((u) => u.uid === targetUid);
+    if (!targetUser || !currentUser) {
+      throw new Error('Usuario no encontrado.');
+    }
+    const check = validateUserDeletion(currentUser, targetUser);
+    if (!check.allowed) {
+      throw new Error(check.error || 'No autorizado para eliminar este usuario.');
+    }
+
+    await adminDeleteFirestoreUser({ targetUid, purgeVotes });
+
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.filter((u) => u.uid !== targetUid),
+      refereeRoster: (prev.refereeRoster ?? []).filter((r) => r.uid !== targetUid),
+      ...(purgeVotes
+        ? {
+            totyBallots: prev.totyBallots.filter((b) => b.voterUid !== targetUid),
+            mvpVotes: prev.mvpVotes.filter((v) => v.voterUid !== targetUid),
+            championshipMvpVotes: prev.championshipMvpVotes.filter((v) => v.voterUid !== targetUid),
+            positionAwardVotes: prev.positionAwardVotes.filter((v) => v.voterUid !== targetUid),
+          }
+        : {}),
+    }));
+  };
+
+  const handleAdminBulkDeleteUsers = async (
+    uids: string[],
+    purgeVotes: boolean = true
+  ): Promise<{ deletedUids: string[]; skippedUids: string[] }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      throw new Error('Solo un Administrador general puede eliminar cuentas.');
+    }
+    const res = await adminBulkDeleteFirestoreUsers({ uids, purgeVotes });
+    const deletedSet = new Set(res.deletedUids);
+
+    if (deletedSet.size > 0) {
+      setState((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => !deletedSet.has(u.uid)),
+        refereeRoster: (prev.refereeRoster ?? []).filter((r) => !deletedSet.has(r.uid)),
+        ...(purgeVotes
+          ? {
+              totyBallots: prev.totyBallots.filter((b) => !deletedSet.has(b.voterUid)),
+              mvpVotes: prev.mvpVotes.filter((v) => !deletedSet.has(v.voterUid)),
+              championshipMvpVotes: prev.championshipMvpVotes.filter(
+                (v) => !deletedSet.has(v.voterUid)
+              ),
+              positionAwardVotes: prev.positionAwardVotes.filter(
+                (v) => !deletedSet.has(v.voterUid)
+              ),
+            }
+          : {}),
+      }));
+    }
+
+    return { deletedUids: res.deletedUids, skippedUids: res.skippedUids };
+  };
+
   return {
     currentUserUid,
     currentUser,
@@ -465,5 +528,7 @@ export function useTournamentAuth({
     handleToggleNotifications,
     handleUpdateUserProfile,
     handleAdminChangeUserRole,
+    handleAdminDeleteUser,
+    handleAdminBulkDeleteUsers,
   };
 }

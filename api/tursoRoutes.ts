@@ -35,6 +35,16 @@ import {
   parseVotingSectionsPayload,
   type VotingSectionKey,
 } from '../src/domain/votingConfig.ts';
+import {
+  validateUserDeletion,
+  type UserActivitySummary,
+} from '../src/domain/multiAccountEngine.ts';
+import {
+  computeCrestContentHash,
+  parseCrestDataUrl,
+  resolveTeamEscudoOnSave,
+  toPublicTeamCrestUrl,
+} from '../src/domain/crestUrlEngine.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -352,12 +362,19 @@ export function createTursoRouter({
       const teams: Team[] = teamsRs.rows
         .map((row) => safeParseJson<Team | null>(row.data_json, null))
         .filter((t): t is Team => Boolean(t))
-        .map(stripTeamPrivateFields);
+        .map((t) => {
+          const pub = stripTeamPrivateFields(t);
+          return {
+            ...pub,
+            escudo: toPublicTeamCrestUrl(pub.id, pub.escudo),
+          };
+        });
 
       const matches: Match[] = matchesRs.rows
         .map((row) => safeParseJson<Match | null>(row.data_json, null))
         .filter((m): m is Match => Boolean(m));
 
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         settings,
         configs: Object.keys(configs).length > 0 ? configs : undefined,
@@ -367,6 +384,71 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] GET /core failed:', err);
       res.status(500).json({ error: 'No se pudieron cargar los datos principales del torneo.' });
+    }
+  });
+
+  // Dedicated public cached binary endpoint for team crests (escudos)
+  router.get('/teams/:teamId/crest', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    const teamId = String(req.params.teamId || '').trim();
+    if (!isValidEntityId(teamId)) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const rs = await client.execute({
+        sql: 'SELECT data_json FROM teams WHERE id = ? LIMIT 1',
+        args: [teamId],
+      });
+      if (rs.rows.length === 0) {
+        res.status(404).end();
+        return;
+      }
+      const team = safeParseJson<Team | null>(rs.rows[0].data_json, null);
+      const rawEscudo = typeof team?.escudo === 'string' ? team.escudo.trim() : '';
+      if (!rawEscudo) {
+        res.status(404).end();
+        return;
+      }
+
+      if (/^https?:\/\//i.test(rawEscudo)) {
+        res.redirect(302, rawEscudo);
+        return;
+      }
+
+      const parsed = parseCrestDataUrl(rawEscudo);
+      if (!parsed) {
+        res.status(404).end();
+        return;
+      }
+
+      const etag = `"crest-${computeCrestContentHash(rawEscudo)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', parsed.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('ETag', etag);
+      if (parsed.mimeType === 'image/svg+xml') {
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        );
+      }
+      const hasVersionTag = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+      res.setHeader(
+        'Cache-Control',
+        hasVersionTag
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=300, stale-while-revalidate=86400'
+      );
+      res.send(Buffer.from(parsed.bytes));
+    } catch (err) {
+      console.error('[Turso] GET /teams/:teamId/crest failed:', err);
+      res.status(500).end();
     }
   });
 
@@ -1230,6 +1312,212 @@ export function createTursoRouter({
     }
   });
 
+  router.get('/users/activity', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administración puede consultar la actividad de usuarios.' });
+        return;
+      }
+
+      const [totyRs, mvpRs, champRs, posRs] = await client.batch(
+        [
+          { sql: 'SELECT voter_uid, COUNT(*) AS cnt FROM toty_ballots GROUP BY voter_uid', args: [] },
+          { sql: 'SELECT voter_uid, COUNT(*) AS cnt FROM mvp_votes GROUP BY voter_uid', args: [] },
+          { sql: 'SELECT voter_uid, COUNT(*) AS cnt FROM championship_mvp_votes GROUP BY voter_uid', args: [] },
+          { sql: 'SELECT voter_uid, COUNT(*) AS cnt FROM position_award_votes GROUP BY voter_uid', args: [] },
+        ],
+        'read'
+      );
+
+      const activityByUid: Record<string, UserActivitySummary> = {};
+      const ensureEntry = (uid: string): UserActivitySummary => {
+        if (!activityByUid[uid]) {
+          activityByUid[uid] = {
+            totyBallots: 0,
+            mvpVotes: 0,
+            championshipMvpVotes: 0,
+            positionAwardVotes: 0,
+            totalVotes: 0,
+          };
+        }
+        return activityByUid[uid];
+      };
+
+      const mergeRows = (
+        rows: Array<Record<string, unknown>>,
+        field: keyof Omit<UserActivitySummary, 'totalVotes'>
+      ) => {
+        for (const row of rows) {
+          const uid = String(row.voter_uid || '').trim();
+          const cnt = Number(row.cnt || 0);
+          if (!uid || !Number.isFinite(cnt) || cnt <= 0) continue;
+          const entry = ensureEntry(uid);
+          entry[field] = Math.trunc(cnt);
+          entry.totalVotes =
+            entry.totyBallots +
+            entry.mvpVotes +
+            entry.championshipMvpVotes +
+            entry.positionAwardVotes;
+        }
+      };
+
+      mergeRows(totyRs.rows as unknown as Array<Record<string, unknown>>, 'totyBallots');
+      mergeRows(mvpRs.rows as unknown as Array<Record<string, unknown>>, 'mvpVotes');
+      mergeRows(champRs.rows as unknown as Array<Record<string, unknown>>, 'championshipMvpVotes');
+      mergeRows(posRs.rows as unknown as Array<Record<string, unknown>>, 'positionAwardVotes');
+
+      res.json({ activityByUid });
+    } catch (err) {
+      console.error('[Turso] GET /users/activity failed:', err);
+      res.status(500).json({ error: 'No se pudo consultar la actividad de votación por usuario.' });
+    }
+  });
+
+  router.delete('/users/:uid', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!isValidEntityId(targetUid)) {
+      res.status(400).json({ error: 'UID de usuario inválido.' });
+      return;
+    }
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || actor.role !== 'admin') {
+        res.status(403).json({ error: 'Solo un Administrador general puede eliminar usuarios.' });
+        return;
+      }
+      const existing = await fetchUserProfile(client, targetUid);
+      if (!existing) {
+        res.status(404).json({ error: 'Usuario no encontrado.' });
+        return;
+      }
+      const check = validateUserDeletion(actor, existing);
+      if (!check.allowed) {
+        res.status(403).json({ error: check.error || 'No se puede eliminar este usuario.' });
+        return;
+      }
+
+      const purgeVotes =
+        req.body?.purgeVotes !== false &&
+        req.query.purgeVotes !== '0' &&
+        req.query.purgeVotes !== 'false';
+
+      const stmts: Array<{ sql: string; args: InValue[] }> = [
+        { sql: 'DELETE FROM users WHERE uid = ?', args: [targetUid] },
+      ];
+      if (purgeVotes) {
+        stmts.push(
+          { sql: 'DELETE FROM toty_ballots WHERE voter_uid = ?', args: [targetUid] },
+          { sql: 'DELETE FROM mvp_votes WHERE voter_uid = ?', args: [targetUid] },
+          { sql: 'DELETE FROM championship_mvp_votes WHERE voter_uid = ?', args: [targetUid] },
+          { sql: 'DELETE FROM position_award_votes WHERE voter_uid = ?', args: [targetUid] }
+        );
+      }
+
+      await client.batch(stmts, 'write');
+      res.json({ ok: true, deletedUid: targetUid, purgedVotes: purgeVotes });
+    } catch (err) {
+      console.error('[Turso] DELETE /users/:uid failed:', err);
+      res.status(500).json({ error: 'No se pudo eliminar el usuario.' });
+    }
+  });
+
+  router.post('/users/bulk-delete', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || actor.role !== 'admin') {
+        res.status(403).json({ error: 'Solo un Administrador general puede limpiar cuentas.' });
+        return;
+      }
+      const rawUids = Array.isArray(req.body?.uids) ? (req.body.uids as unknown[]) : [];
+      const uniqueUids = Array.from(
+        new Set(
+          rawUids
+            .filter((u): u is string => typeof u === 'string')
+            .map((u) => u.trim())
+            .filter(isValidEntityId)
+        )
+      ).slice(0, 100);
+
+      if (uniqueUids.length === 0) {
+        res.status(400).json({ error: 'Debes seleccionar al menos una cuenta válida para eliminar.' });
+        return;
+      }
+
+      const purgeVotes = req.body?.purgeVotes !== false;
+      const placeholders = uniqueUids.map(() => '?').join(', ');
+      const existingRs = await client.execute({
+        sql: `SELECT uid, data_json FROM users WHERE uid IN (${placeholders})`,
+        args: uniqueUids,
+      });
+
+      const foundByUid = new Map<string, AppUserProfile>();
+      for (const row of existingRs.rows) {
+        const parsed = safeParseJson<AppUserProfile | null>(row.data_json, null);
+        if (parsed?.uid) foundByUid.set(parsed.uid, parsed);
+      }
+
+      const deletedUids: string[] = [];
+      const skippedUids: string[] = [];
+
+      for (const uid of uniqueUids) {
+        const target = foundByUid.get(uid);
+        if (!target) {
+          skippedUids.push(uid);
+          continue;
+        }
+        const check = validateUserDeletion(actor, target);
+        if (!check.allowed) {
+          skippedUids.push(uid);
+          continue;
+        }
+        deletedUids.push(uid);
+      }
+
+      if (deletedUids.length === 0) {
+        res.status(400).json({
+          error: 'Ninguna de las cuentas seleccionadas pudo eliminarse (cuentas protegidas o inexistentes).',
+          deletedUids: [],
+          skippedUids,
+        });
+        return;
+      }
+
+      const stmts: Array<{ sql: string; args: InValue[] }> = [];
+      for (const uid of deletedUids) {
+        stmts.push({ sql: 'DELETE FROM users WHERE uid = ?', args: [uid] });
+        if (purgeVotes) {
+          stmts.push(
+            { sql: 'DELETE FROM toty_ballots WHERE voter_uid = ?', args: [uid] },
+            { sql: 'DELETE FROM mvp_votes WHERE voter_uid = ?', args: [uid] },
+            { sql: 'DELETE FROM championship_mvp_votes WHERE voter_uid = ?', args: [uid] },
+            { sql: 'DELETE FROM position_award_votes WHERE voter_uid = ?', args: [uid] }
+          );
+        }
+      }
+
+      for (let i = 0; i < stmts.length; i += 60) {
+        await client.batch(stmts.slice(i, i + 60), 'write');
+      }
+
+      res.json({
+        ok: true,
+        deletedUids,
+        skippedUids,
+        purgedVotes: purgeVotes,
+      });
+    } catch (err) {
+      console.error('[Turso] POST /users/bulk-delete failed:', err);
+      res.status(500).json({ error: 'No se pudo completar la limpieza de cuentas.' });
+    }
+  });
+
   // -------------------------------------------------------------------------
   // 5. Settings & Discipline Configs (Admin/Moderator)
   // -------------------------------------------------------------------------
@@ -1378,40 +1666,66 @@ export function createTursoRouter({
         res.status(401).json({ error: 'Autenticación requerida.' });
         return;
       }
+
+      const existingTeamRs = await client.execute({
+        sql: 'SELECT data_json, created_by_uid FROM teams WHERE id = ? LIMIT 1',
+        args: [teamId],
+      });
+      const existingTeam =
+        existingTeamRs.rows.length > 0
+          ? safeParseJson<Team | null>(existingTeamRs.rows[0].data_json, null)
+          : null;
+      const existingCreatedByUid =
+        existingTeamRs.rows.length > 0
+          ? String(existingTeamRs.rows[0].created_by_uid || existingTeam?.createdByUid || '')
+          : '';
+
       let allowed = isAdminOrModeratorRole(actor.role);
-      if (!allowed && actor.role === 'delegado' && actor.delegatedTeamId === teamId) {
+      if (
+        !allowed &&
+        actor.role === 'delegado' &&
+        (actor.delegatedTeamId === teamId ||
+          (existingCreatedByUid !== '' && existingCreatedByUid === actor.uid))
+      ) {
         allowed = true;
       }
-      if (!allowed && isNew) {
-        const existingTeamRs = await client.execute({
-          sql: 'SELECT id FROM teams WHERE id = ? LIMIT 1',
-          args: [teamId],
+      if (!allowed && isNew && existingTeamRs.rows.length === 0) {
+        const cfgRs = await client.execute({
+          sql: 'SELECT data_json FROM configs WHERE discipline_id = ? LIMIT 1',
+          args: [team.disciplineId],
         });
-        if (existingTeamRs.rows.length === 0) {
-          const cfgRs = await client.execute({
-            sql: 'SELECT data_json FROM configs WHERE discipline_id = ? LIMIT 1',
-            args: [team.disciplineId],
-          });
-          const cfg =
-            cfgRs.rows.length > 0
-              ? safeParseJson<DisciplineFormatConfig | null>(cfgRs.rows[0].data_json, null)
-              : null;
-          if (cfg?.inscripcionesAbiertas) allowed = true;
-        }
+        const cfg =
+          cfgRs.rows.length > 0
+            ? safeParseJson<DisciplineFormatConfig | null>(cfgRs.rows[0].data_json, null)
+            : null;
+        if (cfg?.inscripcionesAbiertas) allowed = true;
       }
       if (!allowed) {
         res.status(403).json({ error: 'No tienes permisos para crear o editar este equipo.' });
         return;
       }
 
+      const escudoResolution = resolveTeamEscudoOnSave(team.escudo, existingTeam?.escudo, {
+        allowClear: true,
+      });
+      if (!escudoResolution.ok) {
+        res.status(400).json({ error: escudoResolution.error });
+        return;
+      }
+
       const now = new Date().toISOString();
       const sanitizedTeam: Team = {
+        ...existingTeam,
         ...team,
         id: teamId,
         nombre: String(team.nombre || '').trim().slice(0, 120),
         sigla: String(team.sigla || '').trim().toUpperCase().slice(0, 8),
-        createdByUid: team.createdByUid || actor.uid,
+        escudo: escudoResolution.escudo,
+        createdByUid: existingCreatedByUid || team.createdByUid || actor.uid,
       };
+      if (sanitizedTeam.escudo === undefined) {
+        delete sanitizedTeam.escudo;
+      }
 
       await client.execute({
         sql: `INSERT INTO teams (id, discipline_id, nombre, data_json, created_by_uid, updated_at)
@@ -1430,7 +1744,10 @@ export function createTursoRouter({
           now,
         ],
       });
-      res.json({ ok: true });
+      res.json({
+        ok: true,
+        escudo: toPublicTeamCrestUrl(sanitizedTeam.id, sanitizedTeam.escudo) ?? null,
+      });
     } catch (err) {
       console.error('[Turso] PUT /teams/:teamId failed:', err);
       res.status(500).json({ error: 'No se pudo guardar el equipo.' });
@@ -1456,6 +1773,26 @@ export function createTursoRouter({
         return;
       }
 
+      const validIds = Array.from(
+        new Set(
+          incomingTeams
+            .map((t) => String(t?.id || '').trim())
+            .filter((id) => isValidEntityId(id))
+        )
+      );
+      const existingById = new Map<string, Team>();
+      if (validIds.length > 0) {
+        const placeholders = validIds.map(() => '?').join(', ');
+        const existingRs = await client.execute({
+          sql: `SELECT id, data_json FROM teams WHERE id IN (${placeholders})`,
+          args: validIds,
+        });
+        for (const row of existingRs.rows) {
+          const parsed = safeParseJson<Team | null>(row.data_json, null);
+          if (parsed?.id) existingById.set(parsed.id, parsed);
+        }
+      }
+
       const now = new Date().toISOString();
       const stmts: Array<{ sql: string; args: InValue[] }> = [];
       let skippedCount = 0;
@@ -1466,13 +1803,24 @@ export function createTursoRouter({
           skippedCount++;
           continue;
         }
+        const existingTeam = existingById.get(teamId);
+        const escudoRes = resolveTeamEscudoOnSave(team.escudo, existingTeam?.escudo, {
+          allowClear: false,
+        });
+        const resolvedEscudo = escudoRes.ok ? escudoRes.escudo : existingTeam?.escudo;
+
         const sanitizedTeam: Team = {
+          ...existingTeam,
           ...team,
           id: teamId,
           nombre: String(team.nombre || '').trim().slice(0, 120),
           sigla: String(team.sigla || '').trim().toUpperCase().slice(0, 8),
-          createdByUid: team.createdByUid || actor.uid,
+          escudo: resolvedEscudo,
+          createdByUid: existingTeam?.createdByUid || team.createdByUid || actor.uid,
         };
+        if (sanitizedTeam.escudo === undefined) {
+          delete sanitizedTeam.escudo;
+        }
         stmts.push({
           sql: `INSERT INTO teams (id, discipline_id, nombre, data_json, created_by_uid, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -1520,34 +1868,58 @@ export function createTursoRouter({
         res.json({ updatedCount: 0 });
         return;
       }
-      const now = new Date().toISOString();
-      const stmts = teams
-        .filter((t) => isValidEntityId(t.id) && isValidDisciplineId(t.disciplineId))
-        .map((team) => {
-          const nextTeam: Team = {
-            ...team,
-            ...(clearLogros ? { logrosAnteriores: '' } : {}),
-            ...(clearAnioFundacion ? { anioFundacion: undefined } : {}),
-            ...(clubName !== undefined ? { clubName: clubName.trim().slice(0, 120) } : {}),
-          };
-          return {
-            sql: `INSERT INTO teams (id, discipline_id, nombre, data_json, created_by_uid, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?)
-                  ON CONFLICT(id) DO UPDATE SET
-                    discipline_id = excluded.discipline_id,
-                    nombre = excluded.nombre,
-                    data_json = excluded.data_json,
-                    updated_at = excluded.updated_at`,
-            args: [
-              nextTeam.id,
-              nextTeam.disciplineId,
-              nextTeam.nombre,
-              JSON.stringify(nextTeam),
-              nextTeam.createdByUid || actor.uid,
-              now,
-            ] as InValue[],
-          };
+
+      const validTeams = teams.filter((t) => isValidEntityId(t.id) && isValidDisciplineId(t.disciplineId));
+      const existingById = new Map<string, Team>();
+      if (validTeams.length > 0) {
+        const ids = Array.from(new Set(validTeams.map((t) => t.id)));
+        const placeholders = ids.map(() => '?').join(', ');
+        const existingRs = await client.execute({
+          sql: `SELECT id, data_json FROM teams WHERE id IN (${placeholders})`,
+          args: ids,
         });
+        for (const row of existingRs.rows) {
+          const parsed = safeParseJson<Team | null>(row.data_json, null);
+          if (parsed?.id) existingById.set(parsed.id, parsed);
+        }
+      }
+
+      const now = new Date().toISOString();
+      const stmts = validTeams.map((team) => {
+        const existingTeam = existingById.get(team.id);
+        const escudoRes = resolveTeamEscudoOnSave(team.escudo, existingTeam?.escudo, {
+          allowClear: false,
+        });
+        const resolvedEscudo = escudoRes.ok ? escudoRes.escudo : existingTeam?.escudo;
+        const nextTeam: Team = {
+          ...existingTeam,
+          ...team,
+          escudo: resolvedEscudo,
+          ...(clearLogros ? { logrosAnteriores: '' } : {}),
+          ...(clearAnioFundacion ? { anioFundacion: undefined } : {}),
+          ...(clubName !== undefined ? { clubName: clubName.trim().slice(0, 120) } : {}),
+        };
+        if (nextTeam.escudo === undefined) {
+          delete nextTeam.escudo;
+        }
+        return {
+          sql: `INSERT INTO teams (id, discipline_id, nombre, data_json, created_by_uid, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  discipline_id = excluded.discipline_id,
+                  nombre = excluded.nombre,
+                  data_json = excluded.data_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            nextTeam.id,
+            nextTeam.disciplineId,
+            nextTeam.nombre,
+            JSON.stringify(nextTeam),
+            existingTeam?.createdByUid || nextTeam.createdByUid || actor.uid,
+            now,
+          ] as InValue[],
+        };
+      });
       for (let i = 0; i < stmts.length; i += 80) {
         await client.batch(stmts.slice(i, i + 80), 'write');
       }

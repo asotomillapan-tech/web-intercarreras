@@ -152,6 +152,8 @@ function AppContent() {
     handleToggleNotifications,
     handleUpdateUserProfile,
     handleAdminChangeUserRole,
+    handleAdminDeleteUser,
+    handleAdminBulkDeleteUsers,
   } = useTournamentAuth({
     state,
     setState,
@@ -562,6 +564,8 @@ function AppContent() {
                     onApplySheetImports={handleApplySheetImports}
                     onMarkSynced={handleMarkSynced}
                     onAdminChangeUserRole={handleAdminChangeUserRole}
+                    onAdminDeleteUser={handleAdminDeleteUser}
+                    onAdminBulkDeleteUsers={handleAdminBulkDeleteUsers}
                     onSaveAwardNominees={handleSaveAwardNominees}
                     onSaveVotingSections={handleSaveVotingSections}
                     totyLastSyncAt={totyLastSyncAt}

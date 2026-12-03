@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import type { UserActivitySummary } from '../../domain/multiAccountEngine';
 import type { AppUserProfile, RefereeRosterEntry, UserRole } from '../../types/tournament';
 import { tursoRequest } from '../tursoApiClient';
 
@@ -58,6 +59,57 @@ export async function listFirestoreUsers(): Promise<AppUserProfile[]> {
     requiresAuth: true,
   });
   return res.users ?? [];
+}
+
+export async function fetchUsersActivitySummary(): Promise<Record<string, UserActivitySummary>> {
+  const res = await tursoRequest<{ activityByUid?: Record<string, UserActivitySummary> }>(
+    '/users/activity',
+    { requiresAuth: true }
+  );
+  return res.activityByUid ?? {};
+}
+
+export async function adminDeleteFirestoreUser(params: {
+  targetUid: string;
+  purgeVotes?: boolean;
+}): Promise<{ deletedUid: string; purgedVotes: boolean }> {
+  const purgeVotes = params.purgeVotes !== false;
+  const res = await tursoRequest<{ deletedUid?: string; purgedVotes?: boolean }>(
+    `/users/${encodeURIComponent(params.targetUid)}?purgeVotes=${purgeVotes ? '1' : '0'}`,
+    {
+      method: 'DELETE',
+      requiresAuth: true,
+      body: { purgeVotes },
+    }
+  );
+  return {
+    deletedUid: res.deletedUid ?? params.targetUid,
+    purgedVotes: res.purgedVotes ?? purgeVotes,
+  };
+}
+
+export async function adminBulkDeleteFirestoreUsers(params: {
+  uids: string[];
+  purgeVotes?: boolean;
+}): Promise<{ deletedUids: string[]; skippedUids: string[]; purgedVotes: boolean }> {
+  const purgeVotes = params.purgeVotes !== false;
+  const res = await tursoRequest<{
+    deletedUids?: string[];
+    skippedUids?: string[];
+    purgedVotes?: boolean;
+  }>('/users/bulk-delete', {
+    method: 'POST',
+    requiresAuth: true,
+    body: {
+      uids: params.uids,
+      purgeVotes,
+    },
+  });
+  return {
+    deletedUids: res.deletedUids ?? [],
+    skippedUids: res.skippedUids ?? [],
+    purgedVotes: res.purgedVotes ?? purgeVotes,
+  };
 }
 
 export async function listFirestoreRefereeRoster(): Promise<RefereeRosterEntry[]> {

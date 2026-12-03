@@ -1,7 +1,7 @@
 import type { Editorial2025Photos } from './googleDrive';
 import type { TournamentState } from '../types/tournament';
 
-const PUBLIC_STATE_CACHE_KEY = 'ufro_tournament_public_cache_v3';
+const PUBLIC_STATE_CACHE_KEY = 'ufro_tournament_public_cache_v4';
 const EDITORIAL_PHOTOS_CACHE_KEY = 'ufro_editorial_photos_cache_v1';
 
 // Stale-while-revalidate soft TTLs: cached state renders immediately on startup,

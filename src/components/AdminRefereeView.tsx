@@ -118,8 +118,8 @@ interface AdminRefereeViewProps {
   autoSyncState: AutoSyncStatusInfo;
   onUpdateMatch: (match: Match, scorerPlayerId?: string, statDelta?: PlayerStatDelta) => void;
   onAddMatch?: (match: Match) => void;
-  onAddTeam: (team: Team) => void;
-  onUpdateTeam: (team: Team) => void;
+  onAddTeam: (team: Team) => Promise<void> | void;
+  onUpdateTeam: (team: Team) => Promise<void> | void;
   onDeleteTeam: (team: Team) => void;
   onBulkUpdateTeams?: (
     updates: Array<{ team: Team; clearAnioFundacion?: boolean }>
@@ -156,6 +156,11 @@ interface AdminRefereeViewProps {
     delegatedTeamId?: string,
     linkedPlayerId?: string
   ) => Promise<void> | void;
+  onAdminDeleteUser: (targetUid: string, purgeVotes?: boolean) => Promise<void>;
+  onAdminBulkDeleteUsers: (
+    uids: string[],
+    purgeVotes?: boolean
+  ) => Promise<{ deletedUids: string[]; skippedUids: string[] }>;
   onSaveAwardNominees: (disciplineId: DisciplineId, nomineeIds: string[]) => Promise<void> | void;
   onSaveVotingSections: (config: VotingSectionsConfig) => Promise<void>;
   totyLastSyncAt: string | null;
@@ -332,6 +337,8 @@ export function AdminRefereeView({
   onApplySheetImports,
   onMarkSynced,
   onAdminChangeUserRole,
+  onAdminDeleteUser,
+  onAdminBulkDeleteUsers,
   onSaveAwardNominees,
   onSaveVotingSections,
   totyLastSyncAt,
@@ -1663,6 +1670,8 @@ export function AdminRefereeView({
             teams={state.teams}
             players={state.players}
             onAdminChangeUserRole={onAdminChangeUserRole}
+            onAdminDeleteUser={onAdminDeleteUser}
+            onAdminBulkDeleteUsers={onAdminBulkDeleteUsers}
             onRefreshUsers={onRefreshUsers}
           />
         )}

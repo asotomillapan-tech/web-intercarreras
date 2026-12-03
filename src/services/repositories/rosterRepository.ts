@@ -17,12 +17,16 @@ export async function saveFirestoreTeam(
   isNew: boolean,
   _actorRole?: UserRole,
   _upsertFromSync = false
-): Promise<void> {
-  await tursoRequest(`/teams/${encodeURIComponent(team.id)}`, {
-    method: 'PUT',
-    requiresAuth: true,
-    body: { team, isNew },
-  });
+): Promise<{ escudo?: string | null }> {
+  const res = await tursoRequest<{ ok?: boolean; escudo?: string | null }>(
+    `/teams/${encodeURIComponent(team.id)}`,
+    {
+      method: 'PUT',
+      requiresAuth: true,
+      body: { team, isNew },
+    }
+  );
+  return { escudo: res.escudo ?? null };
 }
 
 export async function bulkUpdateFirestoreTeams(params: {

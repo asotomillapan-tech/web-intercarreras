@@ -340,34 +340,40 @@ export function useTournamentCoreData({
       );
     };
 
-    if (
+    const hasFreshCachedCore =
       realtimeRetryNonce === 0 &&
       initialBoot.hasCachedSnapshot &&
       isCacheTimestampFresh(initialBoot.cachedAtMs, Date.now(), PUBLIC_CORE_CACHE_TTL_MS) &&
-      (initialBoot.state.players?.length ?? 0) > 0
-    ) {
+      (initialBoot.state.players?.length ?? 0) > 0;
+
+    if (hasFreshCachedCore) {
+      // Instant UI from local snapshot, while still revalidating lightweight /core in background
+      // so newly uploaded crests, match results, and settings appear immediately for every visitor.
       markAllCoreReady();
-      return;
     }
 
-    const timeoutId = window.setTimeout(() => {
-      setInitialSyncTimedOut(true);
-    }, 10_000);
+    const timeoutId = hasFreshCachedCore
+      ? null
+      : window.setTimeout(() => {
+          setInitialSyncTimedOut(true);
+        }, 10_000);
 
-    const publicPlayersPromise = fetchAllPublicPlayers()
-      .then((publicPlayers) => {
-        if (cancelled) return;
-        setState((prev) => ({
-          ...prev,
-          players: reconcileAuthoritativePlayersPreservingPii(prev.players, publicPlayers),
-        }));
-        setSyncHealthState((prev) => markSyncStreamHealthy(prev, 'players'));
-        lazyFetchedAtRef.current['playersPreview'] = Date.now();
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        reportCloudError('Cargando padrón público de jugadores', err, 'players');
-      });
+    const publicPlayersPromise = hasFreshCachedCore
+      ? Promise.resolve()
+      : fetchAllPublicPlayers()
+          .then((publicPlayers) => {
+            if (cancelled) return;
+            setState((prev) => ({
+              ...prev,
+              players: reconcileAuthoritativePlayersPreservingPii(prev.players, publicPlayers),
+            }));
+            setSyncHealthState((prev) => markSyncStreamHealthy(prev, 'players'));
+            lazyFetchedAtRef.current['playersPreview'] = Date.now();
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            reportCloudError('Cargando padrón público de jugadores', err, 'players');
+          });
 
     fetchCorePublicTournamentSnapshot()
       .then((core) => {
@@ -456,7 +462,7 @@ export function useTournamentCoreData({
             return next;
           });
 
-          if (failedKeys.size > 0) {
+          if (failedKeys.size > 0 && !hasFreshCachedCore) {
             setFailedCoreStreams(failedKeys);
             setInitialSyncErrorDetail(
               (prev) => prev ?? firstDetail ?? 'Error al sincronizar los datos principales.'
@@ -483,16 +489,18 @@ export function useTournamentCoreData({
           })
         );
 
-        setFailedCoreStreams(new Set(['settings', 'configs', 'teams', 'matches']));
-        setInitialSyncErrorDetail((prev) => prev ?? detail);
+        if (!hasFreshCachedCore) {
+          setFailedCoreStreams(new Set(['settings', 'configs', 'teams', 'matches']));
+          setInitialSyncErrorDetail((prev) => prev ?? detail);
+        }
       })
       .finally(() => {
-        window.clearTimeout(timeoutId);
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
       });
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timeoutId);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
   }, [
     realtimeRetryNonce,

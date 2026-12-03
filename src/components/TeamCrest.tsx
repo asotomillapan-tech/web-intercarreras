@@ -1,3 +1,5 @@
+import { isRenderableCrestSrc } from '../domain/crestUrlEngine';
+
 interface TeamCrestProps {
   escudo?: string;
   sigla: string;
@@ -26,7 +28,7 @@ export function TeamCrest({
   const dim = SIZE_CLASSES[size];
   const safeSigla = (sigla || nombre.slice(0, 3) || 'EQ').toUpperCase().slice(0, 4);
 
-  if (escudo && (escudo.startsWith('data:image/') || /^https?:\/\//i.test(escudo))) {
+  if (isRenderableCrestSrc(escudo)) {
     return (
       <div
         className={`${dim.box} shrink-0 flex items-center justify-center overflow-hidden ${className}`}
