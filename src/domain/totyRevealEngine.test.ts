@@ -6,10 +6,12 @@ import {
   buildTotyRevealCardApiUrl,
   buildTotyRevealLineupForDiscipline,
   canAccessTotyRevealPreview,
+  canViewTotyReveal,
   computeTeamTournamentAchievement,
   DEFAULT_TOTY_REVEAL_CONFIG,
   isTotyPlayerCardProxyUrl,
   isTotyRevealCardProxyUrl,
+  isTotyRevealPublic,
   normalizeTotyRevealConfig,
   parseTotyPlayerCardDataUrl,
   resolveTotyRevealConfigOnSave,
@@ -99,11 +101,52 @@ describe('totyRevealEngine', () => {
     assert.equal(canAccessTotyRevealPreview(makeUser('admin')), true);
   });
 
-  it('normalizes missing configs to default curated blank cards', () => {
+  it('grants /toty access to everyone when isPublic is true while restricting private mode to admins/moderators', () => {
+    assert.equal(isTotyRevealPublic(undefined), false);
+    assert.equal(isTotyRevealPublic({ isPublic: false }), false);
+    assert.equal(isTotyRevealPublic({ isPublic: true }), true);
+
+    // Private mode: strictly admin/moderator
+    assert.equal(canViewTotyReveal(null, { isPublic: false }), false);
+    assert.equal(canViewTotyReveal(makeUser('tradicional'), { isPublic: false }), false);
+    assert.equal(canViewTotyReveal(makeUser('admin'), { isPublic: false }), true);
+    assert.equal(canViewTotyReveal(makeUser('moderador'), { isPublic: false }), true);
+
+    // Public mode: everyone can view
+    assert.equal(canViewTotyReveal(null, { isPublic: true }), true);
+    assert.equal(canViewTotyReveal(makeUser('tradicional'), { isPublic: true }), true);
+    assert.equal(canViewTotyReveal(makeUser('admin'), { isPublic: true }), true);
+  });
+
+  it('normalizes missing configs to default curated blank cards and preserves isPublic on save', () => {
     const normalized = normalizeTotyRevealConfig(undefined);
+    assert.equal(normalized.isPublic, false);
     assert.equal(normalized.introEnabled, true);
     assert.equal(normalized.ctaLabel, 'REVELAR');
     assert.equal(normalized.blankCards.length, DEFAULT_TOTY_REVEAL_CONFIG.blankCards.length);
+
+    const published = resolveTotyRevealConfigOnSave(
+      { ...normalized, isPublic: true },
+      normalized
+    );
+    assert.equal(published.ok, true);
+    if (published.ok) {
+      assert.equal(published.config.isPublic, true);
+      // Saving blank cards without re-specifying isPublic preserves existing public state
+      const withoutFlag = resolveTotyRevealConfigOnSave(
+        {
+          introEnabled: true,
+          headline: 'Actualizado',
+          ctaLabel: 'REVELAR',
+          blankCards: published.config.blankCards,
+        },
+        published.config
+      );
+      assert.equal(withoutFlag.ok, true);
+      if (withoutFlag.ok) {
+        assert.equal(withoutFlag.config.isPublic, true);
+      }
+    }
   });
 
   it('rewrites inline data URIs to proxy URLs and preserves stored image when proxy URL is echoed back', () => {

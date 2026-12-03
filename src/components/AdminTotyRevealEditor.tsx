@@ -5,8 +5,10 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  Globe,
   ImagePlus,
   Loader2,
+  Lock,
   Plus,
   RotateCcw,
   Save,
@@ -21,6 +23,7 @@ import {
   DEFAULT_TOTY_REVEAL_BLANK_CARDS,
   DEFAULT_TOTY_REVEAL_CONFIG,
   isRenderableRevealCardImage,
+  isTotyRevealPublic,
   MAX_TOTY_PLAYER_CARD_DATA_URL_LENGTH,
   MAX_TOTY_REVEAL_BLANK_CARDS,
   MIN_TOTY_REVEAL_BLANK_CARDS,
@@ -168,11 +171,19 @@ export function AdminTotyRevealEditor({
   onDeletePlayerCard,
   onOpenTotyReveal,
 }: AdminTotyRevealEditorProps) {
+  const persistedConfig = useMemo(() => normalizeTotyRevealConfig(config), [config]);
+  const revealIsPublic = isTotyRevealPublic(persistedConfig);
+
   const [draft, setDraft] = useState<TotyRevealConfig>(() => normalizeTotyRevealConfig(config));
   const [selectedCardId, setSelectedCardId] = useState<string>(
     () => normalizeTotyRevealConfig(config).blankCards[0]?.id ?? 'toty-blank-arq'
   );
   const [saving, setSaving] = useState(false);
+  const [togglingPublic, setTogglingPublic] = useState(false);
+  const [visibilityFeedback, setVisibilityFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
@@ -193,6 +204,36 @@ export function AdminTotyRevealEditor({
         : normalized.blankCards[0]?.id ?? ''
     );
   }, [config]);
+
+  const handleTogglePublicVisibility = async () => {
+    if (togglingPublic) return;
+    const nextIsPublic = !revealIsPublic;
+    setTogglingPublic(true);
+    setVisibilityFeedback(null);
+    try {
+      await onSaveConfig({
+        ...persistedConfig,
+        isPublic: nextIsPublic,
+      });
+      setDraft((prev) => ({ ...prev, isPublic: nextIsPublic }));
+      setVisibilityFeedback({
+        tone: 'success',
+        text: nextIsPublic
+          ? 'Revelación TOTY publicada: ahora cualquier visitante puede entrar a /toty desde la portada o enlace directo.'
+          : 'Revelación TOTY en modo privado: solo administradores y moderadores pueden acceder a /toty.',
+      });
+    } catch (err) {
+      setVisibilityFeedback({
+        tone: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo actualizar la visibilidad pública de la revelación TOTY.',
+      });
+    } finally {
+      setTogglingPublic(false);
+    }
+  };
 
   const lineupsByDiscipline = useMemo(() => {
     const map = {} as Record<DisciplineId, ReturnType<typeof buildTotyRevealLineupForDiscipline>>;
@@ -384,6 +425,7 @@ export function AdminTotyRevealEditor({
     setFeedback(null);
     const fresh: TotyRevealConfig = {
       ...DEFAULT_TOTY_REVEAL_CONFIG,
+      isPublic: revealIsPublic,
       blankCards: DEFAULT_TOTY_REVEAL_BLANK_CARDS.map((c) => ({ ...c })),
     };
     setDraft(fresh);
@@ -394,7 +436,10 @@ export function AdminTotyRevealEditor({
     setSaving(true);
     setFeedback(null);
     try {
-      await onSaveConfig(draft);
+      await onSaveConfig({
+        ...draft,
+        isPublic: revealIsPublic,
+      });
       setFeedback({
         tone: 'success',
         text: 'Cartas de inicio y configuración de /toty guardadas en la nube.',
@@ -421,7 +466,9 @@ export function AdminTotyRevealEditor({
             <Sparkles className="w-4 h-4 text-[#8bbaff]" />
             <span>Experiencia de Revelación TOTY</span>
             <span className="text-white/30">·</span>
-            <span className="text-zinc-300 font-mono text-[11px]">/toty (Solo Admin)</span>
+            <span className="text-zinc-300 font-mono text-[11px]">
+              /toty ({revealIsPublic ? 'Pública' : 'Solo Admin'})
+            </span>
           </div>
           <h3 className="text-base sm:text-lg font-semibold text-white">
             Cartas personalizadas TOTY y animación de inicio
@@ -433,17 +480,88 @@ export function AdminTotyRevealEditor({
           </p>
         </div>
 
-        {onOpenTotyReveal && (
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={onOpenTotyReveal}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#060b1d] hover:bg-[#dbeeff] transition-colors cursor-pointer shrink-0 shadow-[0_12px_30px_-10px_rgba(139,186,255,0.55)]"
+            data-testid="toggle-toty-reveal-public-btn"
+            onClick={handleTogglePublicVisibility}
+            disabled={togglingPublic}
+            className={`min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+              revealIsPublic
+                ? 'border border-amber-400/35 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
+                : 'bg-emerald-500 text-[#04140d] hover:bg-emerald-400 shadow-[0_12px_28px_-10px_rgba(16,185,129,0.65)]'
+            }`}
           >
-            <span>Abrir revelación (/toty)</span>
-            <ExternalLink className="w-4 h-4" />
+            {togglingPublic ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : revealIsPublic ? (
+              <Lock className="w-4 h-4" />
+            ) : (
+              <Globe className="w-4 h-4" />
+            )}
+            <span>
+              {revealIsPublic ? 'Volver a modo privado' : 'Hacer pública la revelación'}
+            </span>
           </button>
-        )}
+
+          {onOpenTotyReveal && (
+            <button
+              type="button"
+              onClick={onOpenTotyReveal}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#060b1d] hover:bg-[#dbeeff] transition-colors cursor-pointer shrink-0 shadow-[0_12px_30px_-10px_rgba(139,186,255,0.55)] whitespace-nowrap"
+            >
+              <span>Abrir revelación (/toty)</span>
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Public Visibility Status Notice */}
+      <div
+        className={`rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          revealIsPublic
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
+            : 'border-white/[0.1] bg-black/35 text-zinc-300'
+        }`}
+      >
+        <div className="flex items-start gap-2.5 text-xs leading-relaxed">
+          {revealIsPublic ? (
+            <Globe className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+          ) : (
+            <Lock className="w-4 h-4 text-[#8bbaff] shrink-0 mt-0.5" />
+          )}
+          <div>
+            <p className="font-semibold text-white">
+              {revealIsPublic
+                ? 'Revelación pública activa para todos los visitantes'
+                : 'Revelación en modo privado (solo administración)'}
+            </p>
+            <p className={revealIsPublic ? 'text-emerald-200/85 mt-0.5' : 'text-zinc-400 mt-0.5'}>
+              {revealIsPublic
+                ? 'Todos los visitantes pueden acceder a /toty desde la portada principal o por enlace directo y ver las cartas personalizadas.'
+                : 'Mientras esté privada, solo administradores y moderadores pueden abrir /toty. En la portada se muestra un adelanto en espera.'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {visibilityFeedback && (
+        <div
+          className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2 border ${
+            visibilityFeedback.tone === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {visibilityFeedback.tone === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span>{visibilityFeedback.text}</span>
+        </div>
+      )}
 
       {/* SECTION 1: Per-Player Custom TOTY Card Uploader */}
       {onUploadPlayerCard && (

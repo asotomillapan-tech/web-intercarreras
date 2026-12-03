@@ -48,6 +48,7 @@ import type {
 } from '../types/tournament';
 import { HomeMatchCalendar } from './HomeMatchCalendar';
 import { HomeTotySpotlight } from './HomeTotySpotlight';
+import { isTotyRevealPublic } from '../domain/totyRevealEngine';
 import { isVotingSectionEnabled } from '../domain/votingConfig';
 import { HomeTransfersSection } from './HomeTransfersSection';
 import { MatchFilterBar } from './MatchFilterBar';
@@ -527,10 +528,12 @@ export function HomeView({
         </div>
       </section>
 
-      {/* (02) TOTYs Spotlight */}
-      {isVotingSectionEnabled(state.votingSections, 'toty') && (
+      {/* (02) TOTYs Reveal / Spotlight */}
+      {(isTotyRevealPublic(state.totyRevealConfig) ||
+        isVotingSectionEnabled(state.votingSections, 'toty')) && (
         <HomeTotySpotlight
           state={state}
+          currentUser={currentUser}
           onNavigate={onNavigate}
           onSelectDiscipline={onSelectDiscipline}
         />

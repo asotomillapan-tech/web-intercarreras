@@ -175,6 +175,8 @@ function AppContent() {
     totyLastSyncAt,
     totyRealtimeActive,
     pendingTotyDisciplines,
+    publicTotyRevealLineups,
+    publicTotyRevealLoading,
     pendingTotyQueueRef,
     flushPendingTotyBallots,
     handleSubmitTotyBallot,
@@ -192,6 +194,7 @@ function AppContent() {
     initialCachedAtIso: initialBoot.totyCachedAtIso,
     activeSection,
     selectedDiscipline,
+    totyRevealIsPublic: Boolean(state.totyRevealConfig?.isPublic),
     currentUser,
     currentUserUid,
     realtimeRetryNonce,
@@ -603,6 +606,8 @@ function AppContent() {
                   <TotyRevealView
                     state={state}
                     currentUser={currentUser}
+                    publicLineups={publicTotyRevealLineups}
+                    loadingPublicLineups={publicTotyRevealLoading}
                     onBackToPanel={() => openPanelSubTab('toty')}
                     onNavigate={handleNavigate}
                     onOpenAuth={() => setAuthModalOpen(true)}

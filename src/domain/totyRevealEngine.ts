@@ -87,6 +87,7 @@ export const DEFAULT_TOTY_REVEAL_BLANK_CARDS: ReadonlyArray<TotyRevealBlankCard>
 ];
 
 export const DEFAULT_TOTY_REVEAL_CONFIG: TotyRevealConfig = {
+  isPublic: false,
   introEnabled: true,
   headline: 'Temporada 2026 · Equipo del Año',
   ctaLabel: 'REVELAR',
@@ -94,11 +95,30 @@ export const DEFAULT_TOTY_REVEAL_CONFIG: TotyRevealConfig = {
 };
 
 /**
- * Strictly restricts the `/toty` preview route to admins and moderators while
- * the reveal experience is being prepared in private.
+ * Checks whether the TOTY reveal experience has been published for all visitors.
+ */
+export function isTotyRevealPublic(
+  config: Partial<TotyRevealConfig> | null | undefined
+): boolean {
+  return Boolean(config?.isPublic);
+}
+
+/**
+ * Strictly checks whether a user has admin/moderator preview access to `/toty`.
  */
 export function canAccessTotyRevealPreview(user: AppUserProfile | null | undefined): boolean {
   return isAdminOrModerator(user ?? null);
+}
+
+/**
+ * Checks whether a visitor can access the `/toty` reveal experience:
+ * allowed for everyone once `isPublic` is enabled, or always for admins/moderators.
+ */
+export function canViewTotyReveal(
+  user: AppUserProfile | null | undefined,
+  config: Partial<TotyRevealConfig> | null | undefined
+): boolean {
+  return isTotyRevealPublic(config) || canAccessTotyRevealPreview(user);
 }
 
 /**
@@ -254,6 +274,7 @@ export function normalizeTotyRevealConfig(
       : DEFAULT_TOTY_REVEAL_BLANK_CARDS.map((card) => ({ ...card }));
 
   return {
+    isPublic: typeof raw.isPublic === 'boolean' ? raw.isPublic : false,
     introEnabled: typeof raw.introEnabled === 'boolean' ? raw.introEnabled : true,
     headline: sanitizeShortText(raw.headline, DEFAULT_TOTY_REVEAL_CONFIG.headline, 90),
     ctaLabel: sanitizeShortText(raw.ctaLabel, DEFAULT_TOTY_REVEAL_CONFIG.ctaLabel, 24).toUpperCase(),
@@ -381,9 +402,15 @@ export function resolveTotyRevealConfigOnSave(
     });
   }
 
+  const resolvedIsPublic =
+    typeof incoming.isPublic === 'boolean'
+      ? incoming.isPublic
+      : Boolean(normalizedExisting?.isPublic);
+
   return {
     ok: true,
     config: {
+      isPublic: resolvedIsPublic,
       introEnabled: typeof incoming.introEnabled === 'boolean' ? incoming.introEnabled : true,
       headline: sanitizeShortText(incoming.headline, DEFAULT_TOTY_REVEAL_CONFIG.headline, 90),
       ctaLabel: sanitizeShortText(incoming.ctaLabel, DEFAULT_TOTY_REVEAL_CONFIG.ctaLabel, 24).toUpperCase(),

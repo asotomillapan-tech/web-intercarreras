@@ -27,6 +27,7 @@ import {
 import {
   normalizeTotyRevealConfig,
   toPublicTotyRevealConfig,
+  type TotyRevealDisciplineLineup,
 } from '../domain/totyRevealEngine';
 import {
   deleteFirestoreTotyConfig,
@@ -35,6 +36,7 @@ import {
   fetchAllPlayersForAdmin,
   fetchPlayerById,
   fetchPublicTotyConfigAndOwnBallot,
+  fetchPublicTotyRevealData,
   fetchTotyPlayerCards,
   importAdminTotyBallotsToTurso,
   migrateTotyBallotsFromFirestoreToTurso,
@@ -68,6 +70,7 @@ interface UseTotySyncParams {
   initialCachedAtIso: string | null;
   activeSection: NavSection;
   selectedDiscipline: DisciplineId;
+  totyRevealIsPublic: boolean;
   currentUser: AppUserProfile | null;
   currentUserUid: string | null;
   realtimeRetryNonce: number;
@@ -84,6 +87,7 @@ export function useTotySync({
   initialCachedAtIso,
   activeSection,
   selectedDiscipline,
+  totyRevealIsPublic,
   currentUser,
   currentUserUid,
   realtimeRetryNonce,
@@ -97,6 +101,10 @@ export function useTotySync({
   const [totyLastSyncAt, setTotyLastSyncAt] = useState<string | null>(() => initialCachedAtIso);
   const [totyRealtimeActive, setTotyRealtimeActive] = useState(false);
   const [pendingTotyDisciplines, setPendingTotyDisciplines] = useState<DisciplineId[]>([]);
+  const [publicTotyRevealLineups, setPublicTotyRevealLineups] = useState<Partial<
+    Record<DisciplineId, TotyRevealDisciplineLineup>
+  > | null>(null);
+  const [publicTotyRevealLoading, setPublicTotyRevealLoading] = useState(false);
   const persistedTotyBallotsRef = useRef<TotyBallotRecord[]>(initialBallots);
   const pendingTotyQueueRef = useRef<TotyBallotBatchItem[]>([]);
   const pendingTotyTimerRef = useRef<number | null>(null);
@@ -274,16 +282,25 @@ export function useTotySync({
     }
 
     if (!isAdminPanelUser) {
-      if (activeSection === 'toty') {
-        fetchTotyPlayerCards()
-          .then((playerCards) => {
+      if (activeSection === 'toty' && totyRevealIsPublic) {
+        setPublicTotyRevealLoading(true);
+        fetchPublicTotyRevealData()
+          .then(({ revealConfig, playerCards, lineups }) => {
             if (cancelled) return;
+            setPublicTotyRevealLineups(lineups);
             setState((prev) => ({
               ...prev,
+              totyRevealConfig: revealConfig,
               totyPlayerCards: playerCards,
             }));
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (cancelled) return;
+            setPublicTotyRevealLineups(null);
+          })
+          .finally(() => {
+            if (!cancelled) setPublicTotyRevealLoading(false);
+          });
       }
       return () => {
         cancelled = true;
@@ -355,6 +372,7 @@ export function useTotySync({
     };
   }, [
     activeSection,
+    totyRevealIsPublic,
     currentUser,
     realtimeRetryNonce,
     adminFullPlayersLoadedRef,
@@ -758,6 +776,8 @@ export function useTotySync({
     totyLastSyncAt,
     totyRealtimeActive,
     pendingTotyDisciplines,
+    publicTotyRevealLineups,
+    publicTotyRevealLoading,
     pendingTotyQueueRef,
     flushPendingTotyBallots,
     handleSubmitTotyBallot,

@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   LogIn,
   RotateCcw,
@@ -19,8 +20,12 @@ import type { NavSection } from '../domain/navigationRoutes';
 import {
   buildTotyRevealLineupForDiscipline,
   canAccessTotyRevealPreview,
+  canViewTotyReveal,
+  isRenderableRevealCardImage,
+  isTotyRevealPublic,
   normalizeTotyRevealConfig,
   type TotyRevealCardItem,
+  type TotyRevealDisciplineLineup,
 } from '../domain/totyRevealEngine';
 import type {
   AppUserProfile,
@@ -34,6 +39,8 @@ import { TotyCoBrandLockup, TotyCrestBadge, TotyWordmark } from './TotyVisuals';
 interface TotyRevealViewProps {
   state: TournamentState;
   currentUser: AppUserProfile | null;
+  publicLineups?: Partial<Record<DisciplineId, TotyRevealDisciplineLineup>> | null;
+  loadingPublicLineups?: boolean;
   onBackToPanel: () => void;
   onNavigate: (section: NavSection) => void;
   onOpenAuth: () => void;
@@ -46,6 +53,8 @@ const FLUID_EASE = [0.22, 1, 0.36, 1] as const;
 export function TotyRevealView({
   state,
   currentUser,
+  publicLineups,
+  loadingPublicLineups = false,
   onBackToPanel,
   onNavigate,
   onOpenAuth,
@@ -56,6 +65,8 @@ export function TotyRevealView({
     () => normalizeTotyRevealConfig(state.totyRevealConfig),
     [state.totyRevealConfig]
   );
+  const revealIsPublic = isTotyRevealPublic(revealConfig);
+  const canViewReveal = canViewTotyReveal(currentUser, revealConfig);
 
   const [phase, setPhase] = useState<RevealPhase>(() =>
     revealConfig.introEnabled ? 'intro' : 'gallery'
@@ -69,36 +80,55 @@ export function TotyRevealView({
 
   // Cycle blank cards one by one during the intro parade
   useEffect(() => {
-    if (!hasAdminAccess || phase !== 'intro' || blankCards.length <= 1) return;
+    if (!canViewReveal || phase !== 'intro' || blankCards.length <= 1) return;
     const intervalMs = prefersReducedMotion ? 3200 : 1850;
     const id = window.setInterval(() => {
       setParadeIndex((prev) => (prev + 1) % blankCards.length);
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [hasAdminAccess, phase, blankCards.length, prefersReducedMotion]);
+  }, [canViewReveal, phase, blankCards.length, prefersReducedMotion]);
 
   // Reset parade index cleanly if admin edits blank card count
   useEffect(() => {
     setParadeIndex((prev) => (blankCards.length > 0 ? prev % blankCards.length : 0));
   }, [blankCards.length]);
 
-  // Precompute lineups across all 8 divisions so switching divisions is instant
+  // Precompute lineups across all 8 divisions (admin uses live ballots; public visitors use server-computed reveal payload)
   const lineupsByDiscipline = useMemo(() => {
-    const map = {} as Record<DisciplineId, ReturnType<typeof buildTotyRevealLineupForDiscipline>>;
+    const map = {} as Record<DisciplineId, TotyRevealDisciplineLineup>;
+    const useClientAdminLineups = hasAdminAccess && state.totyBallots.length > 0;
     for (const disc of DISCIPLINES) {
-      map[disc.id] = buildTotyRevealLineupForDiscipline({
-        disciplineId: disc.id,
-        sportType: disc.sportType,
-        ballots: state.totyBallots,
-        players: state.players,
-        teams: state.teams,
-        matches: state.matches,
-        totyConfig: state.totyConfigs?.[disc.id] ?? null,
-        playerCardImages: state.totyPlayerCards,
-      });
+      const serverLineup = !useClientAdminLineups ? publicLineups?.[disc.id] : undefined;
+      if (serverLineup) {
+        map[disc.id] = {
+          ...serverLineup,
+          cards: serverLineup.cards.map((card) => {
+            const liveUrl =
+              card.player && state.totyPlayerCards
+                ? state.totyPlayerCards[card.player.id]
+                : undefined;
+            const resolvedCustomUrl =
+              liveUrl && isRenderableRevealCardImage(liveUrl) ? liveUrl : card.customCardUrl;
+            return resolvedCustomUrl ? { ...card, customCardUrl: resolvedCustomUrl } : card;
+          }),
+        };
+      } else {
+        map[disc.id] = buildTotyRevealLineupForDiscipline({
+          disciplineId: disc.id,
+          sportType: disc.sportType,
+          ballots: state.totyBallots,
+          players: state.players,
+          teams: state.teams,
+          matches: state.matches,
+          totyConfig: state.totyConfigs?.[disc.id] ?? null,
+          playerCardImages: state.totyPlayerCards,
+        });
+      }
     }
     return map;
   }, [
+    hasAdminAccess,
+    publicLineups,
     state.totyBallots,
     state.players,
     state.teams,
@@ -195,9 +225,9 @@ export function TotyRevealView({
   }, [selectedSlotKey]);
 
   // -------------------------------------------------------------------------
-  // Strictly gated non-admin view (never exposes TOTY winners or ballots)
+  // Strictly gated non-admin view while reveal is private (never exposes winners)
   // -------------------------------------------------------------------------
-  if (!hasAdminAccess) {
+  if (!canViewReveal) {
     return (
       <section className="toty-stage-bg relative min-h-[100dvh] flex flex-col items-center justify-center px-6 py-16 overflow-hidden">
         <div aria-hidden="true" className="toty-grain absolute inset-0" />
@@ -265,21 +295,47 @@ export function TotyRevealView({
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_50%_18%,rgba(59,130,246,0.22),transparent_56%),radial-gradient(ellipse_at_50%_100%,rgba(12,35,112,0.55),transparent_58%)]"
       />
 
-      {/* Minimal Admin Floating Control Header (<= 56px tall, respecting mobile viewport cap) */}
+      {/* Minimal Floating Control Header (<= 56px tall, respecting mobile viewport cap) */}
       <header className="sticky top-0 z-30 h-14 border-b border-[#b8dcff]/14 bg-[#050b1f]/80 backdrop-blur-md">
         <div className="max-w-[1380px] h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={onBackToPanel}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[#b8dcff]/22 bg-white/[0.05] text-[#dbeeff] hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Panel Admin</span>
-            </button>
-            <span className="hidden sm:inline text-xs text-[#b8dcff]/65 truncate">
-              Entorno privado · <span className="text-[#dbeeff] font-mono">/toty</span>
-            </span>
+            {hasAdminAccess ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onBackToPanel}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[#b8dcff]/22 bg-white/[0.05] text-[#dbeeff] hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Panel Admin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('inicio')}
+                  className="hidden sm:inline-flex items-center text-xs text-[#b8dcff]/75 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Inicio
+                </button>
+                <span className="hidden md:inline text-xs text-[#b8dcff]/65 truncate">
+                  {revealIsPublic ? 'Revelación pública' : 'Entorno privado'} ·{' '}
+                  <span className="text-[#dbeeff] font-mono">/toty</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('inicio')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[#b8dcff]/22 bg-white/[0.05] text-[#dbeeff] hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver al inicio</span>
+                </button>
+                <span className="hidden sm:inline text-xs text-[#b8dcff]/75 truncate">
+                  Revelación Oficial · TOTYs {state.temporada}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -577,13 +633,18 @@ export function TotyRevealView({
                 })}
               </div>
 
-              {activeLineup.totalBallots === 0 && (
+              {loadingPublicLineups && activeLineup.totalBallots === 0 ? (
+                <div className="rounded-2xl border border-[#b8dcff]/20 bg-[#071130]/70 px-5 py-6 flex items-center justify-center gap-3 text-xs sm:text-sm text-[#dbeeff]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#8bbaff] shrink-0" />
+                  <span>Cargando equipos ideales oficiales de los TOTYs…</span>
+                </div>
+              ) : activeLineup.totalBallots === 0 ? (
                 <div className="rounded-2xl border border-[#b8dcff]/18 bg-[#071130]/65 px-4 py-3 text-xs text-[#dbeeff]/85">
                   Todavía no hay papeletas TOTY registradas en{' '}
                   <strong>{activeDiscipline.nombre}</strong>. Puedes recorrer igualmente las cartas
                   de la formación para revisar la presentación.
                 </div>
-              )}
+              ) : null}
 
               {/* Card-by-Card Interactive Grid */}
               <AnimatePresence mode="wait">

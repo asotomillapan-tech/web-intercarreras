@@ -1,4 +1,5 @@
 import { sanitizeTotySelections, type TotyBallotBatchItem } from '../../domain/totyBatchQueue';
+import type { TotyRevealDisciplineLineup } from '../../domain/totyRevealEngine';
 import type {
   ChampionshipMvpVoteRecord,
   DisciplineId,
@@ -8,6 +9,7 @@ import type {
   Player,
   PositionAwardVoteRecord,
   TotyBallotRecord,
+  TotyRevealConfig,
 } from '../../types/tournament';
 import { tursoRequest } from '../tursoApiClient';
 
@@ -128,6 +130,26 @@ export async function fetchAllFirestoreTotyData(): Promise<{
 export async function fetchTotyPlayerCards(): Promise<Record<string, string>> {
   const res = await tursoRequest<{ cards?: Record<string, string> }>('/toty/player-cards');
   return res.cards ?? {};
+}
+
+export async function fetchPublicTotyRevealData(): Promise<{
+  isPublic: boolean;
+  revealConfig: TotyRevealConfig;
+  playerCards: Record<string, string>;
+  lineups: Partial<Record<DisciplineId, TotyRevealDisciplineLineup>>;
+}> {
+  const res = await tursoRequest<{
+    isPublic?: boolean;
+    revealConfig: TotyRevealConfig;
+    playerCards?: Record<string, string>;
+    lineups?: Partial<Record<DisciplineId, TotyRevealDisciplineLineup>>;
+  }>('/toty/reveal-public');
+  return {
+    isPublic: Boolean(res.isPublic),
+    revealConfig: res.revealConfig,
+    playerCards: res.playerCards ?? {},
+    lineups: res.lineups ?? {},
+  };
 }
 
 export async function uploadTotyPlayerCard(

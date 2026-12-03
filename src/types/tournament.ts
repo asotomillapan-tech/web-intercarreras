@@ -599,6 +599,8 @@ export interface TotyRevealBlankCard {
 }
 
 export interface TotyRevealConfig {
+  /** When true, /toty is publicly accessible to all visitors (not restricted to admins). */
+  isPublic?: boolean;
   introEnabled: boolean;
   headline: string;
   ctaLabel: string;

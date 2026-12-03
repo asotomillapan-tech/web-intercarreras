@@ -47,10 +47,13 @@ import {
 } from '../src/domain/crestUrlEngine.ts';
 import {
   buildTotyPlayerCardApiUrl,
+  buildTotyRevealLineupForDiscipline,
+  isTotyRevealPublic,
   normalizeTotyRevealConfig,
   parseTotyPlayerCardDataUrl,
   resolveTotyRevealConfigOnSave,
   toPublicTotyRevealConfig,
+  type TotyRevealDisciplineLineup,
 } from '../src/domain/totyRevealEngine.ts';
 import type {
   AppUserProfile,
@@ -67,6 +70,7 @@ import type {
   PlayerStats,
   PositionAwardVoteRecord,
   RefereeRosterEntry,
+  SportType,
   Team,
   TotyBallotRecord,
   TournamentState,
@@ -99,6 +103,17 @@ const ALL_DISCIPLINE_IDS: DisciplineId[] = [
   'voley-m',
   'voley-h',
 ];
+
+const DISCIPLINE_SPORT_TYPE_MAP: Record<DisciplineId, SportType> = {
+  'f7-h-1': 'futbol7',
+  'f7-h-2': 'futbol7',
+  'f7-h-3': 'futbol7',
+  'f7-m': 'futbol7',
+  'basquet-h': 'basquetbol',
+  'basquet-3x3-m': 'basquetbol3x3',
+  'voley-m': 'voleibol',
+  'voley-h': 'voleibol',
+};
 
 function safeParseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -1283,6 +1298,122 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] GET /toty/public failed:', err);
       res.status(500).json({ error: 'No se pudo cargar la configuración de TOTYs.' });
+    }
+  });
+
+  // Public TOTY Reveal payload (strictly gated until admin enables isPublic; never exposes voter UIDs or player PII)
+  router.get('/toty/reveal-public', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const settingsRs = await client.execute({
+        sql: "SELECT data_json FROM settings WHERE id = 'tournament' LIMIT 1",
+        args: [],
+      });
+      const settingsObj =
+        settingsRs.rows.length > 0
+          ? safeParseJson<{ totyRevealConfig?: Partial<TournamentState['totyRevealConfig']> }>(
+              settingsRs.rows[0].data_json,
+              {}
+            )
+          : {};
+      const revealIsPublic = isTotyRevealPublic(settingsObj.totyRevealConfig);
+
+      if (!revealIsPublic) {
+        const authed = await tryOptionalAuth(req, verifyFirebaseIdToken);
+        const actor = authed ? await resolveActorProfile(client, authed) : null;
+        if (!actor || !isAdminOrModeratorRole(actor.role)) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(403).json({
+            error: 'La revelación oficial de los TOTYs aún no ha sido publicada.',
+            isPublic: false,
+          });
+          return;
+        }
+      }
+
+      const [ballotsRs, configsRs, playerCardsRs, teamsRs, matchesRs, playersRs] = await client.batch(
+        [
+          { sql: 'SELECT data_json FROM toty_ballots ORDER BY updated_at DESC', args: [] },
+          { sql: 'SELECT discipline_id, data_json FROM toty_configs', args: [] },
+          { sql: 'SELECT player_id, content_hash FROM toty_player_cards', args: [] },
+          { sql: 'SELECT data_json FROM teams', args: [] },
+          { sql: 'SELECT data_json FROM matches', args: [] },
+          { sql: 'SELECT data_json FROM players', args: [] },
+        ],
+        'read'
+      );
+
+      const ballots = ballotsRs.rows
+        .map((r) => safeParseJson<TotyBallotRecord | null>(r.data_json, null))
+        .filter((b): b is TotyBallotRecord => Boolean(b));
+
+      const configs: Partial<Record<DisciplineId, DisciplineTotyConfig>> = {};
+      for (const row of configsRs.rows) {
+        const d = String(row.discipline_id);
+        if (isValidDisciplineId(d)) {
+          const parsed = safeParseJson<DisciplineTotyConfig | null>(row.data_json, null);
+          if (parsed) configs[d] = parsed;
+        }
+      }
+
+      const playerCards: Record<string, string> = {};
+      for (const row of playerCardsRs.rows) {
+        const pid = String(row.player_id || '').trim();
+        const hash = String(row.content_hash || '').trim();
+        if (pid && hash) {
+          playerCards[pid] = buildTotyPlayerCardApiUrl(pid, hash);
+        }
+      }
+
+      const teams = teamsRs.rows
+        .map((r) => safeParseJson<Team | null>(r.data_json, null))
+        .filter((t): t is Team => Boolean(t))
+        .map((t) => {
+          const clean = stripTeamPrivateFields(t);
+          const publicEscudo = toPublicTeamCrestUrl(clean.id, clean.escudo);
+          return publicEscudo ? { ...clean, escudo: publicEscudo } : { ...clean, escudo: undefined };
+        });
+
+      const matches = matchesRs.rows
+        .map((r) => safeParseJson<Match | null>(r.data_json, null))
+        .filter((m): m is Match => Boolean(m));
+
+      const players = playersRs.rows
+        .map((r) => safeParseJson<Player | null>(r.data_json, null))
+        .filter((p): p is Player => Boolean(p))
+        .map((p) => {
+          const stripped = stripPlayerPii(p);
+          if (stripped.fotografia && stripped.fotografia.startsWith('data:')) {
+            return { ...stripped, fotografia: '' };
+          }
+          return stripped;
+        });
+
+      const lineups = {} as Record<DisciplineId, TotyRevealDisciplineLineup>;
+      for (const discId of ALL_DISCIPLINE_IDS) {
+        lineups[discId] = buildTotyRevealLineupForDiscipline({
+          disciplineId: discId,
+          sportType: DISCIPLINE_SPORT_TYPE_MAP[discId],
+          ballots,
+          players,
+          teams,
+          matches,
+          totyConfig: configs[discId] ?? null,
+          playerCardImages: playerCards,
+        });
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        isPublic: revealIsPublic,
+        revealConfig: toPublicTotyRevealConfig(settingsObj.totyRevealConfig),
+        playerCards,
+        lineups,
+      });
+    } catch (err) {
+      console.error('[Turso] GET /toty/reveal-public failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar la revelación oficial de los TOTYs.' });
     }
   });
 
