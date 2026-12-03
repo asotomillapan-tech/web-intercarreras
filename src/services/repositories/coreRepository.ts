@@ -17,6 +17,7 @@ export interface CorePublicFetchReport {
   configs?: Record<DisciplineId, DisciplineFormatConfig>;
   teams?: Team[];
   matches?: Match[];
+  totyPlayerCards?: Record<string, string>;
   settledStreams: PublicRealtimeStreamKey[];
   errors: Array<{ stream: PublicRealtimeStreamKey; error: unknown }>;
 }
@@ -28,6 +29,7 @@ export async function fetchCorePublicTournamentSnapshot(): Promise<CorePublicFet
       configs?: Record<DisciplineId, DisciplineFormatConfig>;
       teams?: Team[];
       matches?: Match[];
+      totyPlayerCards?: Record<string, string>;
     }>('/core');
 
     return {
@@ -35,6 +37,7 @@ export async function fetchCorePublicTournamentSnapshot(): Promise<CorePublicFet
       configs: res.configs,
       teams: res.teams ?? [],
       matches: res.matches ?? [],
+      totyPlayerCards: res.totyPlayerCards ?? {},
       settledStreams: ['settings', 'configs', 'teams', 'matches'],
       errors: [],
     };
@@ -60,8 +63,8 @@ export async function saveFirestoreSettings(settings: {
   totyVotingDeadline?: string | null;
   totyRevealAt?: string | null;
   totyRevealConfig?: TotyRevealConfig;
-}): Promise<void> {
-  await tursoRequest('/settings', {
+}): Promise<{ ok: boolean; totyRevealConfig?: TotyRevealConfig }> {
+  return tursoRequest<{ ok: boolean; totyRevealConfig?: TotyRevealConfig }>('/settings', {
     method: 'PUT',
     requiresAuth: true,
     body: settings,

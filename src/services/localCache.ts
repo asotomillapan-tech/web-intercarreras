@@ -79,6 +79,13 @@ export function sanitizePublicStateForCache(state: Partial<TournamentState>): Pa
           })),
         }
       : undefined,
+    totyPlayerCards: state.totyPlayerCards
+      ? Object.fromEntries(
+          Object.entries(state.totyPlayerCards).filter(
+            ([, url]) => typeof url === 'string' && url.length > 0 && !url.startsWith('data:')
+          )
+        )
+      : undefined,
     votingSections: state.votingSections,
     photos: state.photos?.slice(0, 80).map((ph) => ({
       ...ph,

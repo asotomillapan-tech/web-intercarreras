@@ -118,6 +118,7 @@ export function buildInitialBootSnapshot(): InitialBootSnapshot {
     positionAwardVotes: cached.data.positionAwardVotes ?? base.positionAwardVotes,
     totyBallots: mergedTotyBallots,
     totyConfigs: mergedTotyConfigs,
+    totyPlayerCards: cached.data.totyPlayerCards ?? base.totyPlayerCards,
     photos: cached.data.photos ?? base.photos,
     news: cached.data.news ?? base.news,
     leyendasLeaderboard: cached.data.leyendasLeaderboard ?? base.leyendasLeaderboard,
@@ -408,6 +409,7 @@ export function useTournamentCoreData({
           configs: core.configs ?? prev.configs,
           teams: core.teams ?? prev.teams,
           matches: core.matches ?? prev.matches,
+          totyPlayerCards: core.totyPlayerCards ?? prev.totyPlayerCards,
         }));
         void publicPlayersPromise;
 
@@ -713,6 +715,7 @@ export function useTournamentCoreData({
     state.totyVotingDeadline,
     state.totyRevealAt,
     state.totyRevealConfig,
+    state.totyPlayerCards,
     state.configs,
     state.teams,
     state.players,

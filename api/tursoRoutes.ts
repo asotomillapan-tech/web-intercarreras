@@ -338,12 +338,13 @@ export function createTursoRouter({
     const client = await getDbOrRespond(res);
     if (!client) return;
     try {
-      const [settingsRs, configsRs, teamsRs, matchesRs] = await client.batch(
+      const [settingsRs, configsRs, teamsRs, matchesRs, playerCardsRs] = await client.batch(
         [
           { sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1', args: ['tournament'] },
           { sql: 'SELECT discipline_id, data_json FROM configs', args: [] },
           { sql: 'SELECT data_json FROM teams ORDER BY nombre ASC', args: [] },
           { sql: 'SELECT data_json FROM matches', args: [] },
+          { sql: 'SELECT player_id, content_hash FROM toty_player_cards', args: [] },
         ],
         'read'
       );
@@ -382,12 +383,22 @@ export function createTursoRouter({
         .map((row) => safeParseJson<Match | null>(row.data_json, null))
         .filter((m): m is Match => Boolean(m));
 
+      const totyPlayerCards: Record<string, string> = {};
+      for (const row of playerCardsRs.rows) {
+        const pid = String(row.player_id || '').trim();
+        const hash = String(row.content_hash || '').trim();
+        if (pid && hash) {
+          totyPlayerCards[pid] = buildTotyPlayerCardApiUrl(pid, hash);
+        }
+      }
+
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         settings,
         configs: Object.keys(configs).length > 0 ? configs : undefined,
         teams,
         matches,
+        totyPlayerCards,
       });
     } catch (err) {
       console.error('[Turso] GET /core failed:', err);
@@ -1859,7 +1870,16 @@ export function createTursoRouter({
               ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`,
         args: ['tournament', JSON.stringify(merged), now],
       });
-      res.json({ ok: true });
+      res.json({
+        ok: true,
+        ...(merged.totyRevealConfig
+          ? {
+              totyRevealConfig: toPublicTotyRevealConfig(
+                merged.totyRevealConfig as Partial<TournamentState['totyRevealConfig']>
+              ),
+            }
+          : {}),
+      });
     } catch (err) {
       console.error('[Turso] PUT /settings failed:', err);
       res.status(500).json({ error: 'No se pudo guardar la configuración.' });

@@ -273,7 +273,22 @@ export function useTotySync({
       }
     }
 
-    if (!isAdminPanelUser) return;
+    if (!isAdminPanelUser) {
+      if (activeSection === 'toty') {
+        fetchTotyPlayerCards()
+          .then((playerCards) => {
+            if (cancelled) return;
+            setState((prev) => ({
+              ...prev,
+              totyPlayerCards: playerCards,
+            }));
+          })
+          .catch(() => undefined);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (!areAllTotyDisciplinesFresh() || realtimeRetryNonce > 0) {
       fetchAllFirestoreTotyData()
@@ -549,11 +564,11 @@ export function useTotySync({
       updatedAt: new Date().toISOString(),
     });
     try {
-      await saveFirestoreSettings({
+      const saved = await saveFirestoreSettings({
         temporada: stateRef.current.temporada,
         totyRevealConfig: normalized,
       });
-      const publicConfig = toPublicTotyRevealConfig(normalized);
+      const publicConfig = saved.totyRevealConfig ?? toPublicTotyRevealConfig(normalized);
       setState((prev) => ({
         ...prev,
         totyRevealConfig: publicConfig,
