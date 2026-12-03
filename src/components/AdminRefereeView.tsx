@@ -71,6 +71,7 @@ import type {
   PhotoEntry,
   Player,
   Team,
+  TotyRevealConfig,
   TournamentStage,
   TournamentState,
   UserRole,
@@ -169,6 +170,8 @@ interface AdminRefereeViewProps {
   onResetTotyConfig: (disciplineId: DisciplineId) => Promise<void>;
   onSaveTotyDeadline?: (deadlineIso: string | null) => Promise<void>;
   onSaveTotyRevealAt?: (revealIso: string | null) => Promise<void>;
+  onSaveTotyRevealConfig?: (config: TotyRevealConfig) => Promise<void>;
+  onOpenTotyReveal?: () => void;
   onMigrateTotyFromFirestore?: () => Promise<{
     migratedBallots: number;
     migratedConfigs: number;
@@ -347,6 +350,8 @@ export function AdminRefereeView({
   onResetTotyConfig,
   onSaveTotyDeadline,
   onSaveTotyRevealAt,
+  onSaveTotyRevealConfig,
+  onOpenTotyReveal,
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
   onSaveHomeFeatured,
@@ -1718,6 +1723,8 @@ export function AdminRefereeView({
             onResetTotyConfig={onResetTotyConfig}
             onSaveTotyDeadline={onSaveTotyDeadline}
             onSaveTotyRevealAt={onSaveTotyRevealAt}
+            onSaveTotyRevealConfig={onSaveTotyRevealConfig}
+            onOpenTotyReveal={onOpenTotyReveal}
             onMigrateTotyFromFirestore={onMigrateTotyFromFirestore}
             onImportLocalTotyBackup={onImportLocalTotyBackup}
           />

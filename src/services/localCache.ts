@@ -67,6 +67,18 @@ export function sanitizePublicStateForCache(state: Partial<TournamentState>): Pa
     totyConfigs: state.totyConfigs,
     totyVotingDeadline: state.totyVotingDeadline,
     totyRevealAt: state.totyRevealAt,
+    totyRevealConfig: state.totyRevealConfig
+      ? {
+          ...state.totyRevealConfig,
+          blankCards: state.totyRevealConfig.blankCards.map((card) => ({
+            ...card,
+            customImageUrl:
+              card.customImageUrl && card.customImageUrl.startsWith('data:')
+                ? undefined
+                : card.customImageUrl,
+          })),
+        }
+      : undefined,
     votingSections: state.votingSections,
     photos: state.photos?.slice(0, 80).map((ph) => ({
       ...ph,

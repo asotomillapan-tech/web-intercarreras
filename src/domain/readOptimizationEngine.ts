@@ -53,6 +53,7 @@ export function getLazyCollectionsForSection(section: NavSection): LazyCollectio
     case 'equipos':
     case 'inscripciones':
     case 'cuenta':
+    case 'toty':
     case 'privacidad':
     default:
       return [];

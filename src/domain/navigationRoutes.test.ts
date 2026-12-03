@@ -18,6 +18,7 @@ describe('navigationRoutes', () => {
   it('omits Inicio from HEADER_NAV_ITEMS and maps exact requested paths', () => {
     const ids = HEADER_NAV_ITEMS.map((i) => i.id);
     assert.equal(ids.includes('inicio'), false);
+    assert.equal(ids.includes('toty'), false);
     assert.deepEqual(
       HEADER_NAV_ITEMS.map((i) => [i.id, i.href]),
       [
@@ -31,6 +32,8 @@ describe('navigationRoutes', () => {
       ]
     );
     assert.equal(getSectionPath('inicio'), '/');
+    assert.equal(getSectionPath('toty'), '/toty');
+    assert.equal(resolveSectionFromPath('/toty'), 'toty');
   });
 
   it('round-trips every NavSection between getSectionPath and resolveSectionFromPath', () => {

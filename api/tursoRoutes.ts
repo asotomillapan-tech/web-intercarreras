@@ -45,6 +45,11 @@ import {
   resolveTeamEscudoOnSave,
   toPublicTeamCrestUrl,
 } from '../src/domain/crestUrlEngine.ts';
+import {
+  normalizeTotyRevealConfig,
+  resolveTotyRevealConfigOnSave,
+  toPublicTotyRevealConfig,
+} from '../src/domain/totyRevealEngine.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -348,6 +353,7 @@ export function createTursoRouter({
       const settings: Partial<TournamentState> = {
         ...rawSettings,
         votingSections: normalizeVotingSections(rawSettings.votingSections),
+        totyRevealConfig: toPublicTotyRevealConfig(rawSettings.totyRevealConfig),
       };
 
       const configs: Partial<Record<DisciplineId, DisciplineFormatConfig>> = {};
@@ -448,6 +454,71 @@ export function createTursoRouter({
       res.send(Buffer.from(parsed.bytes));
     } catch (err) {
       console.error('[Turso] GET /teams/:teamId/crest failed:', err);
+      res.status(500).end();
+    }
+  });
+
+  // Dedicated cached binary endpoint for custom TOTY reveal intro blank card artwork
+  router.get('/toty/reveal-card/:cardId', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    const cardId = String(req.params.cardId || '').trim();
+    if (!isValidEntityId(cardId)) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const rs = await client.execute({
+        sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
+        args: ['tournament'],
+      });
+      if (rs.rows.length === 0) {
+        res.status(404).end();
+        return;
+      }
+      const settings = safeParseJson<Partial<TournamentState>>(rs.rows[0].data_json, {});
+      const revealConfig = normalizeTotyRevealConfig(settings.totyRevealConfig);
+      const card = revealConfig.blankCards.find((c) => c.id === cardId);
+      const rawImg = typeof card?.customImageUrl === 'string' ? card.customImageUrl.trim() : '';
+      if (!rawImg) {
+        res.status(404).end();
+        return;
+      }
+      if (/^https?:\/\//i.test(rawImg)) {
+        res.redirect(302, rawImg);
+        return;
+      }
+      const parsed = parseCrestDataUrl(rawImg);
+      if (!parsed) {
+        res.status(404).end();
+        return;
+      }
+
+      const etag = `"toty-card-${computeCrestContentHash(rawImg)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', parsed.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('ETag', etag);
+      if (parsed.mimeType === 'image/svg+xml') {
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        );
+      }
+      const hasVersionTag = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+      res.setHeader(
+        'Cache-Control',
+        hasVersionTag
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=300, stale-while-revalidate=86400'
+      );
+      res.send(Buffer.from(parsed.bytes));
+    } catch (err) {
+      console.error('[Turso] GET /toty/reveal-card/:cardId failed:', err);
       res.status(500).end();
     }
   });
@@ -1577,6 +1648,17 @@ export function createTursoRouter({
           return;
         }
         merged.votingSections = parsedSections;
+      }
+      if ('totyRevealConfig' in incomingBody) {
+        const resolvedReveal = resolveTotyRevealConfigOnSave(
+          incomingBody.totyRevealConfig,
+          existing.totyRevealConfig as Partial<TournamentState['totyRevealConfig']> | undefined
+        );
+        if (!resolvedReveal.ok) {
+          res.status(400).json({ error: resolvedReveal.error });
+          return;
+        }
+        merged.totyRevealConfig = resolvedReveal.config;
       }
       const now = new Date().toISOString();
 

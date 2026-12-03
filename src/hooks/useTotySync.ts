@@ -25,6 +25,10 @@ import {
   validateTotyRevealSchedule,
 } from '../domain/totyCountdown';
 import {
+  normalizeTotyRevealConfig,
+  toPublicTotyRevealConfig,
+} from '../domain/totyRevealEngine';
+import {
   deleteFirestoreTotyConfig,
   fetchAllFirestoreTotyData,
   fetchAllPlayersForAdmin,
@@ -52,6 +56,7 @@ import type {
   DisciplineTotyConfig,
   Player,
   TotyBallotRecord,
+  TotyRevealConfig,
   TournamentState,
 } from '../types/tournament';
 
@@ -239,9 +244,9 @@ export function useTotySync({
     stateRef,
   ]);
 
-  // Admin TOTY + full roster sync on /panel
+  // Admin TOTY + full roster sync on /panel and /toty
   useEffect(() => {
-    if (activeSection !== 'panel') {
+    if (activeSection !== 'panel' && activeSection !== 'toty') {
       setTotyRealtimeActive(false);
       return;
     }
@@ -522,6 +527,30 @@ export function useTotySync({
     }
   };
 
+  const handleSaveTotyRevealConfig = async (config: TotyRevealConfig) => {
+    if (!isAdminOrModerator(currentUser)) {
+      throw new Error('Solo administración puede configurar la experiencia de revelación TOTY.');
+    }
+    const normalized = normalizeTotyRevealConfig({
+      ...config,
+      updatedAt: new Date().toISOString(),
+    });
+    try {
+      await saveFirestoreSettings({
+        temporada: stateRef.current.temporada,
+        totyRevealConfig: normalized,
+      });
+      const publicConfig = toPublicTotyRevealConfig(normalized);
+      setState((prev) => ({
+        ...prev,
+        totyRevealConfig: publicConfig,
+      }));
+    } catch (err) {
+      reportCloudError('Error guardando configuración de revelación TOTY', err);
+      throw err;
+    }
+  };
+
   const handleSubmitTotyBallot = async (
     disciplineIdOrBatch: DisciplineId | TotyBallotSubmissionInput[],
     selections?: Record<string, string>
@@ -665,6 +694,7 @@ export function useTotySync({
     handleResetTotyConfig,
     handleSaveTotyDeadline,
     handleSaveTotyRevealAt,
+    handleSaveTotyRevealConfig,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   };

@@ -51,8 +51,10 @@ import {
 import type {
   DisciplineId,
   DisciplineTotyConfig,
+  TotyRevealConfig,
   TournamentState,
 } from '../types/tournament';
+import { AdminTotyRevealEditor } from './AdminTotyRevealEditor';
 import { TeamCrest } from './TeamCrest';
 
 interface AdminTotyManagerProps {
@@ -63,6 +65,8 @@ interface AdminTotyManagerProps {
   onResetTotyConfig: (disciplineId: DisciplineId) => Promise<void>;
   onSaveTotyDeadline?: (deadlineIso: string | null) => Promise<void>;
   onSaveTotyRevealAt?: (revealIso: string | null) => Promise<void>;
+  onSaveTotyRevealConfig?: (config: TotyRevealConfig) => Promise<void>;
+  onOpenTotyReveal?: () => void;
   onMigrateTotyFromFirestore?: () => Promise<{
     migratedBallots: number;
     migratedConfigs: number;
@@ -90,6 +94,8 @@ export function AdminTotyManager({
   onResetTotyConfig,
   onSaveTotyDeadline,
   onSaveTotyRevealAt,
+  onSaveTotyRevealConfig,
+  onOpenTotyReveal,
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
 }: AdminTotyManagerProps) {
@@ -1024,6 +1030,15 @@ export function AdminTotyManager({
             </div>
           )}
         </div>
+      )}
+
+      {/* Interactive /toty Reveal Stage Launcher & Editable Blank Cards */}
+      {onSaveTotyRevealConfig && (
+        <AdminTotyRevealEditor
+          config={state.totyRevealConfig}
+          onSaveConfig={onSaveTotyRevealConfig}
+          onOpenTotyReveal={onOpenTotyReveal}
+        />
       )}
 
       {/* 8-Discipline Selector Strip */}

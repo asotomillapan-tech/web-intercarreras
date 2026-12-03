@@ -11,6 +11,7 @@ export type NavSection =
   | 'transferencias-publicas'
   | 'cuenta'
   | 'panel'
+  | 'toty'
   | 'privacidad';
 
 export type EntityDeepLinkType = 'team' | 'match' | 'news';
@@ -43,6 +44,7 @@ export const SECTION_ROUTE_PATHS: Record<NavSection, string> = {
   'transferencias-publicas': '/transferencias-oficiales',
   cuenta: '/mi-cuenta',
   panel: '/panel',
+  toty: '/toty',
   privacidad: '/privacidad',
 };
 
@@ -59,6 +61,7 @@ export const SECTION_PAGE_TITLES: Record<NavSection, string> = {
   'transferencias-publicas': `Transferencias Oficiales · ${BASE_SITE_TITLE}`,
   cuenta: `Mi Cuenta · ${BASE_SITE_TITLE}`,
   panel: `Panel Oficial · ${BASE_SITE_TITLE}`,
+  toty: `Revelación TOTY · ${BASE_SITE_TITLE}`,
   privacidad: `Política de Privacidad · ${BASE_SITE_TITLE}`,
 };
 
@@ -93,6 +96,7 @@ const PATH_TO_SECTION_MAP: Readonly<Record<string, NavSection>> = {
   '/mi-cuenta': 'cuenta',
   '/cuenta': 'cuenta',
   '/panel': 'panel',
+  '/toty': 'toty',
   '/noticias': 'inicio',
   '/privacidad': 'privacidad',
   '/politica-de-privacidad': 'privacidad',

@@ -586,6 +586,26 @@ export interface VotingSectionsConfig {
   posiciones: boolean;
 }
 
+export type TotyRevealCardAccent = 'ice' | 'cobalt' | 'gold' | 'obsidian';
+
+export interface TotyRevealBlankCard {
+  id: string;
+  label: string;
+  subtitle: string;
+  positionTag: string;
+  accentTone: TotyRevealCardAccent;
+  /** Optional custom blank card image (data URI, HTTPS URL, or backend binary proxy URL). */
+  customImageUrl?: string;
+}
+
+export interface TotyRevealConfig {
+  introEnabled: boolean;
+  headline: string;
+  ctaLabel: string;
+  blankCards: TotyRevealBlankCard[];
+  updatedAt?: string;
+}
+
 export interface TournamentState {
   temporada: string;
   homeFeatured?: HomeFeaturedConfig;
@@ -609,6 +629,8 @@ export interface TournamentState {
   totyVotingDeadline?: string;
   /** Optional ISO-8601 scheduled timestamp for the official TOTY reveal announcement. */
   totyRevealAt?: string;
+  /** Admin-editable configuration for the interactive /toty reveal experience and intro blank cards. */
+  totyRevealConfig?: TotyRevealConfig;
   photos: PhotoEntry[];
   news: NewsArticle[];
   leyendasLeaderboard: LeyendasLeaderboardEntry[];

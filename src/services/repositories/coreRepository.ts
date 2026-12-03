@@ -6,6 +6,7 @@ import type {
   MasterSheetsConfig,
   Match,
   Team,
+  TotyRevealConfig,
   TournamentState,
   VotingSectionsConfig,
 } from '../../types/tournament';
@@ -58,6 +59,7 @@ export async function saveFirestoreSettings(settings: {
   votingSections?: VotingSectionsConfig;
   totyVotingDeadline?: string | null;
   totyRevealAt?: string | null;
+  totyRevealConfig?: TotyRevealConfig;
 }): Promise<void> {
   await tursoRequest('/settings', {
     method: 'PUT',

@@ -58,6 +58,9 @@ const AccountView = lazy(() =>
 const AdminRefereeView = lazy(() =>
   import('./components/AdminRefereeView').then((m) => ({ default: m.AdminRefereeView }))
 );
+const TotyRevealView = lazy(() =>
+  import('./components/TotyRevealView').then((m) => ({ default: m.TotyRevealView }))
+);
 const PrivacyPolicyView = lazy(() =>
   import('./components/PrivacyPolicyView').then((m) => ({ default: m.PrivacyPolicyView }))
 );
@@ -179,6 +182,7 @@ function AppContent() {
     handleResetTotyConfig,
     handleSaveTotyDeadline,
     handleSaveTotyRevealAt,
+    handleSaveTotyRevealConfig,
     handleMigrateTotyFromFirestore,
     handleImportLocalTotyBackup,
   } = useTotySync({
@@ -309,18 +313,23 @@ function AppContent() {
     [openPanelSubTab, openTeamModal]
   );
 
+  const isFullscreenTotyReveal = activeSection === 'toty';
+
   return (
     <div className="min-h-screen flex flex-col bg-[#050507] text-zinc-100">
-      <Navbar
-        activeSection={activeSection}
-        currentUser={currentUser}
-        state={state}
-        onNavigate={handleNavigate}
-        onOpenAuth={() => setAuthModalOpen(true)}
-        onOpenMatchModal={(match) => openMatchModal(match.id)}
-      />
+      {!isFullscreenTotyReveal && (
+        <Navbar
+          activeSection={activeSection}
+          currentUser={currentUser}
+          state={state}
+          onNavigate={handleNavigate}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenMatchModal={(match) => openMatchModal(match.id)}
+        />
+      )}
 
-      {!(activeSection === 'panel' && isAdminOrModerator(currentUser)) &&
+      {!isFullscreenTotyReveal &&
+        !(activeSection === 'panel' && isAdminOrModerator(currentUser)) &&
         !(activeSection !== 'privacidad' && initialSyncPhase === 'error') &&
         shouldShowPublicReadNotice({
           summary: syncHealth,
@@ -574,12 +583,24 @@ function AppContent() {
                     onResetTotyConfig={handleResetTotyConfig}
                     onSaveTotyDeadline={handleSaveTotyDeadline}
                     onSaveTotyRevealAt={handleSaveTotyRevealAt}
+                    onSaveTotyRevealConfig={handleSaveTotyRevealConfig}
+                    onOpenTotyReveal={() => handleNavigate('toty')}
                     onMigrateTotyFromFirestore={handleMigrateTotyFromFirestore}
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}
                     onSaveHomeFeatured={handleSaveHomeFeatured}
                     onRefreshUsers={handleRefreshUsers}
                     syncHealth={syncHealth}
                     onRetryCloudSync={handleRetryInitialSync}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
+                {activeSection === 'toty' && (
+                  <TotyRevealView
+                    state={state}
+                    currentUser={currentUser}
+                    onBackToPanel={() => openPanelSubTab('toty')}
+                    onNavigate={handleNavigate}
                     onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}
@@ -593,12 +614,14 @@ function AppContent() {
         )}
       </main>
 
-      <Footer
-        onNavigate={handleNavigate}
-        hasOpenRegistrations={Object.values(state.configs).some(
-          (c) => c.inscripcionesAbiertas
-        )}
-      />
+      {!isFullscreenTotyReveal && (
+        <Footer
+          onNavigate={handleNavigate}
+          hasOpenRegistrations={Object.values(state.configs).some(
+            (c) => c.inscripcionesAbiertas
+          )}
+        />
+      )}
 
       <OfflineIndicator />
 

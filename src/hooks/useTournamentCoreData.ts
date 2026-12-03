@@ -391,6 +391,7 @@ export function useTournamentCoreData({
           totyRevealAt: core.settings
             ? core.settings.totyRevealAt || undefined
             : prev.totyRevealAt,
+          totyRevealConfig: core.settings?.totyRevealConfig ?? prev.totyRevealConfig,
           votingSections: core.settings?.votingSections
             ? normalizeVotingSections(core.settings.votingSections)
             : prev.votingSections,
@@ -711,6 +712,7 @@ export function useTournamentCoreData({
     state.votingSections,
     state.totyVotingDeadline,
     state.totyRevealAt,
+    state.totyRevealConfig,
     state.configs,
     state.teams,
     state.players,
