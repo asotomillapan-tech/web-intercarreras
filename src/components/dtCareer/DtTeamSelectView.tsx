@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
@@ -74,6 +74,10 @@ export function DtTeamSelectView({
   const [universeCache, setUniverseCache] = useState<
     Partial<Record<DtDisciplineGroup, { clubs: DtClub[]; players: DtPlayer[] }>>
   >({});
+
+  useEffect(() => {
+    setUniverseCache({});
+  }, [allPlayers, awardsContext]);
 
   const currentUniverse = useMemo(() => {
     const cached = universeCache[disciplineGroup];

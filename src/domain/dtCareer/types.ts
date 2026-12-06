@@ -518,6 +518,8 @@ export interface DtCareerState {
   totyGalaPendingYear?: number | null;
   /** Seasons where the TOTY Gala has already been triggered so it runs once per year. */
   totyGalaCompletedYears?: number[];
+  /** Calibration version so legacy localStorage saves auto-upgrade to dynamic v2 OVRs. */
+  ovrCalibrationVersion?: number;
 }
 
 export interface DtDisciplineGroupMeta {

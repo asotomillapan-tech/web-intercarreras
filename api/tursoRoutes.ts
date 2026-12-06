@@ -55,6 +55,7 @@ import {
   toPublicTotyRevealConfig,
   type TotyRevealDisciplineLineup,
 } from '../src/domain/totyRevealEngine.ts';
+import { computeCommunityToty } from '../src/domain/awardsEngine.ts';
 import {
   normalizeHomeBlocksConfig,
   validateHomeBlocksConfigOnSave,
@@ -1174,6 +1175,144 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] GET /dt-career/leaderboard failed:', err);
       res.status(500).json({ error: 'No se pudo cargar el ranking global de Modo Carrera DT.' });
+    }
+  });
+
+  router.get('/dt-career/valuation-context', async (_req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const [
+        playersRs,
+        teamsRs,
+        ballotsRs,
+        configsRs,
+        playerCardsRs,
+        mvpRs,
+        champMvpRs,
+        posAwardRs,
+      ] = await client.batch(
+        [
+          { sql: 'SELECT data_json FROM players ORDER BY apellido_paterno ASC, nombre ASC', args: [] },
+          { sql: 'SELECT data_json FROM teams', args: [] },
+          { sql: 'SELECT data_json FROM toty_ballots', args: [] },
+          { sql: 'SELECT discipline_id, data_json FROM toty_configs', args: [] },
+          { sql: 'SELECT player_id FROM toty_player_cards', args: [] },
+          { sql: 'SELECT data_json FROM mvp_votes', args: [] },
+          { sql: 'SELECT data_json FROM championship_mvp_votes', args: [] },
+          { sql: 'SELECT data_json FROM position_award_votes', args: [] },
+        ],
+        'read'
+      );
+
+      const players = playersRs.rows
+        .map((row) => safeParseJson<Player | null>(row.data_json, null))
+        .filter((p): p is Player => Boolean(p))
+        .map((p) => {
+          const stripped = stripPlayerPii(p);
+          if (stripped.fotografia && stripped.fotografia.startsWith('data:')) {
+            return { ...stripped, fotografia: '' };
+          }
+          return stripped;
+        });
+
+      const teams = teamsRs.rows
+        .map((row) => safeParseJson<Team | null>(row.data_json, null))
+        .filter((t): t is Team => Boolean(t))
+        .map(stripTeamPrivateFields);
+
+      const ballots = ballotsRs.rows
+        .map((row) => safeParseJson<TotyBallotRecord | null>(row.data_json, null))
+        .filter((b): b is TotyBallotRecord => Boolean(b));
+
+      const configs: Partial<Record<DisciplineId, DisciplineTotyConfig>> = {};
+      for (const row of configsRs.rows) {
+        const d = String(row.discipline_id);
+        if (isValidDisciplineId(d)) {
+          const parsed = safeParseJson<DisciplineTotyConfig | null>(row.data_json, null);
+          if (parsed) configs[d] = parsed;
+        }
+      }
+
+      const totyWinnerIds = new Set<string>();
+      const totyRunnerUpIds = new Set<string>();
+      const totyVoteCounts: Record<string, number> = {};
+
+      for (const ballot of ballots) {
+        const seen = new Set<string>();
+        for (const pid of Object.values(ballot.selections ?? {})) {
+          if (!pid || seen.has(pid)) continue;
+          seen.add(pid);
+          totyVoteCounts[pid] = (totyVoteCounts[pid] ?? 0) + 1;
+        }
+      }
+
+      for (const discId of ALL_DISCIPLINE_IDS) {
+        const community = computeCommunityToty(
+          discId,
+          DISCIPLINE_SPORT_TYPE_MAP[discId],
+          ballots,
+          players,
+          teams,
+          configs[discId] ?? null,
+          { consolidateOutOfPositionVotes: true }
+        );
+        for (const slot of community.slots) {
+          if (slot.winner && slot.winner.votes > 0) {
+            totyWinnerIds.add(slot.winner.playerId);
+          }
+          for (const runner of slot.runnerUps.slice(0, 2)) {
+            if (runner.votes > 0 && !totyWinnerIds.has(runner.playerId)) {
+              totyRunnerUpIds.add(runner.playerId);
+            }
+          }
+        }
+      }
+
+      const customTotyCardPlayerIds = playerCardsRs.rows
+        .map((r) => String(r.player_id || '').trim())
+        .filter(Boolean);
+
+      const matchMvpCounts: Record<string, number> = {};
+      for (const row of mvpRs.rows) {
+        const v = safeParseJson<MvpVoteRecord | null>(row.data_json, null);
+        if (v?.playerId) {
+          matchMvpCounts[v.playerId] = (matchMvpCounts[v.playerId] ?? 0) + 1;
+        }
+      }
+
+      const championshipMvpCounts: Record<string, number> = {};
+      for (const row of champMvpRs.rows) {
+        const v = safeParseJson<ChampionshipMvpVoteRecord | null>(row.data_json, null);
+        if (v?.playerId) {
+          championshipMvpCounts[v.playerId] = (championshipMvpCounts[v.playerId] ?? 0) + 1;
+        }
+      }
+
+      const positionAwardCounts: Record<string, number> = {};
+      for (const row of posAwardRs.rows) {
+        const v = safeParseJson<PositionAwardVoteRecord | null>(row.data_json, null);
+        if (v?.playerId) {
+          positionAwardCounts[v.playerId] = (positionAwardCounts[v.playerId] ?? 0) + 1;
+        }
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=180');
+      res.json({
+        players,
+        awardsSummary: {
+          totyWinnerIds: Array.from(totyWinnerIds),
+          totyRunnerUpIds: Array.from(totyRunnerUpIds),
+          totyVoteCounts,
+          championshipMvpCounts,
+          positionAwardCounts,
+          matchMvpCounts,
+          customTotyCardPlayerIds,
+        },
+      });
+    } catch (err) {
+      console.error('[Turso] GET /dt-career/valuation-context failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar el contexto de valoración 2026.' });
     }
   });
 

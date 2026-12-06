@@ -1,6 +1,7 @@
 import type {
   ChampionshipMvpVoteRecord,
   DisciplineId,
+  DisciplineTotyConfig,
   Match,
   MvpVoteRecord,
   Player,
@@ -9,9 +10,11 @@ import type {
   Team,
   TotyBallotRecord,
 } from '../../types/tournament';
+import { computeCommunityToty } from '../awardsEngine';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type ClubExpectations,
+  type DtCareerState,
   type DtClub,
   type DtDisciplineGroup,
   type DtKitPattern,
@@ -21,13 +24,27 @@ import {
 } from './types';
 import { getDefaultInstructionForPosition } from './tacticsCatalog';
 
+export interface DtValuationAwardsSummary {
+  totyWinnerIds?: string[];
+  totyRunnerUpIds?: string[];
+  totyVoteCounts?: Record<string, number>;
+  championshipMvpCounts?: Record<string, number>;
+  positionAwardCounts?: Record<string, number>;
+  matchMvpCounts?: Record<string, number>;
+  customTotyCardPlayerIds?: string[];
+}
+
 export interface DtValuationAwardsContext {
   totyBallots?: TotyBallotRecord[];
+  totyConfigs?: Partial<Record<DisciplineId, DisciplineTotyConfig>>;
   mvpVotes?: MvpVoteRecord[];
   championshipMvpVotes?: ChampionshipMvpVoteRecord[];
   positionAwardVotes?: PositionAwardVoteRecord[];
   totyPlayerCards?: Record<string, string>;
+  awardsSummary?: DtValuationAwardsSummary;
 }
+
+export const CURRENT_OVR_CALIBRATION_VERSION = 2;
 
 export interface Team2026PerformanceProfile {
   played: number;
@@ -376,24 +393,24 @@ export function computeTeam2026Profile(
   }
 
   const stageMeta: Record<number, { label: string; bonus: number }> = {
-    6: { label: 'Campeón 2026', bonus: 11.5 },
-    5: { label: 'Subcampeón 2026', bonus: 8.8 },
-    4: { label: '3er Lugar 2026', bonus: 6.8 },
-    3: { label: 'Semifinalista 2026', bonus: 5.2 },
-    2: { label: 'Cuartos 2026', bonus: 3.1 },
-    1: { label: 'Octavos 2026', bonus: 1.5 },
+    6: { label: 'Campeón 2026', bonus: 7.5 },
+    5: { label: 'Subcampeón 2026', bonus: 5.5 },
+    4: { label: '3er Lugar 2026', bonus: 4.2 },
+    3: { label: 'Semifinalista 2026', bonus: 3.0 },
+    2: { label: 'Cuartos 2026', bonus: 1.8 },
+    1: { label: 'Octavos 2026', bonus: 0.8 },
     0: { label: 'Fase de Grupos 2026', bonus: 0 },
   };
 
   const divLevel = getDivisionFromDisciplineId(team.disciplineId);
   const divBase =
     team.disciplineId === 'f7-h-1'
-      ? 67
+      ? 65
       : team.disciplineId === 'f7-h-2'
-        ? 60
+        ? 58
         : team.disciplineId === 'f7-h-3'
-          ? 54
-          : 64;
+          ? 52
+          : 63;
 
   const played = playedMatches.length;
   const dg = gf - gc;
@@ -402,32 +419,32 @@ export function computeTeam2026Profile(
   let scoringAdj = 0;
   if (played > 0) {
     const ppg = (wins * 3 + draws) / played; // 0..3
-    // 1.5 ppg is neutral; 3.0 ppg gives +6.5, 0 ppg gives -5.5
-    recordAdj = (ppg - 1.45) * 4.2;
+    // 1.45 ppg is neutral; 3.0 ppg gives +4.8, 0 ppg gives -4.5
+    recordAdj = (ppg - 1.45) * 3.1;
 
     const dgPerGame = dg / played;
     const gfPerGame = gf / played;
     if (sportType === 'futbol7') {
       scoringAdj =
-        Math.max(-4.5, Math.min(5.5, dgPerGame * 1.45)) +
-        Math.max(-1, Math.min(2.5, (gfPerGame - 1.8) * 0.75));
+        Math.max(-3.2, Math.min(3.6, dgPerGame * 0.95)) +
+        Math.max(-0.8, Math.min(1.4, (gfPerGame - 1.8) * 0.45));
     } else if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
-      const scale = sportType === 'basquetbol3x3' ? 0.55 : 0.25;
-      scoringAdj = Math.max(-4.5, Math.min(5.5, dgPerGame * scale));
+      const scale = sportType === 'basquetbol3x3' ? 0.38 : 0.17;
+      scoringAdj = Math.max(-3.5, Math.min(4.0, dgPerGame * scale));
     } else {
-      scoringAdj = Math.max(-4.0, Math.min(5.0, dgPerGame * 2.2));
+      scoringAdj = Math.max(-3.2, Math.min(3.8, dgPerGame * 1.5));
     }
   } else {
-    // Gentle deterministic differentiation when no 2026 matches were loaded
     const seed = hashSeed(team.id + team.nombre);
-    recordAdj = ((seed % 7) - 3) * 0.85;
+    recordAdj = ((seed % 9) - 4) * 0.95;
   }
 
   const tinyTiebreak = ((hashSeed(team.id) % 5) - 2) * 0.35;
   const rawOvr = divBase + stageMeta[stageRank].bonus + recordAdj + scoringAdj + tinyTiebreak;
 
-  const minFloor = divLevel === 1 ? 58 : divLevel === 2 ? 53 : 49;
-  const maxCeil = divLevel === 1 ? 86 : divLevel === 2 ? 75 : 68;
+  // Keep team baseline realistic (58..80 in Primera) so squads have organic room both below AND above (TOTY 85..92)
+  const minFloor = divLevel === 1 ? 58 : divLevel === 2 ? 53 : 48;
+  const maxCeil = divLevel === 1 ? 80 : divLevel === 2 ? 71 : 64;
   const performanceOvr = Math.max(minFloor, Math.min(maxCeil, Math.round(rawOvr)));
 
   return {
@@ -479,6 +496,8 @@ function computeAgeFromDob(dob: string, seed: number): number {
 }
 
 interface PlayerVoteSignal {
+  isTotyWinner: boolean;
+  isTotyRunnerUp: boolean;
   totyBallotCount: number;
   championshipMvpCount: number;
   positionAwardCount: number;
@@ -488,6 +507,9 @@ interface PlayerVoteSignal {
 
 function buildAwardsVoteIndex(
   disciplineIds: DisciplineId[],
+  sportType: SportType,
+  allPlayers: Player[],
+  allTeams: Team[],
   awardsContext?: DtValuationAwardsContext
 ): {
   byPlayer: Map<string, PlayerVoteSignal>;
@@ -500,6 +522,8 @@ function buildAwardsVoteIndex(
     let cur = byPlayer.get(pid);
     if (!cur) {
       cur = {
+        isTotyWinner: false,
+        isTotyRunnerUp: false,
         totyBallotCount: 0,
         championshipMvpCount: 0,
         positionAwardCount: 0,
@@ -511,13 +535,84 @@ function buildAwardsVoteIndex(
     return cur;
   };
 
-  for (const ballot of awardsContext?.totyBallots ?? []) {
-    if (!allowed.has(ballot.disciplineId)) continue;
-    const seenInBallot = new Set<string>();
-    for (const pid of Object.values(ballot.selections ?? {})) {
-      if (!pid || seenInBallot.has(pid)) continue;
-      seenInBallot.add(pid);
-      ensure(pid).totyBallotCount += 1;
+  // 1. Pre-aggregated authoritative server summary (works for ALL public visitors!)
+  const summary = awardsContext?.awardsSummary;
+  if (summary) {
+    for (const pid of summary.totyWinnerIds ?? []) {
+      if (pid) ensure(pid).isTotyWinner = true;
+    }
+    for (const pid of summary.totyRunnerUpIds ?? []) {
+      if (pid) ensure(pid).isTotyRunnerUp = true;
+    }
+    for (const [pid, count] of Object.entries(summary.totyVoteCounts ?? {})) {
+      if (pid && count > 0) {
+        ensure(pid).totyBallotCount = Math.max(ensure(pid).totyBallotCount, count);
+      }
+    }
+    for (const [pid, count] of Object.entries(summary.championshipMvpCounts ?? {})) {
+      if (pid && count > 0) {
+        ensure(pid).championshipMvpCount = Math.max(ensure(pid).championshipMvpCount, count);
+      }
+    }
+    for (const [pid, count] of Object.entries(summary.positionAwardCounts ?? {})) {
+      if (pid && count > 0) {
+        ensure(pid).positionAwardCount = Math.max(ensure(pid).positionAwardCount, count);
+      }
+    }
+    for (const [pid, count] of Object.entries(summary.matchMvpCounts ?? {})) {
+      if (pid && count > 0) {
+        ensure(pid).matchMvpCount = Math.max(ensure(pid).matchMvpCount, count);
+      }
+    }
+    for (const pid of summary.customTotyCardPlayerIds ?? []) {
+      if (pid) {
+        const sig = ensure(pid);
+        sig.hasCustomTotyCard = true;
+        sig.isTotyWinner = true;
+      }
+    }
+  }
+
+  // 2. Client-side raw ballots (admin session / unit tests) -> run authoritative computeCommunityToty
+  const rawBallots = (awardsContext?.totyBallots ?? []).filter((b) =>
+    allowed.has(b.disciplineId)
+  );
+  if (rawBallots.length > 0) {
+    const ballotCounts = new Map<string, number>();
+    for (const ballot of rawBallots) {
+      const seenInBallot = new Set<string>();
+      for (const pid of Object.values(ballot.selections ?? {})) {
+        if (!pid || seenInBallot.has(pid)) continue;
+        seenInBallot.add(pid);
+        ballotCounts.set(pid, (ballotCounts.get(pid) ?? 0) + 1);
+      }
+    }
+    for (const [pid, count] of ballotCounts.entries()) {
+      ensure(pid).totyBallotCount = Math.max(ensure(pid).totyBallotCount, count);
+    }
+
+    for (const discId of disciplineIds) {
+      const discBallots = rawBallots.filter((b) => b.disciplineId === discId);
+      if (discBallots.length === 0) continue;
+      const community = computeCommunityToty(
+        discId,
+        sportType,
+        discBallots,
+        allPlayers,
+        allTeams,
+        awardsContext?.totyConfigs?.[discId] ?? null,
+        { consolidateOutOfPositionVotes: true }
+      );
+      for (const slot of community.slots) {
+        if (slot.winner && slot.winner.votes > 0) {
+          ensure(slot.winner.playerId).isTotyWinner = true;
+        }
+        for (const runner of slot.runnerUps.slice(0, 2)) {
+          if (runner.votes > 0 && !ensure(runner.playerId).isTotyWinner) {
+            ensure(runner.playerId).isTotyRunnerUp = true;
+          }
+        }
+      }
     }
   }
 
@@ -538,7 +633,9 @@ function buildAwardsVoteIndex(
 
   for (const [pid, url] of Object.entries(awardsContext?.totyPlayerCards ?? {})) {
     if (url && url.trim().length > 0) {
-      ensure(pid).hasCustomTotyCard = true;
+      const sig = ensure(pid);
+      sig.hasCustomTotyCard = true;
+      sig.isTotyWinner = true;
     }
   }
 
@@ -745,136 +842,315 @@ function createSyntheticPlayer(params: {
   };
 }
 
-/**
- * Computes each player's 2027 NOT F.C OVR anchored in real 2026 championship data:
- * 1. Team's 2026 performance OVR + collective stage achieved (Champion/Final/3rd/Semi/QF)
- * 2. Individual 2026 stats (position-fair: keepers/defenders rewarded for team defense & clean sheets!)
- * 3. TOTY ballots, Championship MVP votes, Position Award votes & Match MVP votes
- */
-function computeCalibratedPlayerOvr(params: {
+interface SquadCalibrationCandidate {
   raw: Player;
   pos: string;
+  age: number;
+  seed: number;
+  rawScore: number;
+  isTotyWinner: boolean;
+  isMajorAwardWinner: boolean;
+  votePriorityScore: number;
+  totyTag?: string;
+}
+
+/**
+ * Computes a smooth bell-shaped deterministic individual talent spread in [-5.5, +4.2]
+ * by combining two independent hashes (triangular distribution) + dorsal starter signal.
+ */
+function computeDeterministicTalentDelta(raw: Player, seed: number): number {
+  const h1 = (seed % 101) / 100; // 0..1
+  const h2 = (hashSeed(`${raw.id}-arch-${raw.dorsal || 0}-${raw.apellidoPaterno || ''}`) % 101) / 100;
+  const bell = (h1 + h2) / 2; // 0..1 peaked around 0.5
+  let delta = (bell - 0.52) * 10.5; // approx -5.4 .. +5.0
+
+  // Subtle realistic dorsal signal (core starters tend to hold 1..11, reserves 19+)
+  const d = raw.dorsal || 0;
+  if (d >= 1 && d <= 11) delta += 0.65;
+  else if (d >= 19) delta -= 0.95;
+
+  return Math.max(-5.5, Math.min(4.2, delta));
+}
+
+/**
+ * 2-pass squad-aware OVR calibration:
+ * - Pass 1 scores each player on individual 2026 stats, participation ratio, age curve,
+ *   natural talent hierarchy, and 2026 TOTY/MVP consensus (NEVER double-counting team stageRank).
+ * - Pass 2 ensures realistic intra-squad spread (~10-14 OVR points from bench/youth to top starter)
+ *   AND strictly elevates official TOTY 2026 winners into an exclusive top tier (+3..+6 above
+ *   non-TOTY teammates), while differentiating multiple TOTY winners on the same team.
+ */
+function calibrateClubSquadOvrs(params: {
+  realTeamPlayers: Player[];
   sportType: SportType;
   teamProfile: Team2026PerformanceProfile;
   divLevel: 1 | 2 | 3;
-  voteSignal?: PlayerVoteSignal;
-  maxTotyBallots: number;
-  maxMvpVotes: number;
-  seed: number;
-}): { ovr: number; totyTag?: string } {
-  const {
-    raw,
-    pos,
-    sportType,
-    teamProfile,
-    divLevel,
-    voteSignal,
-    maxTotyBallots,
-    maxMvpVotes,
-    seed,
-  } = params;
-
-  const st = raw.stats ?? {
-    partidosJugados: 0,
-    goles: 0,
-    asistencias: 0,
-    tarjetasAmarillas: 0,
-    tarjetasRojas: 0,
-    puntos: 0,
-    rebotes: 0,
-    triples: 0,
-    faltas: 0,
-    aces: 0,
-    bloqueos: 0,
+  voteIndex: {
+    byPlayer: Map<string, PlayerVoteSignal>;
+    maxTotyBallots: number;
+    maxMvpVotes: number;
   };
-  const pj = Math.max(0, st.partidosJugados || 0);
+}): Map<string, { ovr: number; totyTag?: string }> {
+  const { realTeamPlayers, sportType, teamProfile, divLevel, voteIndex } = params;
+  const result = new Map<string, { ovr: number; totyTag?: string }>();
+  if (realTeamPlayers.length === 0) return result;
 
-  // Anchor player around team's 2026 strength (slightly below so stars rise above team average)
-  let score = teamProfile.performanceOvr - 2.5;
+  const teamHasAppearancesRecorded = realTeamPlayers.some(
+    (p) => (p.stats?.partidosJugados || 0) > 0
+  );
+  const maxSquadPj = Math.max(
+    1,
+    teamProfile.played,
+    ...realTeamPlayers.map((p) => p.stats?.partidosJugados || 0)
+  );
 
-  // Collective achievement bonus (champions & finalists have battle-tested rosters)
-  if (teamProfile.stageRank >= 6) score += 3.2;
-  else if (teamProfile.stageRank === 5) score += 2.3;
-  else if (teamProfile.stageRank === 4) score += 1.6;
-  else if (teamProfile.stageRank === 3) score += 1.1;
-  else if (teamProfile.stageRank === 2) score += 0.5;
+  // Division bounds: non-TOTY players stay below the TOTY tier so TOTY stars truly stand out
+  const minFloor = divLevel === 1 ? 58 : divLevel === 2 ? 52 : 48;
+  const nonTotyMaxCeil = divLevel === 1 ? 84 : divLevel === 2 ? 75 : 68;
+  const mvpNonTotyMaxCeil = divLevel === 1 ? 86 : divLevel === 2 ? 77 : 70;
+  const totyMaxCeil = divLevel === 1 ? 92 : divLevel === 2 ? 82 : 75;
 
-  // Individual stats contribution (sport & position aware)
-  if (sportType === 'futbol7') {
-    const isDefensive = pos === 'POR' || pos === 'DEF';
-    const goalsImpact = Math.min(8.5, (st.goles || 0) * (isDefensive ? 1.85 : 1.15));
-    const assistsImpact = Math.min(4.5, (st.asistencias || 0) * 0.9);
-    const appearanceImpact = Math.min(2.6, pj * 0.35);
+  // PASS 1: Individual raw merit score per player (anchored around teamProfile.performanceOvr - 1.8)
+  const candidates: SquadCalibrationCandidate[] = realTeamPlayers.map((raw, idx) => {
+    const seed = hashSeed(raw.id + raw.nombre);
+    const pos = normalizePosition(raw.posicion, sportType, idx);
+    const age = computeAgeFromDob(raw.fechaNacimiento, seed);
+    const st = raw.stats ?? {
+      partidosJugados: 0,
+      goles: 0,
+      asistencias: 0,
+      tarjetasAmarillas: 0,
+      tarjetasRojas: 0,
+      puntos: 0,
+      rebotes: 0,
+      triples: 0,
+      faltas: 0,
+      aces: 0,
+      bloqueos: 0,
+    };
 
-    let defensiveImpact = 0;
-    if (isDefensive && teamProfile.played > 0) {
-      const gcPerGame = teamProfile.gc / teamProfile.played;
-      const csRate = teamProfile.cleanSheets / teamProfile.played;
-      // Low goals conceded & high clean sheet rate reward POR & DEF fairly
-      defensiveImpact = Math.max(-2, Math.min(6.2, (2.2 - gcPerGame) * 2.1 + csRate * 3.5));
+    const pj = Math.max(0, st.partidosJugados || 0);
+    const playRatio = teamHasAppearancesRecorded
+      ? Math.max(0, Math.min(1, pj / maxSquadPj))
+      : 0.65;
+
+    // Anchor slightly below team OVR so starters average around team OVR & bench dips naturally below
+    let score = teamProfile.performanceOvr - 1.8;
+
+    // Participation impact separates regular starters (+1.8) from bench/unused reserves (-3.2)
+    if (teamHasAppearancesRecorded) {
+      score += (playRatio - 0.58) * 5.0;
     }
 
-    const disciplinePenalty = Math.min(2.5, (st.tarjetasRojas || 0) * 1.1 + (st.tarjetasAmarillas || 0) * 0.2);
-    score += goalsImpact + assistsImpact + appearanceImpact + defensiveImpact - disciplinePenalty;
-  } else if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
-    const ptsScale = sportType === 'basquetbol3x3' ? 0.32 : 0.14;
-    const ptsImpact = Math.min(8.5, (st.puntos || 0) * ptsScale);
-    const rebImpact = Math.min(3.5, (st.rebotes || 0) * 0.25);
-    const triImpact = Math.min(2.5, (st.triples || 0) * 0.45);
-    const appImpact = Math.min(2.2, pj * 0.3);
-    score += ptsImpact + rebImpact + triImpact + appImpact;
-  } else {
-    // Voleibol
-    const ptsImpact = Math.min(7.5, (st.puntos || 0) * 0.22);
-    const aceImpact = Math.min(3.8, (st.aces || 0) * 0.65);
-    const blkImpact = Math.min(3.8, (st.bloqueos || 0) * 0.65);
-    const appImpact = Math.min(2.2, pj * 0.3);
-    score += ptsImpact + aceImpact + blkImpact + appImpact;
-  }
+    // Individual stats (concave scaling — never overflows into ceiling)
+    let statMerit = 0;
+    if (sportType === 'futbol7') {
+      const isDefensive = pos === 'POR' || pos === 'DEF';
+      const goals = Math.max(0, st.goles || 0);
+      const assists = Math.max(0, st.asistencias || 0);
+      const goalsImpact =
+        goals > 0
+          ? Math.min(7.2, Math.sqrt(goals) * (isDefensive ? 2.4 : 1.9) + goals * 0.12)
+          : 0;
+      const assistsImpact = assists > 0 ? Math.min(2.8, Math.sqrt(assists) * 1.05) : 0;
 
-  // Seleccionado UFRO bump
-  if (raw.esSeleccionadoUfro) {
-    score += 3.2;
-  }
+      // Defensive bonus scaled by actual participation so bench defenders don't get free clean-sheet credit
+      let defensiveImpact = 0;
+      if (isDefensive && teamProfile.played > 0) {
+        const gcPerGame = teamProfile.gc / teamProfile.played;
+        const csRate = teamProfile.cleanSheets / teamProfile.played;
+        defensiveImpact =
+          Math.max(-1.6, Math.min(2.8, (1.85 - gcPerGame) * 1.15 + csRate * 1.7)) *
+          Math.max(0.25, playRatio);
+      }
 
-  // TOTY & MVP vote consensus boost from 2026 championship
-  let totyTag: string | undefined;
-  if (voteSignal) {
-    let voteBoost = 0;
-    if (voteSignal.totyBallotCount > 0) {
-      const share = maxTotyBallots > 0 ? voteSignal.totyBallotCount / maxTotyBallots : 1;
-      voteBoost += 2.5 + share * 5.0; // up to +7.5 for top TOTY vote-getter
-      if (share >= 0.45 || voteSignal.totyBallotCount >= 3) {
+      const disciplinePenalty = Math.min(
+        2.2,
+        (st.tarjetasRojas || 0) * 0.9 + (st.tarjetasAmarillas || 0) * 0.16
+      );
+      statMerit = goalsImpact + assistsImpact + defensiveImpact - disciplinePenalty;
+    } else if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
+      const ptsScale = sportType === 'basquetbol3x3' ? 0.65 : 0.42;
+      const pts = Math.max(0, st.puntos || 0);
+      const ptsImpact = pts > 0 ? Math.min(7.2, Math.sqrt(pts) * ptsScale + pts * 0.03) : 0;
+      const rebImpact = Math.min(2.8, Math.sqrt(Math.max(0, st.rebotes || 0)) * 0.55);
+      const triImpact = Math.min(2.2, Math.sqrt(Math.max(0, st.triples || 0)) * 0.65);
+      statMerit = ptsImpact + rebImpact + triImpact;
+    } else {
+      const pts = Math.max(0, st.puntos || 0);
+      const ptsImpact = pts > 0 ? Math.min(6.5, Math.sqrt(pts) * 0.55) : 0;
+      const aceImpact = Math.min(3.0, Math.sqrt(Math.max(0, st.aces || 0)) * 0.95);
+      const blkImpact = Math.min(3.0, Math.sqrt(Math.max(0, st.bloqueos || 0)) * 0.95);
+      statMerit = ptsImpact + aceImpact + blkImpact;
+    }
+    score += statMerit;
+
+    // Age & experience curve (youngsters start lower OVR with higher growth ceiling)
+    if (age <= 19) score -= 2.3;
+    else if (age === 20) score -= 0.9;
+    else if (age >= 21 && age <= 24) score += 0.75;
+    else score += 0.35;
+
+    // Seleccionado UFRO bonus
+    if (raw.esSeleccionadoUfro) {
+      score += 2.5;
+    }
+
+    // Deterministic individual talent hierarchy (prevents cloned OVRs across squadmates)
+    score += computeDeterministicTalentDelta(raw, seed);
+
+    // 2026 TOTY & MVP awards tiering
+    const voteSignal = voteIndex.byPlayer.get(raw.id);
+    let isTotyWinner = false;
+    let isMajorAwardWinner = false;
+    let votePriorityScore = statMerit;
+    let totyTag: string | undefined;
+
+    if (voteSignal) {
+      const ballotShare =
+        voteIndex.maxTotyBallots > 0
+          ? voteSignal.totyBallotCount / voteIndex.maxTotyBallots
+          : voteSignal.totyBallotCount > 0
+            ? 1
+            : 0;
+      const mvpWeighted =
+        voteSignal.championshipMvpCount * 2.5 +
+        voteSignal.positionAwardCount * 1.4 +
+        voteSignal.matchMvpCount;
+      const mvpShare =
+        voteIndex.maxMvpVotes > 0
+          ? mvpWeighted / voteIndex.maxMvpVotes
+          : mvpWeighted > 0
+            ? 1
+            : 0;
+
+      votePriorityScore +=
+        voteSignal.totyBallotCount * 2.2 +
+        mvpWeighted * 1.8 +
+        (voteSignal.hasCustomTotyCard ? 4 : 0);
+
+      if (voteSignal.isTotyWinner || voteSignal.hasCustomTotyCard) {
+        isTotyWinner = true;
         totyTag = 'TOTY 2026';
+        // Official TOTY 2026 winners jump clearly above regular squadmates
+        const winnerBoost = 5.8 + ballotShare * 2.6 + mvpShare * 1.8;
+        score += Math.min(10.0, winnerBoost);
+      } else if (
+        voteSignal.isTotyRunnerUp ||
+        voteSignal.championshipMvpCount > 0 ||
+        voteSignal.positionAwardCount > 0
+      ) {
+        isMajorAwardWinner =
+          voteSignal.championshipMvpCount > 0 || voteSignal.positionAwardCount > 0;
+        totyTag = isMajorAwardWinner ? 'Premiado 2026' : 'Finalista TOTY';
+        const runnerBoost = 2.6 + ballotShare * 1.8 + mvpShare * 1.6;
+        score += Math.min(5.2, runnerBoost);
+      } else if (voteSignal.totyBallotCount > 0 || voteSignal.matchMvpCount > 0) {
+        const mentionBoost = 1.0 + ballotShare * 1.4 + mvpShare * 1.1;
+        score += Math.min(2.8, mentionBoost);
       }
     }
-    const mvpWeighted =
-      voteSignal.championshipMvpCount * 2 +
-      voteSignal.matchMvpCount +
-      voteSignal.positionAwardCount;
-    if (mvpWeighted > 0) {
-      const mvpShare = maxMvpVotes > 0 ? mvpWeighted / maxMvpVotes : 1;
-      voteBoost += 1.5 + mvpShare * 3.2;
-      if (!totyTag && (voteSignal.championshipMvpCount > 0 || voteSignal.positionAwardCount > 0)) {
-        totyTag = 'Premiado 2026';
-      }
-    }
-    if (voteSignal.hasCustomTotyCard) {
-      voteBoost = Math.max(voteBoost, 5.5);
-      totyTag = 'TOTY 2026';
-    }
-    score += Math.min(10.5, voteBoost);
+
+    return {
+      raw,
+      pos,
+      age,
+      seed,
+      rawScore: score,
+      isTotyWinner,
+      isMajorAwardWinner,
+      votePriorityScore,
+      totyTag,
+    };
+  });
+
+  // PASS 2A: Calibrate non-TOTY squad members with organic intra-squad dispersion
+  const nonToty = candidates.filter((c) => !c.isTotyWinner);
+  const totyWinners = candidates.filter((c) => c.isTotyWinner);
+
+  const nonTotyFinalScores = new Map<string, number>();
+
+  if (nonToty.length > 0) {
+    // Sort non-TOTY players from strongest to weakest so rank-based polish preserves merit order
+    const sortedNonToty = [...nonToty].sort(
+      (a, b) => b.rawScore - a.rawScore || (a.seed % 97) - (b.seed % 97)
+    );
+    const meanRaw =
+      sortedNonToty.reduce((acc, c) => acc + c.rawScore, 0) / sortedNonToty.length;
+    const minRaw = sortedNonToty[sortedNonToty.length - 1].rawScore;
+    const maxRaw = sortedNonToty[0].rawScore;
+    const currentSpread = maxRaw - minRaw;
+
+    // Target realistic squad span: e.g. ~11-13 OVR points across a full 12-16 player roster
+    const desiredMinSpread = Math.min(13, Math.max(4, (sortedNonToty.length - 1) * 1.05));
+    const stretchFactor =
+      sortedNonToty.length >= 4 && currentSpread > 0.25 && currentSpread < desiredMinSpread
+        ? Math.min(1.85, desiredMinSpread / currentSpread)
+        : 1;
+
+    // Keep squad anchor slightly below team performanceOvr so top starters rise above & bench sits below
+    const squadAnchor = Math.min(
+      nonTotyMaxCeil - 5,
+      Math.max(minFloor + 4, teamProfile.performanceOvr - 2.2)
+    );
+    // Blend meanRaw toward squadAnchor so dominant teams don't float every bench player into the 80s
+    const centeredMean = meanRaw * 0.35 + squadAnchor * 0.65;
+
+    sortedNonToty.forEach((cand, rankIdx) => {
+      const n = sortedNonToty.length;
+      const pctFromBottom = n > 1 ? (n - 1 - rankIdx) / (n - 1) : 0.6; // 1.0 = best, 0.0 = worst
+
+      // Stretched raw deviation + smooth rank curve (-5.5 bench/youth to +4.2 top non-TOTY starter)
+      const stretched = centeredMean + (cand.rawScore - meanRaw) * stretchFactor;
+      const rankTarget = squadAnchor - 5.2 + pctFromBottom * Math.min(9.8, 3.5 + n * 0.58);
+      let finalScore = stretched * 0.58 + rankTarget * 0.42;
+
+      const cap = cand.isMajorAwardWinner ? mvpNonTotyMaxCeil : nonTotyMaxCeil;
+      const clamped = Math.max(minFloor, Math.min(cap, Math.round(finalScore)));
+      nonTotyFinalScores.set(cand.raw.id, clamped);
+      result.set(cand.raw.id, { ovr: clamped, totyTag: cand.totyTag });
+    });
   }
 
-  // Subtle deterministic variation (±2) so squadmates with identical 0-stat lines aren't cloned
-  const subtleSpread = ((seed % 5) - 2) * 0.9;
-  score += subtleSpread;
+  // PASS 2B: Calibrate Official TOTY 2026 Winners — strictly above non-TOTY teammates & distinct from each other
+  if (totyWinners.length > 0) {
+    const bestNonTotyOvr =
+      nonTotyFinalScores.size > 0
+        ? Math.max(...Array.from(nonTotyFinalScores.values()))
+        : Math.min(nonTotyMaxCeil - 2, teamProfile.performanceOvr + 1);
 
-  const minFloor = divLevel === 1 ? 56 : divLevel === 2 ? 52 : 48;
-  const maxCeil = divLevel === 1 ? 89 : divLevel === 2 ? 79 : 72;
-  const ovr = Math.max(minFloor, Math.min(maxCeil, Math.round(score)));
+    // Sort club's TOTY winners by votes + MVP + stats so multiple TOTY winners on the same team are ranked cleanly
+    const sortedWinners = [...totyWinners].sort(
+      (a, b) =>
+        b.votePriorityScore - a.votePriorityScore ||
+        b.rawScore - a.rawScore ||
+        (a.seed % 97) - (b.seed % 97)
+    );
 
-  return { ovr, totyTag };
+    const floorAboveTeammates = Math.min(totyMaxCeil - 2, bestNonTotyOvr + 3);
+    let prevWinnerOvr = totyMaxCeil + 2;
+
+    sortedWinners.forEach((winner, idx) => {
+      // Base TOTY rating anchored well above the squad, boosted by team strength & vote dominance
+      const rankStep = idx === 0 ? 2 : idx === 1 ? 0.5 : -0.8 * (idx - 1);
+      const targetBase = Math.max(
+        floorAboveTeammates + (idx === 0 && sortedWinners.length > 1 ? 2 : 0),
+        Math.round(winner.rawScore * 0.5 + (teamProfile.performanceOvr + 7.5 + rankStep) * 0.5)
+      );
+
+      let finalOvr = Math.max(floorAboveTeammates, Math.min(totyMaxCeil, targetBase));
+
+      // Differentiate multiple TOTY winners on the same club (e.g., 91, 89, 87 instead of 89, 89, 89)
+      if (idx > 0 && finalOvr >= prevWinnerOvr) {
+        finalOvr = Math.max(floorAboveTeammates, prevWinnerOvr - 1);
+      }
+      prevWinnerOvr = finalOvr;
+
+      result.set(winner.raw.id, { ovr: finalOvr, totyTag: 'TOTY 2026' });
+    });
+  }
+
+  return result;
 }
 
 export function buildDisciplineUniverse(
@@ -885,10 +1161,19 @@ export function buildDisciplineUniverse(
   awardsContext?: DtValuationAwardsContext
 ): { clubs: DtClub[]; players: DtPlayer[] } {
   const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
-  const female = disciplineGroup === 'f7-m' || disciplineGroup === 'basquet-3x3-m' || disciplineGroup === 'voley-m';
+  const female =
+    disciplineGroup === 'f7-m' ||
+    disciplineGroup === 'basquet-3x3-m' ||
+    disciplineGroup === 'voley-m';
 
   const groupTeams = allTeams.filter((t) => meta.disciplineIds.includes(t.disciplineId));
-  const voteIndex = buildAwardsVoteIndex(meta.disciplineIds, awardsContext);
+  const voteIndex = buildAwardsVoteIndex(
+    meta.disciplineIds,
+    meta.sportType,
+    allPlayers,
+    allTeams,
+    awardsContext
+  );
 
   const clubs: DtClub[] = [];
   const players: DtPlayer[] = [];
@@ -898,29 +1183,34 @@ export function buildDisciplineUniverse(
     const divLevel = meta.hasDivisions ? getDivisionFromDisciplineId(team.disciplineId) : 1;
     const teamProfile = computeTeam2026Profile(team, allMatches, meta.sportType);
 
-    const realTeamPlayers = allPlayers.filter((p) => p.teamId === team.id);
+    const realTeamPlayers = allPlayers
+      .filter((p) => p.teamId === team.id)
+      .slice(0, meta.maxSquadSize);
+    const calibratedMap = calibrateClubSquadOvrs({
+      realTeamPlayers,
+      sportType: meta.sportType,
+      teamProfile,
+      divLevel,
+      voteIndex,
+    });
+
     const clubSquad: DtPlayer[] = [];
     const usedDorsals = new Set<number>();
 
-    realTeamPlayers.slice(0, meta.maxSquadSize).forEach((raw, idx) => {
+    realTeamPlayers.forEach((raw, idx) => {
       const seed = hashSeed(raw.id + raw.nombre);
       const pos = normalizePosition(raw.posicion, meta.sportType, idx);
-      const { ovr, totyTag } = computeCalibratedPlayerOvr({
-        raw,
-        pos,
-        sportType: meta.sportType,
-        teamProfile,
-        divLevel,
-        voteSignal: voteIndex.byPlayer.get(raw.id),
-        maxTotyBallots: voteIndex.maxTotyBallots,
-        maxMvpVotes: voteIndex.maxMvpVotes,
-        seed,
-      });
+      const calibrated = calibratedMap.get(raw.id) ?? {
+        ovr: Math.max(52, Math.min(82, teamProfile.performanceOvr - 2 + (seed % 7) - 3)),
+        totyTag: undefined,
+      };
+      const ovr = calibrated.ovr;
+      const totyTag = calibrated.totyTag;
 
       const age = computeAgeFromDob(raw.fechaNacimiento, seed);
       const potential = Math.min(
-        92,
-        Math.max(ovr, ovr + (age <= 20 ? 7 : age <= 22 ? 4 : 2))
+        94,
+        Math.max(ovr, ovr + (age <= 19 ? 8 : age <= 21 ? 5 : age <= 23 ? 3 : 1))
       );
 
       let dorsal = raw.dorsal || idx + 1;
@@ -930,9 +1220,17 @@ export function buildDisciplineUniverse(
       const marketValue = computePlayerMarketValue(ovr, age, potential);
       const salary = computePlayerSalary(ovr);
       const role: DtPlayerRole =
-        ovr >= 75 ? 'Estrella' : ovr >= 66 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
+        totyTag === 'TOTY 2026' || ovr >= teamProfile.performanceOvr + 3
+          ? 'Estrella'
+          : ovr >= teamProfile.performanceOvr - 2
+            ? 'Titular'
+            : age <= 19
+              ? 'Promesa'
+              : 'Rotación';
 
-      const fullName = [raw.nombre, raw.apellidoPaterno].filter(Boolean).join(' ').trim() || `Jugador ${idx + 1}`;
+      const fullName =
+        [raw.nombre, raw.apellidoPaterno].filter(Boolean).join(' ').trim() ||
+        `Jugador ${idx + 1}`;
       clubSquad.push({
         id: raw.id,
         name: fullName,
@@ -972,10 +1270,12 @@ export function buildDisciplineUniverse(
       });
     });
 
-    // Ensure every team has a playable squad (starters + bench)
+    // Ensure every team has a playable squad (starters + bench) with natural OVR spread
     const minPlayable = Math.min(meta.maxSquadSize, meta.startersCount + 4);
     const positions = getSportPositions(meta.sportType);
     let synthIdx = 0;
+    const synthFloor = divLevel === 1 ? 57 : divLevel === 2 ? 52 : 48;
+    const synthCeil = divLevel === 1 ? 81 : divLevel === 2 ? 73 : 66;
     while (clubSquad.length < minPlayable) {
       let dorsal = 1 + synthIdx;
       while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
@@ -986,9 +1286,15 @@ export function buildDisciplineUniverse(
           ? 'POR'
           : positions[(clubSquad.length + synthIdx) % positions.length];
       const seed = hashSeed(`${team.id}-synth-${synthIdx}`);
+      // Spread synthetic starters/rotation players across a realistic -8 .. +3 curve
+      const tierOffset =
+        synthIdx < meta.startersCount
+          ? 2 - Math.round((synthIdx / Math.max(1, meta.startersCount - 1)) * 6)
+          : -5 - (synthIdx - meta.startersCount) * 1.5;
+      const jitter = ((seed % 5) - 2) * 0.8;
       const synthOvr = Math.max(
-        50,
-        Math.min(82, teamProfile.performanceOvr - 4 + (seed % 7))
+        synthFloor,
+        Math.min(synthCeil, Math.round(teamProfile.performanceOvr + tierOffset + jitter))
       );
       clubSquad.push(
         createSyntheticPlayer({
@@ -1015,11 +1321,13 @@ export function buildDisciplineUniverse(
       topStarters.length > 0
         ? topStarters.reduce((acc, p) => acc + p.ovr, 0) / topStarters.length
         : teamProfile.performanceOvr;
-    const strengthOvr = Math.round(teamProfile.performanceOvr * 0.55 + avgTopOvr * 0.45);
+    const strengthOvr = Math.round(teamProfile.performanceOvr * 0.45 + avgTopOvr * 0.55);
 
     const budget = computeInitialBudget(team, strengthOvr, divLevel);
     const clubValue =
-      clubSquad.reduce((acc, p) => acc + p.marketValue, 0) + budget + (divLevel === 1 ? 250_000 : 120_000);
+      clubSquad.reduce((acc, p) => acc + p.marketValue, 0) +
+      budget +
+      (divLevel === 1 ? 250_000 : 120_000);
     const expectations = estimateClubExpectations(team, strengthOvr, divLevel);
     const primaryColor = CLUB_COLOR_PALETTE[hashSeed(team.id) % CLUB_COLOR_PALETTE.length];
     const awayColor = pickContrastingAwayColor(primaryColor);
@@ -1201,3 +1509,74 @@ export function getDivisionLabel(level: 1 | 2 | 3, hasDivisions: boolean): strin
   if (level === 2) return 'Segunda División';
   return 'Tercera División';
 }
+
+/**
+ * Non-destructively upgrades an existing pre-v2 saved NOT F.C career so previously flat
+ * squad OVRs (e.g. everyone capped at 89) receive the dynamic v2 hierarchy and TOTY separation
+ * while preserving user progress, transfers, dates, match stats, and tactics.
+ */
+export function recalibrateCareerSaveOvrs(
+  career: DtCareerState,
+  allTeams: Team[],
+  allPlayers: Player[],
+  allMatches: Match[],
+  awardsContext?: DtValuationAwardsContext
+): DtCareerState {
+  if (career.ovrCalibrationVersion === CURRENT_OVR_CALIBRATION_VERSION) {
+    return career;
+  }
+
+  const fresh = buildDisciplineUniverse(
+    career.disciplineGroup,
+    allTeams,
+    allPlayers,
+    allMatches,
+    awardsContext
+  );
+  const freshPlayerById = new Map(fresh.players.map((p) => [p.id, p]));
+  const freshClubById = new Map(fresh.clubs.map((c) => [c.id, c]));
+
+  const updatedPlayers = career.players.map((p) => {
+    const ref = freshPlayerById.get(p.id);
+    if (!ref) return p;
+    return {
+      ...p,
+      ovr: ref.ovr,
+      potential: Math.max(ref.ovr, ref.potential),
+      marketValue: ref.marketValue,
+      salary: ref.salary,
+      releaseClause: ref.releaseClause,
+      role: ref.role,
+      toty2026Tag: ref.toty2026Tag,
+    };
+  });
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+  const updatedClubs = career.clubs.map((c) => {
+    const refClub = freshClubById.get(c.id);
+    const clubPlayers = updatedPlayers.filter((p) => p.teamId === c.id);
+    const topStarters = [...clubPlayers]
+      .sort((a, b) => b.ovr - a.ovr)
+      .slice(0, meta.startersCount);
+    const avgTop =
+      topStarters.length > 0
+        ? topStarters.reduce((acc, p) => acc + p.ovr, 0) / topStarters.length
+        : refClub?.strengthOvr ?? c.strengthOvr;
+    const nextStrength = refClub
+      ? Math.round(refClub.strengthOvr * 0.5 + avgTop * 0.5)
+      : Math.round(avgTop);
+    return {
+      ...c,
+      strengthOvr: nextStrength,
+      stage2026Label: refClub?.stage2026Label ?? c.stage2026Label,
+    };
+  });
+
+  return {
+    ...career,
+    clubs: updatedClubs,
+    players: updatedPlayers,
+    ovrCalibrationVersion: CURRENT_OVR_CALIBRATION_VERSION,
+  };
+}
+

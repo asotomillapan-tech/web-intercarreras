@@ -785,7 +785,7 @@ describe('DT Career Domain Engine', () => {
     }
   });
 
-  it('NOT F.C: recalibrates 2026 team/player OVR using stages, stats, and TOTY/MVP vote context', () => {
+  it('NOT F.C: recalibrates 2026 team/player OVR with dynamic intra-squad spread and exclusive TOTY winner tier', () => {
     const teams = makeMockTeams();
     const emptyStats = {
       partidosJugados: 6,
@@ -808,7 +808,8 @@ describe('DT Career Domain Engine', () => {
       posicion: string,
       dorsal: number,
       goles: number,
-      asistencias: number
+      pj: number = 6,
+      dob: string = '2004-05-10'
     ): Player => ({
       id,
       teamId,
@@ -818,46 +819,66 @@ describe('DT Career Domain Engine', () => {
       nombre,
       apellidoPaterno,
       apellidoMaterno: 'UFRO',
-      carrera: 'Ingeniería Civil Informática',
-      facultad: 'Facultad de Ingeniería y Ciencias',
+      carrera: 'Pedagogía en Educación Física, Deportes y Recreación',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
       rut: '20.000.000-1',
       numeroMatricula: '20260001',
       correoInstitucional: `${id}@ufromail.cl`,
       nivelAcademico: 'Pregrado',
-      fechaNacimiento: '2004-05-10',
+      fechaNacimiento: dob,
       fotografia: '',
       esSeleccionadoUfro: false,
-      stats: { ...emptyStats, goles, asistencias },
+      stats: { ...emptyStats, goles, partidosJugados: pj },
     });
 
+    // Simulate a dominant 2026 Champion roster (like Efineza) with 12 players:
+    // 2 TOTY 2026 winners + 10 non-TOTY teammates across starters, rotation & youngsters
     const realPlayers: Player[] = [
-      makeRealPlayer('p-star-1', 't-d1-0', 'Luciano', 'Villarroel', 'Delantero', 9, 14, 5),
-      makeRealPlayer('p-gk-1', 't-d1-0', 'Matías', 'Rojas', 'Arquero', 1, 0, 0),
-      makeRealPlayer('p-avg-1', 't-d1-1', 'Pedro', 'Tapia', 'Delantero', 11, 1, 0),
+      makeRealPlayer('p-ef-toty-1', 't-d1-0', 'Luciano', 'Villarroel', 'Delantero', 9, 14, 7, '2003-04-12'),
+      makeRealPlayer('p-ef-toty-2', 't-d1-0', 'Matías', 'Rojas', 'Arquero', 1, 0, 7, '2003-09-18'),
+      makeRealPlayer('p-ef-3', 't-d1-0', 'Vicente', 'Soto', 'Delantero', 11, 5, 7, '2004-02-01'),
+      makeRealPlayer('p-ef-4', 't-d1-0', 'Diego', 'Muñoz', 'Mediocampista', 8, 3, 7, '2003-11-11'),
+      makeRealPlayer('p-ef-5', 't-d1-0', 'Tomás', 'Díaz', 'Defensa', 4, 1, 6, '2004-06-20'),
+      makeRealPlayer('p-ef-6', 't-d1-0', 'Felipe', 'Silva', 'Defensa', 5, 0, 6, '2004-03-09'),
+      makeRealPlayer('p-ef-7', 't-d1-0', 'Nicolás', 'Araya', 'Mediocampista', 6, 0, 5, '2005-01-15'),
+      makeRealPlayer('p-ef-8', 't-d1-0', 'Joaquín', 'Torres', 'Defensa', 14, 0, 4, '2005-07-22'),
+      makeRealPlayer('p-ef-9', 't-d1-0', 'Lucas', 'Fuentes', 'Mediocampista', 16, 0, 3, '2006-05-03'),
+      makeRealPlayer('p-ef-10', 't-d1-0', 'Bastián', 'Reyes', 'Delantero', 21, 0, 2, '2007-08-19'),
+      makeRealPlayer('p-ef-11', 't-d1-0', 'Cristóbal', 'Vargas', 'Defensa', 24, 0, 1, '2008-03-11'),
+      makeRealPlayer('p-ef-12', 't-d1-0', 'Esteban', 'Castro', 'Mediocampista', 28, 0, 1, '2008-10-02'),
+      // Runner-up players
+      makeRealPlayer('p-avg-1', 't-d1-1', 'Pedro', 'Tapia', 'Delantero', 11, 1, 6, '2004-05-10'),
+      makeRealPlayer('p-avg-2', 't-d1-1', 'Andrés', 'Navarro', 'Defensa', 22, 0, 2, '2008-04-10'),
     ];
+
+    const makeFinMatch = (id: string, fase: Match['fase'], homeScore: number, awayScore: number): Match => ({
+      id,
+      disciplineId: 'f7-h-1',
+      groupName: fase === 'Grupos' ? 'Grupo A' : 'Playoffs',
+      fase,
+      jornada: 10,
+      status: 'FINALIZADO',
+      fecha: '2026-11-20',
+      hora: '18:00',
+      cancha: 'Cancha 1',
+      homeTeamId: 't-d1-0',
+      awayTeamId: 't-d1-1',
+      homeScore,
+      awayScore,
+      periodLabel: 'Final',
+      clock: '00:00',
+      periods: [{ home: homeScore, away: awayScore }],
+      fouls: { home: 2, away: 3 },
+      timeouts: { home: 0, away: 0 },
+      events: [],
+      refereeId: 'ref-1',
+    });
+
     const realMatches: Match[] = [
-      {
-        id: 'm26-final',
-        disciplineId: 'f7-h-1',
-        groupName: 'Playoffs',
-        fase: 'Final',
-        jornada: 10,
-        status: 'FINALIZADO',
-        fecha: '2026-11-20',
-        hora: '18:00',
-        cancha: 'Cancha 1',
-        homeTeamId: 't-d1-0',
-        awayTeamId: 't-d1-1',
-        homeScore: 3,
-        awayScore: 0,
-        periodLabel: 'Final',
-        clock: '00:00',
-        periods: [{ home: 2, away: 0 }, { home: 1, away: 0 }],
-        fouls: { home: 2, away: 3 },
-        timeouts: { home: 0, away: 0 },
-        events: [],
-        refereeId: 'ref-1',
-      },
+      makeFinMatch('m26-g1', 'Grupos', 4, 0),
+      makeFinMatch('m26-g2', 'Grupos', 3, 1),
+      makeFinMatch('m26-sf', 'Semifinal', 4, 0),
+      makeFinMatch('m26-final', 'Final', 3, 0),
     ];
 
     const { clubs, players } = buildDisciplineUniverse(
@@ -866,38 +887,61 @@ describe('DT Career Domain Engine', () => {
       realPlayers,
       realMatches,
       {
-        totyBallots: [
-          {
-            id: 'b1',
-            voterUid: 'u1',
-            disciplineId: 'f7-h-1',
-            selections: { DEL: 'p-star-1', POR: 'p-gk-1' },
-            createdAt: '2026-11-22T12:00:00Z',
-          } as never,
-        ],
-        championshipMvpVotes: [
-          {
-            id: 'mv1',
-            voterUid: 'u1',
-            disciplineId: 'f7-h-1',
-            playerId: 'p-star-1',
-            createdAt: '2026-11-22T12:00:00Z',
-          } as never,
-        ],
+        awardsSummary: {
+          totyWinnerIds: ['p-ef-toty-1', 'p-ef-toty-2'],
+          totyRunnerUpIds: ['p-ef-3'],
+          totyVoteCounts: {
+            'p-ef-toty-1': 42,
+            'p-ef-toty-2': 28,
+            'p-ef-3': 12,
+          },
+          championshipMvpCounts: { 'p-ef-toty-1': 19 },
+        },
       }
     );
 
     const champClub = clubs.find((c) => c.id === 't-d1-0')!;
     const runnerClub = clubs.find((c) => c.id === 't-d1-1')!;
-    const star = players.find((p) => p.id === 'p-star-1')!;
-    const keeper = players.find((p) => p.id === 'p-gk-1')!;
+    const champSquad = players.filter((p) => p.teamId === 't-d1-0');
+    const nonTotyChamp = champSquad.filter((p) => p.id !== 'p-ef-toty-1' && p.id !== 'p-ef-toty-2');
+    const totyStar = players.find((p) => p.id === 'p-ef-toty-1')!;
+    const totyKeeper = players.find((p) => p.id === 'p-ef-toty-2')!;
     const avg = players.find((p) => p.id === 'p-avg-1')!;
 
     assert.ok(champClub.strengthOvr > runnerClub.strengthOvr, '2026 champion should have higher OVR than runner-up');
     assert.ok(champClub.stage2026Label?.includes('Campeón'), 'Champion club should record 2026 stage label');
-    assert.ok(star.ovr > avg.ovr + 6, 'Top scorer + MVP/TOTY star should significantly outrate average forward');
-    assert.ok(star.toty2026Tag, 'TOTY/MVP voted player should receive 2026 TOTY badge tag');
-    assert.ok(keeper.ovr >= 74, 'Clean-sheet champion goalkeeper with TOTY votes should get fair high OVR');
+
+    // Non-TOTY champion teammates must have dynamic spread (NOT all stuck at 89!)
+    const nonTotyOvrs = nonTotyChamp.map((p) => p.ovr);
+    const nonTotyMin = Math.min(...nonTotyOvrs);
+    const nonTotyMax = Math.max(...nonTotyOvrs);
+    const distinctNonToty = new Set(nonTotyOvrs).size;
+    assert.ok(
+      nonTotyMax - nonTotyMin >= 9,
+      `Champion non-TOTY squad must span at least 9 OVR points, got ${nonTotyMin}..${nonTotyMax}`
+    );
+    assert.ok(
+      distinctNonToty >= 6,
+      `Champion non-TOTY squad should have at least 6 distinct OVR values, got ${distinctNonToty}`
+    );
+    assert.ok(nonTotyMax <= 84, `Non-TOTY regular teammates should not exceed 84, got ${nonTotyMax}`);
+
+    // Official TOTY 2026 winners must stand strictly above every non-TOTY teammate AND differ from each other
+    assert.equal(totyStar.toty2026Tag, 'TOTY 2026');
+    assert.equal(totyKeeper.toty2026Tag, 'TOTY 2026');
+    assert.ok(
+      totyStar.ovr >= nonTotyMax + 3,
+      `TOTY star (${totyStar.ovr}) must be at least +3 OVR above best non-TOTY teammate (${nonTotyMax})`
+    );
+    assert.ok(
+      totyKeeper.ovr >= nonTotyMax + 3,
+      `TOTY keeper (${totyKeeper.ovr}) must be at least +3 OVR above best non-TOTY teammate (${nonTotyMax})`
+    );
+    assert.ok(
+      totyStar.ovr > totyKeeper.ovr,
+      `Higher-voted MVP+TOTY star (${totyStar.ovr}) should outrate second TOTY winner (${totyKeeper.ovr})`
+    );
+    assert.ok(totyStar.ovr > avg.ovr + 10, 'TOTY champion star should strongly outrate runner-up average player');
   });
 
   it('NOT F.C: schedules Annual TOTY Gala in calendar, triggers interactive reveal on Nov 23, and supports live tactical pitch mutations', () => {

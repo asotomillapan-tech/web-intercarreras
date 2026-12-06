@@ -325,3 +325,36 @@ export async function saveDtCareerLeaderboardEntry(
     body: { entry },
   });
 }
+
+export interface DtCareerAwardsSummary {
+  totyWinnerIds: string[];
+  totyRunnerUpIds: string[];
+  totyVoteCounts: Record<string, number>;
+  championshipMvpCounts: Record<string, number>;
+  positionAwardCounts: Record<string, number>;
+  matchMvpCounts: Record<string, number>;
+  customTotyCardPlayerIds: string[];
+}
+
+export async function fetchDtCareerValuationContext(): Promise<{
+  players: Player[];
+  awardsSummary: DtCareerAwardsSummary;
+}> {
+  const res = await tursoRequest<{
+    players?: Player[];
+    awardsSummary?: Partial<DtCareerAwardsSummary>;
+  }>('/dt-career/valuation-context');
+  return {
+    players: res.players ?? [],
+    awardsSummary: {
+      totyWinnerIds: res.awardsSummary?.totyWinnerIds ?? [],
+      totyRunnerUpIds: res.awardsSummary?.totyRunnerUpIds ?? [],
+      totyVoteCounts: res.awardsSummary?.totyVoteCounts ?? {},
+      championshipMvpCounts: res.awardsSummary?.championshipMvpCounts ?? {},
+      positionAwardCounts: res.awardsSummary?.positionAwardCounts ?? {},
+      matchMvpCounts: res.awardsSummary?.matchMvpCounts ?? {},
+      customTotyCardPlayerIds: res.awardsSummary?.customTotyCardPlayerIds ?? [],
+    },
+  };
+}
+

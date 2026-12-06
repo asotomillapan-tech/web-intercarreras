@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import { EDITORIAL_EASE } from '../MotionPrimitives';
-import type { AppUserProfile, TournamentState } from '../../types/tournament';
+import type { AppUserProfile, Player, TournamentState } from '../../types/tournament';
 import {
+  fetchDtCareerValuationContext,
   fetchWeeklyDtCareerLeaderboard,
   saveDtCareerLeaderboardEntry,
+  type DtCareerAwardsSummary,
   type DtCareerLeaderboardRecord,
 } from '../../services/repositories/votingRepository';
 import {
@@ -50,8 +52,10 @@ import {
   getIsoWeekKey,
 } from '../../domain/dtCareer/narrativeEngine';
 import {
+  CURRENT_OVR_CALIBRATION_VERSION,
   formatClp,
   pickContrastingAwayColor,
+  recalibrateCareerSaveOvrs,
   type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import {
@@ -171,22 +175,87 @@ export function DtCareerGame({
   const [screen, setScreen] = useState<'setup' | 'team-select' | 'active'>('setup');
   const [manualGalaYear, setManualGalaYear] = useState<number | null>(null);
 
+  const [valuationPlayers, setValuationPlayers] = useState<Player[] | null>(null);
+  const [valuationAwardsSummary, setValuationAwardsSummary] =
+    useState<DtCareerAwardsSummary | null>(null);
+  const [valuationLoaded, setValuationLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchDtCareerValuationContext()
+      .then((ctx) => {
+        if (!active) return;
+        if (ctx.players.length > 0) setValuationPlayers(ctx.players);
+        setValuationAwardsSummary(ctx.awardsSummary);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setValuationLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectivePlayers = useMemo<Player[]>(() => {
+    if (!valuationPlayers || valuationPlayers.length === 0) return state.players;
+    const byId = new Map<string, Player>();
+    for (const p of valuationPlayers) byId.set(p.id, p);
+    for (const p of state.players) {
+      const existing = byId.get(p.id);
+      byId.set(p.id, existing ? { ...existing, ...p } : p);
+    }
+    return Array.from(byId.values());
+  }, [valuationPlayers, state.players]);
+
   const awardsContext = useMemo<DtValuationAwardsContext>(
     () => ({
       totyBallots: state.totyBallots,
+      totyConfigs: state.totyConfigs,
       mvpVotes: state.mvpVotes,
       championshipMvpVotes: state.championshipMvpVotes,
       positionAwardVotes: state.positionAwardVotes,
       totyPlayerCards: state.totyPlayerCards,
+      awardsSummary: valuationAwardsSummary ?? undefined,
     }),
     [
       state.totyBallots,
+      state.totyConfigs,
       state.mvpVotes,
       state.championshipMvpVotes,
       state.positionAwardVotes,
       state.totyPlayerCards,
+      valuationAwardsSummary,
     ]
   );
+
+  // Automatically upgrade any pre-v2 saved career (e.g. old flat 89 OVR saves) once 2026 valuation data is ready
+  useEffect(() => {
+    if (!valuationLoaded) return;
+    if (savedCareer && savedCareer.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
+      const upgraded = recalibrateCareerSaveOvrs(
+        savedCareer,
+        state.teams,
+        effectivePlayers,
+        state.matches,
+        awardsContext
+      );
+      setSavedCareer(upgraded);
+      persistCareer(upgraded);
+    }
+    if (career && career.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
+      const upgraded = recalibrateCareerSaveOvrs(
+        career,
+        state.teams,
+        effectivePlayers,
+        state.matches,
+        awardsContext
+      );
+      setCareer(upgraded);
+      setSavedCareer(upgraded);
+      persistCareer(upgraded);
+    }
+  }, [valuationLoaded, savedCareer, career, state.teams, effectivePlayers, state.matches, awardsContext]);
 
   // Weekly global leaderboard state
   const weekKey = useMemo(() => getIsoWeekKey(new Date()), []);
@@ -376,7 +445,7 @@ export function DtCareerGame({
         <DtTeamSelectView
           managerName={setupDraft.name}
           allTeams={state.teams}
-          allPlayers={state.players}
+          allPlayers={effectivePlayers}
           allMatches={state.matches}
           awardsContext={awardsContext}
           onBack={() => setScreen('setup')}
