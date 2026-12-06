@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, FastForward } from 'lucide-react';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Crown, FastForward } from 'lucide-react';
 import type { DtCareerState } from '../../domain/dtCareer/types';
 import {
   diffDaysISO,
@@ -10,6 +10,7 @@ import {
 interface DtCalendarTabProps {
   state: DtCareerState;
   onSimulateUntilDate: (targetDateISO: string) => void;
+  onOpenTotyGala?: (seasonYear?: number) => void;
 }
 
 const MONTH_NAMES = [
@@ -19,7 +20,7 @@ const MONTH_NAMES = [
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
-export function DtCalendarTab({ state, onSimulateUntilDate }: DtCalendarTabProps) {
+export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: DtCalendarTabProps) {
   const curDate = parseISODate(state.currentDateISO);
   const [viewMonth, setViewMonth] = useState(curDate.getUTCMonth()); // 0..11
   const [selectedDateISO, setSelectedDateISO] = useState<string>(state.currentDateISO);
@@ -148,7 +149,9 @@ export function DtCalendarTab({ state, onSimulateUntilDate }: DtCalendarTabProps
                                   ? 'bg-[#707ef9]'
                                   : ev.type === 'UFRO_SELECTION'
                                     ? 'bg-sky-400'
-                                    : 'bg-rose-400'
+                                    : ev.type === 'TOTY_GALA'
+                                      ? 'bg-yellow-300 ring-2 ring-amber-400/60'
+                                      : 'bg-rose-400'
                           }`}
                         />
                       ))}
@@ -171,6 +174,9 @@ export function DtCalendarTab({ state, onSimulateUntilDate }: DtCalendarTabProps
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-sky-400" /> Selección UFRO
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-amber-200">
+              <span className="w-2 h-2 rounded-full bg-yellow-300 ring-2 ring-amber-400/60" /> Gala TOTY Anual
             </span>
           </div>
         </div>
@@ -204,10 +210,27 @@ export function DtCalendarTab({ state, onSimulateUntilDate }: DtCalendarTabProps
             selectedEvents.map((ev) => (
               <div
                 key={ev.id}
-                className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-1"
+                className={`rounded-xl border p-3.5 space-y-2 ${
+                  ev.type === 'TOTY_GALA'
+                    ? 'bg-amber-400/10 border-amber-300/40'
+                    : 'bg-[#111117] border-white/[0.08]'
+                }`}
               >
-                <p className="text-xs font-medium text-white">{ev.title}</p>
+                <div className="flex items-center gap-2">
+                  {ev.type === 'TOTY_GALA' && <Crown className="w-4 h-4 text-amber-300 shrink-0" />}
+                  <p className="text-xs font-medium text-white">{ev.title}</p>
+                </div>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">{ev.detail}</p>
+                {ev.type === 'TOTY_GALA' && onOpenTotyGala && (state.awardsHistory?.some((a) => a.seasonYear === state.seasonYear) || state.currentDateISO >= ev.dateISO) && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTotyGala(state.seasonYear)}
+                    className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Crown className="w-3.5 h-3.5" />
+                    Abrir Gala TOTY {state.seasonYear}
+                  </button>
+                )}
               </div>
             ))
           )}

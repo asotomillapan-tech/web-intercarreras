@@ -26,7 +26,7 @@ import { EDITORIAL_EASE } from '../MotionPrimitives';
 interface DtNotificationsTabProps {
   state: DtCareerState;
   onMarkRead: (threadId: string) => void;
-  onReply: (threadId: string, optionId: string) => void;
+  onReply: (threadId: string, optionId: string, customCounterFee?: number) => void;
 }
 
 function getRoleMeta(role: DtSenderRole): { label: string; color: string; icon: typeof User } {
@@ -57,6 +57,7 @@ export function DtNotificationsTab({
     state.threads[0]?.id ?? null
   );
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [customCounterByThread, setCustomCounterByThread] = useState<Record<string, number>>({});
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const activeThread =
@@ -77,6 +78,18 @@ export function DtNotificationsTab({
     : null;
   const isTransferOfferThread = Boolean(
     activeThread?.transferOfferClubId && activeThread?.transferOfferFee
+  );
+  const defaultCounterAmount = activeThread?.transferOfferFee
+    ? Math.round((activeThread.transferOfferFee * 1.15) / 5_000) * 5_000
+    : 50_000;
+  const currentCustomCounter = activeThread
+    ? Math.max(
+        (activeThread.transferOfferFee ?? 20_000) + 5_000,
+        customCounterByThread[activeThread.id] ?? defaultCounterAmount
+      )
+    : 50_000;
+  const counterReplyOption = activeThread?.replyOptions?.find(
+    (o) => o.tone === 'counter-offer'
   );
 
   return (
@@ -304,12 +317,101 @@ export function DtNotificationsTab({
               {/* Interactive Reply Choices */}
               <div className="p-4 sm:p-5 border-t border-white/[0.08] bg-[#0c0c10]">
                 {!activeThread.resolved && activeThread.replyOptions?.length ? (
-                  <div className="space-y-2.5">
-                    <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
-                      {isTransferOfferThread
-                        ? 'Decide sobre la oferta de traspaso'
-                        : 'Elige tu respuesta como Director Técnico'}
-                    </p>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
+                        {isTransferOfferThread
+                          ? 'Decide o contraoferta por el traspaso'
+                          : 'Elige tu respuesta como Director Técnico'}
+                      </p>
+                      {isTransferOfferThread && (
+                        <span className="text-[10px] font-mono text-[#a5b0ff] tabular-nums">
+                          Ronda {activeThread.transferOfferRound ?? 1}/3
+                        </span>
+                      )}
+                    </div>
+
+                    {isTransferOfferThread && counterReplyOption && activeThread.transferOfferFee && (
+                      <div className="rounded-xl bg-[#111117] border border-[#707ef9]/35 p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                              Contraoferta personalizada
+                            </p>
+                            <p className="text-[11px] text-zinc-400">
+                              Define exactamente cuánto más exigir a {offerBuyerClub?.sigla ?? 'el club comprador'}.
+                            </p>
+                          </div>
+                          <p className="text-base font-mono font-semibold text-white tabular-nums">
+                            {formatClp(currentCustomCounter)}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="number"
+                            min={activeThread.transferOfferFee + 5_000}
+                            step={5_000}
+                            value={currentCustomCounter}
+                            onChange={(e) => {
+                              const parsed = Number(e.target.value);
+                              if (!Number.isNaN(parsed)) {
+                                setCustomCounterByThread((prev) => ({
+                                  ...prev,
+                                  [activeThread.id]: Math.max(
+                                    activeThread.transferOfferFee! + 5_000,
+                                    parsed
+                                  ),
+                                }));
+                              }
+                            }}
+                            aria-label="Monto de contraoferta en pesos chilenos"
+                            className="w-36 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-3 text-xs font-mono text-white tabular-nums"
+                          />
+                          {[10_000, 25_000, 50_000].map((inc) => (
+                            <button
+                              key={inc}
+                              type="button"
+                              onClick={() =>
+                                setCustomCounterByThread((prev) => ({
+                                  ...prev,
+                                  [activeThread.id]:
+                                    (prev[activeThread.id] ?? activeThread.transferOfferFee!) + inc,
+                                }))
+                              }
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.1] text-[11px] font-mono text-zinc-200 cursor-pointer"
+                            >
+                              +{inc / 1000}k
+                            </button>
+                          ))}
+                          {offerPlayer && offerPlayer.marketValue > activeThread.transferOfferFee && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCustomCounterByThread((prev) => ({
+                                  ...prev,
+                                  [activeThread.id]: Math.round((offerPlayer.marketValue * 1.15) / 5_000) * 5_000,
+                                }))
+                              }
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.1] text-[11px] text-[#c8ceff] cursor-pointer"
+                            >
+                              Valor +15%
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReply(activeThread.id, counterReplyOption.id, currentCustomCounter)
+                            }
+                            className="ml-auto min-h-[38px] px-4 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <TrendingUp className="w-3.5 h-3.5" />
+                            <span>Exigir {formatClp(currentCustomCounter)}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div
                       className={`grid gap-2.5 ${
                         isTransferOfferThread
@@ -336,14 +438,24 @@ export function DtNotificationsTab({
                             type="button"
                             whileHover={{ y: -1 }}
                             whileTap={{ scale: 0.985 }}
-                            onClick={() => onReply(activeThread.id, opt.id)}
+                            onClick={() =>
+                              onReply(
+                                activeThread.id,
+                                opt.id,
+                                opt.tone === 'counter-offer' ? currentCustomCounter : undefined
+                              )
+                            }
                             className={`text-left min-h-[46px] rounded-xl px-4 py-3 border transition-colors cursor-pointer ${toneClass}`}
                           >
                             <p className="text-xs font-medium flex items-center gap-1.5">
                               {isAccept && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                               {isCounter && <TrendingUp className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />}
                               {isReject && <X className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
-                              <span>{opt.label}</span>
+                              <span>
+                                {opt.tone === 'counter-offer'
+                                  ? `Contraofertar (${formatClp(currentCustomCounter)})`
+                                  : opt.label}
+                              </span>
                             </p>
                             <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2">
                               “{opt.previewText}”

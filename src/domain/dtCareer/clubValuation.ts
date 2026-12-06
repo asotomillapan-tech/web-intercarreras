@@ -1,11 +1,14 @@
 import type {
+  ChampionshipMvpVoteRecord,
   DisciplineId,
   Match,
+  MvpVoteRecord,
   Player,
+  PositionAwardVoteRecord,
   SportType,
   Team,
+  TotyBallotRecord,
 } from '../../types/tournament';
-import { UFRO_CAREERS } from '../../data/ufroSeed';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type ClubExpectations,
@@ -14,143 +17,51 @@ import {
   type DtKitPattern,
   type DtPlayer,
   type DtPlayerRole,
-  type DtTactics,
   type ExpectationLevel,
-  type SquadLimitValidation,
 } from './types';
+import { getDefaultInstructionForPosition } from './tacticsCatalog';
 
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h >>> 0);
+export interface DtValuationAwardsContext {
+  totyBallots?: TotyBallotRecord[];
+  mvpVotes?: MvpVoteRecord[];
+  championshipMvpVotes?: ChampionshipMvpVoteRecord[];
+  positionAwardVotes?: PositionAwardVoteRecord[];
+  totyPlayerCards?: Record<string, string>;
 }
 
-function seededRand(seed: number): () => number {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
+export interface Team2026PerformanceProfile {
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  gf: number;
+  gc: number;
+  dg: number;
+  cleanSheets: number;
+  stageRank: number; // 0=Grupos .. 6=Campeón
+  stageLabel: string;
+  stageBonus: number;
+  performanceOvr: number;
 }
 
-const MALE_FIRST_NAMES = [
-  'Matías', 'Benjamín', 'Vicente', 'Martín', 'Joaquín', 'Cristóbal', 'Tomás',
-  'Lucas', 'Nicolás', 'Diego', 'Sebastián', 'Ignacio', 'Felipe', 'Bastián',
-  'Gabriel', 'Maximiliano', 'Rodrigo', 'Alonso', 'Agustín', 'Esteban', 'Fabián',
-  'Gonzalo', 'Javier', 'Patricio', 'Renato', 'Camilo', 'Mauricio', 'Daniel',
+const FIRST_NAMES_M = [
+  'Matías', 'Benjamín', 'Vicente', 'Martín', 'Joaquín', 'Lucas', 'Tomás',
+  'Diego', 'Sebastián', 'Nicolás', 'Felipe', 'Ignacio', 'Cristóbal', 'Agustín',
+  'Gabriel', 'Maximiliano', 'Rodrigo', 'Bastián', 'Fabián', 'Esteban',
 ];
 
-const FEMALE_FIRST_NAMES = [
-  'Sofía', 'Valentina', 'Isidora', 'Emilia', 'Florencia', 'Maite', 'Martina',
-  'Antonia', 'Catalina', 'Josefa', 'Amanda', 'Fernanda', 'Camila', 'Javiera',
-  'Constanza', 'Francisca', 'Rocío', 'Belén', 'Daniela', 'Gabriela', 'Laura',
-  'Paula', 'Trinidad', 'Victoria', 'Paz', 'Ignacia', 'Millaray', 'Aylin',
+const FIRST_NAMES_F = [
+  'Valentina', 'Sofía', 'Camila', 'Isidora', 'Antonia', 'Catalina', 'Fernanda',
+  'Constanza', 'Javiera', 'Francisca', 'Martina', 'Emilia', 'Florencia', 'Maite',
+  'Trinidad', 'Amanda', 'Josefa', 'Rocío', 'Daniela', 'Belén',
 ];
 
 const LAST_NAMES = [
-  'González', 'Muñoz', 'Rojas', 'Díaz', 'Pérez', 'Soto', 'Contreras', 'Silva',
-  'Martínez', 'Sepúlveda', 'Morales', 'Rodríguez', 'López', 'Fuentes', 'Hernández',
+  'Rojas', 'Muñoz', 'Díaz', 'Soto', 'Contreras', 'Silva', 'Martínez',
+  'Sepúlveda', 'Morales', 'Rodríguez', 'López', 'Fuentes', 'Hernández',
   'Torres', 'Araya', 'Flores', 'Espinoza', 'Valenzuela', 'Castillo', 'Ramírez',
-  'Reyes', 'Gutiérrez', 'Castro', 'Vargas', 'Álvarez', 'Vásquez', 'Tapia', 'Fernández',
-  'Sánchez', 'Carrasco', 'Gómez', 'Cortés', 'Herrera', 'Núñez', 'Jara', 'Vergara',
-  'Rivera', 'Figueroa', 'Riquelme', 'García', 'Miranda', 'Bravo', 'Vera', 'Molina',
-  'Cárdenas', 'Navarro', 'Pizarro', 'Sandoval', 'Zúñiga', 'Salazar', 'Vidal', 'Paredes',
+  'Vargas', 'Reyes', 'Gutiérrez', 'Castro', 'Pizarro', 'Navarro', 'Carrasco',
 ];
-
-export const CAREER_DURATION_YEARS: Record<string, number> = {
-  Medicina: 7,
-  Odontología: 6,
-  'Ingeniería Civil Industrial': 6,
-  'Ingeniería Civil Informática': 6,
-  'Ingeniería Civil Mecánica': 6,
-  'Ingeniería Civil Eléctrica': 6,
-  'Ingeniería Civil Electrónica': 6,
-  'Ingeniería Civil Química': 6,
-  'Ingeniería Civil Matemática': 6,
-  'Ingeniería Civil Ambiental': 6,
-  'Ingeniería Civil Física': 6,
-  'Ingeniería Civil Telemática': 6,
-  'Ingeniería Civil en Biotecnología': 6,
-  'Ingeniería Civil (Plan Común)': 6,
-  Derecho: 5,
-  'Ingeniería Comercial': 5,
-  'Contador Público y Auditor': 5,
-  'Pedagogía en Educación Física, Deportes y Recreación': 5,
-  Enfermería: 5,
-  Kinesiología: 5,
-  'Medicina Veterinaria': 5,
-  Psicología: 5,
-  Agronomía: 5,
-  'Química y Farmacia': 5,
-  'Tecnología Médica': 5,
-  'Obstetricia y Puericultura': 5,
-  'Nutrición y Dietética': 5,
-  Fonoaudiología: 5,
-  'Terapia Ocupacional': 5,
-  Periodismo: 5,
-  Sociología: 5,
-  'Trabajo Social': 5,
-  'Bachillerato en Ciencias Sociales': 4,
-};
-
-export function getCareerYearsTotal(career: string): number {
-  return CAREER_DURATION_YEARS[career] ?? 5;
-}
-
-export function getSportPositions(sportType: SportType): string[] {
-  switch (sportType) {
-    case 'futbol7':
-      return ['POR', 'DEF', 'MED', 'DEL'];
-    case 'basquetbol':
-      return ['BASE', 'ESCOLTA', 'ALERO', 'ALA-PIV', 'PIVOT'];
-    case 'basquetbol3x3':
-      return ['BASE', 'ALERO', 'PIVOT'];
-    case 'voleibol':
-      return ['ARMADOR', 'OPUESTO', 'PUNTA', 'CENTRAL', 'LIBERO'];
-  }
-}
-
-export function getSportFormations(sportType: SportType): string[] {
-  switch (sportType) {
-    case 'futbol7':
-      return ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'];
-    case 'basquetbol':
-      return ['Clásica 1-2-2', 'Small Ball', 'Torres Gemelas'];
-    case 'basquetbol3x3':
-      return ['1-1-1', 'Perímetro'];
-    case 'voleibol':
-      return ['5-1', '4-2', '6-2'];
-  }
-}
-
-export function getDivisionFromDisciplineId(disciplineId: DisciplineId): 1 | 2 | 3 {
-  if (disciplineId === 'f7-h-2') return 2;
-  if (disciplineId === 'f7-h-3') return 3;
-  return 1;
-}
-
-export function getDivisionLabel(divisionLevel: 1 | 2 | 3, hasDivisions: boolean): string {
-  if (!hasDivisions) return 'División Única';
-  if (divisionLevel === 1) return 'Primera División';
-  if (divisionLevel === 2) return 'Segunda División';
-  return 'Tercera División';
-}
-
-export function formatClp(amount: number): string {
-  const safe = Math.round(amount);
-  const sign = safe < 0 ? '-' : '';
-  const abs = Math.abs(safe).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${sign}$${abs}`;
-}
-
-export function clampExpectation(val: number): ExpectationLevel {
-  const n = Math.max(0, Math.min(4, Math.round(val)));
-  return n as ExpectationLevel;
-}
 
 export interface ClubColorSwatch {
   hex: string;
@@ -159,29 +70,29 @@ export interface ClubColorSwatch {
 
 export const CLUB_COLOR_SWATCHES: ClubColorSwatch[] = [
   { hex: '#707ef9', name: 'Índigo UFRO' },
-  { hex: '#2563eb', name: 'Azul Rey' },
-  { hex: '#1e3a8a', name: 'Azul Marino' },
-  { hex: '#38bdf8', name: 'Celeste' },
-  { hex: '#06b6d4', name: 'Cian' },
-  { hex: '#14b8a6', name: 'Turquesa' },
+  { hex: '#1d4ed8', name: 'Azul Real' },
+  { hex: '#0284c7', name: 'Celeste Andino' },
+  { hex: '#0ea5e9', name: 'Cian Eléctrico' },
+  { hex: '#0d9488', name: 'Turquesa Sur' },
   { hex: '#10b981', name: 'Esmeralda' },
   { hex: '#15803d', name: 'Verde Bosque' },
-  { hex: '#84cc16', name: 'Lima' },
-  { hex: '#eab308', name: 'Dorado' },
-  { hex: '#f59e0b', name: 'Ámbar' },
-  { hex: '#f97316', name: 'Naranjo' },
-  { hex: '#ef4444', name: 'Rojo Intenso' },
-  { hex: '#b91c1c', name: 'Carmesí' },
-  { hex: '#881337', name: 'Granate' },
-  { hex: '#ec4899', name: 'Fucsia' },
-  { hex: '#d946ef', name: 'Magenta' },
-  { hex: '#8b5cf6', name: 'Violeta' },
-  { hex: '#6d28d9', name: 'Púrpura' },
-  { hex: '#f8fafc', name: 'Blanco Puro' },
-  { hex: '#fef3c7', name: 'Crema' },
-  { hex: '#94a3b8', name: 'Acero' },
-  { hex: '#334155', name: 'Grafito' },
-  { hex: '#18181b', name: 'Negro Carbón' },
+  { hex: '#84cc16', name: 'Lima Vivo' },
+  { hex: '#eab308', name: 'Amarillo Oro' },
+  { hex: '#f59e0b', name: 'Ámbar Sol' },
+  { hex: '#f97316', name: 'Naranja Fuego' },
+  { hex: '#ea580c', name: 'Cobre Araucanía' },
+  { hex: '#dc2626', name: 'Rojo Pasión' },
+  { hex: '#991b1b', name: 'Granate Clásico' },
+  { hex: '#e11d48', name: 'Carmesí' },
+  { hex: '#ec4899', name: 'Fucsia Vibrante' },
+  { hex: '#a855f7', name: 'Púrpura Nocturno' },
+  { hex: '#6d28d9', name: 'Violeta Profundo' },
+  { hex: '#312e81', name: 'Azul Marino' },
+  { hex: '#1e293b', name: 'Grafito Oscuro' },
+  { hex: '#475569', name: 'Acero Titanio' },
+  { hex: '#94a3b8', name: 'Plata Metálico' },
+  { hex: '#f8fafc', name: 'Blanco Nieve' },
+  { hex: '#d97706', name: 'Bronce Dorado' },
 ];
 
 const CLUB_COLOR_PALETTE = CLUB_COLOR_SWATCHES.map((s) => s.hex);
@@ -195,13 +106,11 @@ function parseHexRgb(hex: string): [number, number, number] {
           .map((c) => c + c)
           .join('')
       : clean.padEnd(6, '0').slice(0, 6);
-  const r = parseInt(full.slice(0, 2), 16) || 0;
-  const g = parseInt(full.slice(2, 4), 16) || 0;
-  const b = parseInt(full.slice(4, 6), 16) || 0;
-  return [r, g, b];
+  const n = Number.parseInt(full, 16);
+  if (Number.isNaN(n)) return [112, 126, 249];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-/** Weighted perceptual color distance (0..~765). Values < 155 are visually too close on a 2D pitch. */
 export function colorDistance(hexA: string, hexB: string): number {
   const [r1, g1, b1] = parseHexRgb(hexA);
   const [r2, g2, b2] = parseHexRgb(hexB);
@@ -210,179 +119,150 @@ export function colorDistance(hexA: string, hexB: string): number {
   const dg = g1 - g2;
   const db = b1 - b2;
   return Math.sqrt(
-    (2 + rMean / 256) * dr * dr +
-      4 * dg * dg +
-      (2 + (255 - rMean) / 256) * db * db
+    (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db
   );
 }
 
-/** Returns crisp dark or white ink color depending on kit luminance. */
-export function getContrastTextColor(hex: string): '#050507' | '#ffffff' {
-  const [r, g, b] = parseHexRgb(hex);
+export function getContrastTextColor(bgHex: string): '#050507' | '#ffffff' {
+  const [r, g, b] = parseHexRgb(bgHex);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   return luminance > 0.62 ? '#050507' : '#ffffff';
 }
 
-/** Picks a high-contrast default away kit color given a club's home primaryColor. */
-export function pickContrastingAwayColor(primaryHex: string, seed = 0): string {
-  const preferred = ['#f8fafc', '#18181b', '#eab308', '#38bdf8', '#ef4444', '#10b981'];
-  const rotated = [...preferred.slice(seed % preferred.length), ...preferred.slice(0, seed % preferred.length)];
-  for (const candidate of rotated) {
-    if (colorDistance(primaryHex, candidate) >= 220) {
-      return candidate;
+export function pickContrastingAwayColor(primaryHex: string): string {
+  const candidates = ['#f8fafc', '#eab308', '#1e293b', '#0ea5e9', '#dc2626', '#10b981'];
+  let best = candidates[0];
+  let bestDist = -1;
+  for (const c of candidates) {
+    const d = colorDistance(primaryHex, c);
+    if (d > bestDist) {
+      bestDist = d;
+      best = c;
     }
   }
-  return getContrastTextColor(primaryHex) === '#050507' ? '#18181b' : '#f8fafc';
+  return best;
 }
 
-/**
- * Guarantees that Home and Away teams NEVER wear clashing colors in a match simulation.
- * Home always keeps its home color; Away uses home color if clear, switches to awayColor on clash,
- * or falls back to a maximum-contrast third jersey if both clash.
- */
 export function resolveNonClashingKitColors(params: {
   homePrimary: string;
   awayPrimary: string;
   awayAlternate?: string;
-  awaySecondary?: string;
 }): { homeColor: string; awayColor: string; awayUsedAlternate: boolean } {
-  const CLASH_THRESHOLD = 165;
-  const homeColor = params.homePrimary || '#707ef9';
-  const awayPrimary = params.awayPrimary || '#e4e4e7';
-  const awaySecondary =
-    params.awayAlternate || params.awaySecondary || pickContrastingAwayColor(awayPrimary);
+  const MIN_CONTRAST_DISTANCE = 145;
+  const { homePrimary, awayPrimary, awayAlternate } = params;
 
-  if (colorDistance(homeColor, awayPrimary) >= CLASH_THRESHOLD) {
-    return { homeColor, awayColor: awayPrimary, awayUsedAlternate: false };
+  if (colorDistance(homePrimary, awayPrimary) >= MIN_CONTRAST_DISTANCE) {
+    return { homeColor: homePrimary, awayColor: awayPrimary, awayUsedAlternate: false };
   }
-  if (colorDistance(homeColor, awaySecondary) >= CLASH_THRESHOLD) {
-    return { homeColor, awayColor: awaySecondary, awayUsedAlternate: true };
+
+  if (
+    awayAlternate &&
+    colorDistance(homePrimary, awayAlternate) >= MIN_CONTRAST_DISTANCE
+  ) {
+    return { homeColor: homePrimary, awayColor: awayAlternate, awayUsedAlternate: true };
   }
-  // Third-kit emergency high-contrast fallback
-  const fallbacks = ['#f8fafc', '#18181b', '#eab308', '#06b6d4', '#ef4444'];
-  let best = '#f8fafc';
+
+  const fallbacks = ['#f8fafc', '#eab308', '#0ea5e9', '#1e293b', '#ec4899', '#10b981'];
+  let best = fallbacks[0];
   let bestDist = -1;
   for (const fb of fallbacks) {
-    const d = colorDistance(homeColor, fb);
+    const d = colorDistance(homePrimary, fb);
     if (d > bestDist) {
       bestDist = d;
       best = fb;
     }
   }
-  return { homeColor, awayColor: best, awayUsedAlternate: true };
+  return { homeColor: homePrimary, awayColor: best, awayUsedAlternate: true };
 }
 
-const DEFAULT_KIT_PATTERNS: DtKitPattern[] = ['solid', 'stripes', 'sash', 'hoops'];
-const DEFAULT_STADIUMS = [
-  'Cancha Sintética UFRO 1',
-  'Cancha Sintética UFRO 2',
-  'Estadio Campus Andrés Bello',
-  'Gimnasio Olímpico UFRO',
-  'Cancha Norte Campus Integrado',
-];
-
-function computeTeamPerformanceScore(
-  team: Team,
-  allMatches: Match[],
-  allPlayers: Player[]
-): {
-  perfScore: number;
-  goalsOrPts: number;
-  selectedCount: number;
-  matchesPlayed: number;
-} {
-  const teamMatches = allMatches.filter(
-    (m) =>
-      m.disciplineId === team.disciplineId &&
-      m.status === 'FINALIZADO' &&
-      (m.homeTeamId === team.id || m.awayTeamId === team.id)
-  );
-  let wins = 0;
-  let draws = 0;
-  let playoffBonus = 0;
-  let goalsOrPts = 0;
-
-  for (const m of teamMatches) {
-    const isHome = m.homeTeamId === team.id;
-    const own = isHome ? m.homeScore : m.awayScore;
-    const opp = isHome ? m.awayScore : m.homeScore;
-    goalsOrPts += own;
-    if (own > opp) wins += 1;
-    else if (own === opp) draws += 1;
-
-    if (m.fase === 'Final') playoffBonus += 20;
-    else if (m.fase === 'Semifinal') playoffBonus += 14;
-    else if (m.fase === 'Cuartos') playoffBonus += 9;
-    else if (m.fase === 'Octavos') playoffBonus += 5;
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
+  return Math.abs(h);
+}
 
-  const teamPlayers = allPlayers.filter((p) => p.teamId === team.id);
-  const selectedCount = teamPlayers.filter((p) => p.esSeleccionadoUfro).length;
-  const divisionBase =
-    team.disciplineId === 'f7-h-1'
-      ? 68
-      : team.disciplineId === 'f7-h-2'
-        ? 54
-        : team.disciplineId === 'f7-h-3'
-          ? 40
-          : 60;
+export function getDivisionFromDisciplineId(disciplineId: DisciplineId): 1 | 2 | 3 {
+  if (disciplineId === 'f7-h-2') return 2;
+  if (disciplineId === 'f7-h-3') return 3;
+  return 1;
+}
 
-  const seedJitter = (hashSeed(team.id + team.nombre) % 19) - 9;
-  const winRateBonus =
-    teamMatches.length > 0
-      ? Math.round(((wins * 3 + draws) / (teamMatches.length * 3)) * 22)
-      : 8;
+export function getCareerYearsTotal(career: string): number {
+  const c = career.toLowerCase();
+  if (c.includes('medicina') || c.includes('odontología')) return 7;
+  if (
+    c.includes('derecho') ||
+    c.includes('ingeniería civil') ||
+    c.includes('bioquímica') ||
+    c.includes('química y farmacia') ||
+    c.includes('agronomía') ||
+    c.includes('biotecnología')
+  ) {
+    return 6;
+  }
+  if (c.includes('bachillerato')) return 2;
+  if (c.includes('técnico')) return 3;
+  return 5;
+}
 
-  const perfScore = Math.max(
-    25,
-    Math.min(96, divisionBase + winRateBonus + Math.min(20, playoffBonus) + selectedCount * 4 + seedJitter)
-  );
-
-  return {
-    perfScore,
-    goalsOrPts,
-    selectedCount,
-    matchesPlayed: teamMatches.length,
-  };
+export function clampExpectation(n: number): ExpectationLevel {
+  return Math.max(0, Math.min(4, Math.round(n))) as ExpectationLevel;
 }
 
 export function estimateClubExpectations(
   team: Team,
-  perfScore: number,
-  sameCareerTeamCount: number
+  strengthOvr: number,
+  divisionLevel: 1 | 2 | 3
 ): ClubExpectations {
-  const c = team.carrera.toLowerCase();
-  const div = getDivisionFromDisciplineId(team.disciplineId);
+  const carrera = team.carrera.toLowerCase();
+  const nombre = team.nombre.toLowerCase();
 
-  let sporting = perfScore >= 76 ? 3 : perfScore >= 60 ? 2 : perfScore >= 46 ? 1 : 0;
-  let fans = sameCareerTeamCount >= 2 ? 3 : perfScore >= 70 ? 2 : 1;
-  let financial = div === 1 ? 2 : 1;
+  let sporting = divisionLevel === 1 ? 2.5 : divisionLevel === 2 ? 1.8 : 1.1;
+  if (strengthOvr >= 75) sporting += 1.35;
+  else if (strengthOvr >= 70) sporting += 0.85;
+  else if (strengthOvr >= 65) sporting += 0.35;
+  else if (strengthOvr <= 58) sporting -= 0.7;
 
-  if (c.includes('educación física') || c.includes('kinesiología')) {
-    sporting += 1;
-  }
   if (
-    c.includes('comercial') ||
-    c.includes('contador') ||
-    c.includes('auditor') ||
-    c.includes('industrial')
+    carrera.includes('educación física') ||
+    carrera.includes('kinesiología') ||
+    nombre.includes('ef') ||
+    nombre.includes('kine')
   ) {
-    financial += 2;
+    sporting += 1.15;
   }
+  if (team.logrosAnteriores && team.logrosAnteriores.trim().length > 4) {
+    sporting += 0.55;
+  }
+
+  let fans = divisionLevel === 1 ? 2.2 : 1.5;
   if (
-    c.includes('derecho') ||
-    c.includes('medicina') ||
-    c.includes('civil') ||
-    c.includes('psicología') ||
-    c.includes('enfermería')
+    carrera.includes('educación física') ||
+    carrera.includes('derecho') ||
+    carrera.includes('ingeniería civil') ||
+    carrera.includes('medicina') ||
+    carrera.includes('enfermería')
   ) {
-    fans += 1;
+    fans += 0.9;
   }
-  if (c.includes('agr') || c.includes('construcción') || c.includes('veterinaria')) {
-    fans += 1;
-  }
-  if (div === 1 && perfScore >= 80) {
-    sporting = 4;
+  if (strengthOvr >= 73) fans += 0.75;
+
+  let financial = 2.0;
+  if (
+    carrera.includes('comercial') ||
+    carrera.includes('contador') ||
+    carrera.includes('derecho') ||
+    carrera.includes('industrial') ||
+    carrera.includes('civil') ||
+    carrera.includes('medicina') ||
+    carrera.includes('odontología')
+  ) {
+    financial += 1.2;
+  } else if (carrera.includes('pedagogía') || carrera.includes('trabajo social')) {
+    financial -= 0.4;
   }
 
   return {
@@ -392,92 +272,357 @@ export function estimateClubExpectations(
   };
 }
 
-function normalizePosition(rawPos: string, sportType: SportType, index: number): string {
+export function computeInitialBudget(
+  team: Team,
+  strengthOvr: number,
+  divisionLevel: 1 | 2 | 3
+): number {
+  const divBase = divisionLevel === 1 ? 180_000 : divisionLevel === 2 ? 120_000 : 80_000;
+  const ovrBonus = Math.max(0, strengthOvr - 58) * 14_000;
+  const c = team.carrera.toLowerCase();
+  const careerBonus =
+    c.includes('comercial') ||
+    c.includes('industrial') ||
+    c.includes('civil') ||
+    c.includes('medicina') ||
+    c.includes('odontología') ||
+    c.includes('derecho')
+      ? 90_000
+      : 20_000;
+
+  const raw = divBase + ovrBonus + careerBonus;
+  return Math.round(raw / 10_000) * 10_000;
+}
+
+function get2026MatchWinnerId(m: Match): string | null {
+  if (m.homeScore > m.awayScore) return m.homeTeamId;
+  if (m.awayScore > m.homeScore) return m.awayTeamId;
+  if (m.penaltyScore) {
+    if (m.penaltyScore.home > m.penaltyScore.away) return m.homeTeamId;
+    if (m.penaltyScore.away > m.penaltyScore.home) return m.awayTeamId;
+  }
+  return null;
+}
+
+/**
+ * Evaluates a team's authentic 2026 championship campaign:
+ * - Highest tournament instance reached (Campeón, Subcampeón, 3er Lugar, Semifinal, Cuartos, Octavos, Grupos)
+ * - Win/Draw/Loss record and points per game
+ * - Goals/Points scored, conceded, goal differential, and clean sheets
+ */
+export function computeTeam2026Profile(
+  team: Team,
+  allMatches: Match[],
+  sportType: SportType
+): Team2026PerformanceProfile {
+  const playedMatches = allMatches.filter(
+    (m) =>
+      m.status === 'FINALIZADO' &&
+      (m.homeTeamId === team.id || m.awayTeamId === team.id)
+  );
+
+  let wins = 0;
+  let draws = 0;
+  let losses = 0;
+  let gf = 0;
+  let gc = 0;
+  let cleanSheets = 0;
+
+  // Stage rank: 0 Grupos, 1 Octavos, 2 Cuartos, 3 Semifinal, 4 Tercer Lugar, 5 Subcampeón, 6 Campeón
+  let stageRank = 0;
+
+  for (const m of playedMatches) {
+    const isHome = m.homeTeamId === team.id;
+    const own = isHome ? m.homeScore : m.awayScore;
+    const opp = isHome ? m.awayScore : m.homeScore;
+    gf += own;
+    gc += opp;
+    if (opp === 0) cleanSheets += 1;
+
+    const winnerId = get2026MatchWinnerId(m);
+    const won = winnerId === team.id;
+    const lost = winnerId !== null && winnerId !== team.id;
+    if (won) wins += 1;
+    else if (lost) losses += 1;
+    else draws += 1;
+
+    if (m.fase === 'Final') {
+      stageRank = Math.max(stageRank, won ? 6 : 5);
+    } else if (m.fase === 'Tercer Lugar') {
+      stageRank = Math.max(stageRank, won ? 4 : 3);
+    } else if (m.fase === 'Semifinal') {
+      stageRank = Math.max(stageRank, 3);
+    } else if (m.fase === 'Cuartos') {
+      stageRank = Math.max(stageRank, 2);
+    } else if (m.fase === 'Octavos') {
+      stageRank = Math.max(stageRank, 1);
+    }
+  }
+
+  // Also check historical logrosAnteriores text if match records are incomplete
+  const logros = (team.logrosAnteriores ?? '').toLowerCase();
+  if (stageRank === 0 && logros) {
+    if (logros.includes('campeón') || logros.includes('campeon') || logros.includes('1°')) {
+      stageRank = 6;
+    } else if (logros.includes('subcampeón') || logros.includes('final')) {
+      stageRank = 5;
+    } else if (logros.includes('tercer') || logros.includes('3°')) {
+      stageRank = 4;
+    } else if (logros.includes('semifinal')) {
+      stageRank = 3;
+    } else if (logros.includes('cuartos')) {
+      stageRank = 2;
+    }
+  }
+
+  const stageMeta: Record<number, { label: string; bonus: number }> = {
+    6: { label: 'Campeón 2026', bonus: 11.5 },
+    5: { label: 'Subcampeón 2026', bonus: 8.8 },
+    4: { label: '3er Lugar 2026', bonus: 6.8 },
+    3: { label: 'Semifinalista 2026', bonus: 5.2 },
+    2: { label: 'Cuartos 2026', bonus: 3.1 },
+    1: { label: 'Octavos 2026', bonus: 1.5 },
+    0: { label: 'Fase de Grupos 2026', bonus: 0 },
+  };
+
+  const divLevel = getDivisionFromDisciplineId(team.disciplineId);
+  const divBase =
+    team.disciplineId === 'f7-h-1'
+      ? 67
+      : team.disciplineId === 'f7-h-2'
+        ? 60
+        : team.disciplineId === 'f7-h-3'
+          ? 54
+          : 64;
+
+  const played = playedMatches.length;
+  const dg = gf - gc;
+
+  let recordAdj = 0;
+  let scoringAdj = 0;
+  if (played > 0) {
+    const ppg = (wins * 3 + draws) / played; // 0..3
+    // 1.5 ppg is neutral; 3.0 ppg gives +6.5, 0 ppg gives -5.5
+    recordAdj = (ppg - 1.45) * 4.2;
+
+    const dgPerGame = dg / played;
+    const gfPerGame = gf / played;
+    if (sportType === 'futbol7') {
+      scoringAdj =
+        Math.max(-4.5, Math.min(5.5, dgPerGame * 1.45)) +
+        Math.max(-1, Math.min(2.5, (gfPerGame - 1.8) * 0.75));
+    } else if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
+      const scale = sportType === 'basquetbol3x3' ? 0.55 : 0.25;
+      scoringAdj = Math.max(-4.5, Math.min(5.5, dgPerGame * scale));
+    } else {
+      scoringAdj = Math.max(-4.0, Math.min(5.0, dgPerGame * 2.2));
+    }
+  } else {
+    // Gentle deterministic differentiation when no 2026 matches were loaded
+    const seed = hashSeed(team.id + team.nombre);
+    recordAdj = ((seed % 7) - 3) * 0.85;
+  }
+
+  const tinyTiebreak = ((hashSeed(team.id) % 5) - 2) * 0.35;
+  const rawOvr = divBase + stageMeta[stageRank].bonus + recordAdj + scoringAdj + tinyTiebreak;
+
+  const minFloor = divLevel === 1 ? 58 : divLevel === 2 ? 53 : 49;
+  const maxCeil = divLevel === 1 ? 86 : divLevel === 2 ? 75 : 68;
+  const performanceOvr = Math.max(minFloor, Math.min(maxCeil, Math.round(rawOvr)));
+
+  return {
+    played,
+    wins,
+    draws,
+    losses,
+    gf,
+    gc,
+    dg,
+    cleanSheets,
+    stageRank,
+    stageLabel: stageMeta[stageRank].label,
+    stageBonus: stageMeta[stageRank].bonus,
+    performanceOvr,
+  };
+}
+
+export function getSportPositions(sportType: SportType): string[] {
+  if (sportType === 'futbol7') return ['POR', 'DEF', 'MED', 'DEL'];
+  if (sportType === 'basquetbol') return ['Base', 'Escolta', 'Alero', 'Ala-Pívot', 'Pívot'];
+  if (sportType === 'basquetbol3x3') return ['Base', 'Alero', 'Pívot'];
+  return ['Armador', 'Punta', 'Central', 'Opuesto', 'Líbero'];
+}
+
+function normalizePosition(rawPos: string, sportType: SportType, idx: number): string {
   const p = (rawPos || '').toUpperCase();
   if (sportType === 'futbol7') {
-    if (p.includes('POR') || p.includes('ARQ') || p === 'GK') return 'POR';
-    if (p.includes('DEF') || p.includes('LAT') || p.includes('CEN')) return 'DEF';
-    if (p.includes('DEL') || p.includes('ATA') || p.includes('EXT')) return 'DEL';
-    if (p.includes('MED') || p.includes('VOL') || p.includes('MC')) return 'MED';
+    if (p.includes('POR') || p.includes('ARQ') || p.includes('GK')) return 'POR';
+    if (p.includes('DEF') || p.includes('LAT') || p.includes('CEN') || p.includes('DF')) return 'DEF';
+    if (p.includes('DEL') || p.includes('ATA') || p.includes('EXT') || p.includes('DC') || p.includes('9')) return 'DEL';
+    if (p.includes('MED') || p.includes('VOL') || p.includes('MC') || p.includes('ENG')) return 'MED';
     const fallback = ['POR', 'DEF', 'DEF', 'MED', 'MED', 'DEL', 'DEL'];
-    return fallback[index % fallback.length];
+    return fallback[idx % fallback.length];
   }
-  if (sportType === 'basquetbol') {
-    if (p.includes('BAS') || p === 'PG') return 'BASE';
-    if (p.includes('ESC') || p === 'SG') return 'ESCOLTA';
-    if (p.includes('ALA') || p === 'PF') return 'ALA-PIV';
-    if (p.includes('PIV') || p === 'C') return 'PIVOT';
-    if (p.includes('ALE') || p === 'SF') return 'ALERO';
-    const fallback = ['BASE', 'ESCOLTA', 'ALERO', 'ALA-PIV', 'PIVOT'];
-    return fallback[index % fallback.length];
-  }
-  if (sportType === 'basquetbol3x3') {
-    if (p.includes('BAS') || p === 'PG') return 'BASE';
-    if (p.includes('PIV') || p === 'C') return 'PIVOT';
-    return ['BASE', 'ALERO', 'PIVOT'][index % 3];
-  }
-  if (p.includes('ARM') || p.includes('LEV')) return 'ARMADOR';
-  if (p.includes('OPU')) return 'OPUESTO';
-  if (p.includes('LIB')) return 'LIBERO';
-  if (p.includes('CEN')) return 'CENTRAL';
-  if (p.includes('PUN')) return 'PUNTA';
-  const fallback = ['ARMADOR', 'OPUESTO', 'PUNTA', 'PUNTA', 'CENTRAL', 'LIBERO'];
-  return fallback[index % fallback.length];
+  const allowed = getSportPositions(sportType);
+  const found = allowed.find((a) => p.includes(a.toUpperCase().slice(0, 3)));
+  return found ?? allowed[idx % allowed.length];
 }
 
-export function estimatePlayerMarketValue(ovr: number, age: number, isSelected: boolean): number {
-  const base = Math.max(45_000, Math.round(((ovr - 42) ** 2) * 320));
-  const ageFactor = age <= 20 ? 1.18 : age <= 22 ? 1.05 : 0.88;
-  const selFactor = isSelected ? 1.35 : 1.0;
-  return Math.round((base * ageFactor * selFactor) / 5_000) * 5_000;
+function computeAgeFromDob(dob: string, seed: number): number {
+  if (dob && dob.length >= 4) {
+    const year = Number(dob.slice(0, 4));
+    if (!Number.isNaN(year) && year >= 1994 && year <= 2009) {
+      return Math.max(18, Math.min(28, 2027 - year));
+    }
+  }
+  return 19 + (seed % 6);
 }
 
-export function estimatePlayerSalary(ovr: number, role: DtPlayerRole): number {
-  const roleMult =
-    role === 'Estrella' ? 1.35 : role === 'Titular' ? 1.05 : role === 'Rotación' ? 0.85 : 0.7;
-  const raw = Math.max(15_000, Math.round((ovr - 45) * 2_800 * roleMult));
+interface PlayerVoteSignal {
+  totyBallotCount: number;
+  championshipMvpCount: number;
+  positionAwardCount: number;
+  matchMvpCount: number;
+  hasCustomTotyCard: boolean;
+}
+
+function buildAwardsVoteIndex(
+  disciplineIds: DisciplineId[],
+  awardsContext?: DtValuationAwardsContext
+): {
+  byPlayer: Map<string, PlayerVoteSignal>;
+  maxTotyBallots: number;
+  maxMvpVotes: number;
+} {
+  const allowed = new Set(disciplineIds);
+  const byPlayer = new Map<string, PlayerVoteSignal>();
+  const ensure = (pid: string): PlayerVoteSignal => {
+    let cur = byPlayer.get(pid);
+    if (!cur) {
+      cur = {
+        totyBallotCount: 0,
+        championshipMvpCount: 0,
+        positionAwardCount: 0,
+        matchMvpCount: 0,
+        hasCustomTotyCard: false,
+      };
+      byPlayer.set(pid, cur);
+    }
+    return cur;
+  };
+
+  for (const ballot of awardsContext?.totyBallots ?? []) {
+    if (!allowed.has(ballot.disciplineId)) continue;
+    const seenInBallot = new Set<string>();
+    for (const pid of Object.values(ballot.selections ?? {})) {
+      if (!pid || seenInBallot.has(pid)) continue;
+      seenInBallot.add(pid);
+      ensure(pid).totyBallotCount += 1;
+    }
+  }
+
+  for (const v of awardsContext?.championshipMvpVotes ?? []) {
+    if (!allowed.has(v.disciplineId) || !v.playerId) continue;
+    ensure(v.playerId).championshipMvpCount += 1;
+  }
+
+  for (const v of awardsContext?.positionAwardVotes ?? []) {
+    if (!allowed.has(v.disciplineId) || !v.playerId) continue;
+    ensure(v.playerId).positionAwardCount += 1;
+  }
+
+  for (const v of awardsContext?.mvpVotes ?? []) {
+    if (!allowed.has(v.disciplineId) || !v.playerId) continue;
+    ensure(v.playerId).matchMvpCount += 1;
+  }
+
+  for (const [pid, url] of Object.entries(awardsContext?.totyPlayerCards ?? {})) {
+    if (url && url.trim().length > 0) {
+      ensure(pid).hasCustomTotyCard = true;
+    }
+  }
+
+  let maxTotyBallots = 0;
+  let maxMvpVotes = 0;
+  for (const sig of byPlayer.values()) {
+    if (sig.totyBallotCount > maxTotyBallots) maxTotyBallots = sig.totyBallotCount;
+    const mvpTotal = sig.championshipMvpCount * 2 + sig.matchMvpCount + sig.positionAwardCount;
+    if (mvpTotal > maxMvpVotes) maxMvpVotes = mvpTotal;
+  }
+
+  return { byPlayer, maxTotyBallots, maxMvpVotes };
+}
+
+export function computePlayerMarketValue(ovr: number, age: number, potential: number): number {
+  const base = Math.max(15_000, (ovr - 44) * 5_500 + (potential - ovr) * 3_500);
+  const ageFactor = age <= 21 ? 1.24 : age <= 24 ? 1.04 : 0.85;
+  const starPremium = ovr >= 82 ? 1.48 : ovr >= 76 ? 1.24 : 1.0;
+  return Math.round((base * ageFactor * starPremium) / 5_000) * 5_000;
+}
+
+export function computePlayerSalary(ovr: number): number {
+  const raw = Math.max(15_000, (ovr - 46) * 2_100);
   return Math.round(raw / 2_500) * 2_500;
 }
 
+export function getSportFormations(sportType: SportType): string[] {
+  if (sportType === 'futbol7') return ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'];
+  if (sportType === 'basquetbol') {
+    return ['2-1-2 Zona', '1-2-2 Presión', '5-Out Abierto', '1-3-1 Trampa'];
+  }
+  if (sportType === 'basquetbol3x3') {
+    return ['Triángulo 1-2', 'Aislamiento 2-1', 'Pick & Roll'];
+  }
+  return ['5-1 Clásico', '4-2 Ofensivo', '6-2 Rotación'];
+}
+
 export function buildDefaultTactics(
-  clubPlayers: DtPlayer[],
+  squad: DtPlayer[],
   sportType: SportType
-): DtTactics {
-  const formations = getSportFormations(sportType);
-  const formation = formations[0];
-  const startersNeeded =
+): DtClub['tactics'] {
+  const startersCount =
     sportType === 'futbol7'
       ? 7
-      : sportType === 'voleibol'
-        ? 6
-        : sportType === 'basquetbol'
-          ? 5
-          : 3;
-
-  const sorted = [...clubPlayers].sort((a, b) => b.ovr - a.ovr);
-  const starterIds: string[] = [];
+      : sportType === 'basquetbol'
+        ? 5
+        : sportType === 'basquetbol3x3'
+          ? 3
+          : 6;
+  const formations = getSportFormations(sportType);
+  const sorted = [...squad].sort((a, b) => b.ovr - a.ovr);
+  const starters: DtPlayer[] = [];
 
   if (sportType === 'futbol7') {
     const gk = sorted.find((p) => p.position === 'POR');
-    if (gk) starterIds.push(gk.id);
-  } else if (sportType === 'voleibol') {
-    const setter = sorted.find((p) => p.position === 'ARMADOR');
-    if (setter) starterIds.push(setter.id);
+    if (gk) starters.push(gk);
+    const defs = sorted.filter((p) => p.position === 'DEF' && !starters.includes(p)).slice(0, 2);
+    starters.push(...defs);
+    const mids = sorted.filter((p) => p.position === 'MED' && !starters.includes(p)).slice(0, 2);
+    starters.push(...mids);
+    const fwds = sorted.filter((p) => p.position === 'DEL' && !starters.includes(p)).slice(0, 2);
+    starters.push(...fwds);
   }
 
   for (const p of sorted) {
-    if (starterIds.length >= startersNeeded) break;
-    if (!starterIds.includes(p.id)) starterIds.push(p.id);
+    if (starters.length >= startersCount) break;
+    if (!starters.some((s) => s.id === p.id)) starters.push(p);
   }
 
-  const benchIds = sorted.filter((p) => !starterIds.includes(p.id)).map((p) => p.id);
+  const starterIdSet = new Set(starters.map((s) => s.id));
+  const benchIds = sorted.filter((p) => !starterIdSet.has(p.id)).map((p) => p.id);
+
+  // Assign authentic initial tactical instructions to starters so every club plays with identity
+  const specialTasks = starters.map((p, idx) => ({
+    playerId: p.id,
+    instruction: getDefaultInstructionForPosition(sportType, p.position, idx),
+  }));
 
   return {
-    formation,
-    starterIds,
-    benchIds,
+    formation: formations[0],
     mentality: 'Equilibrada',
-    specialTasks: [],
+    starterIds: starters.map((s) => s.id),
+    benchIds,
+    specialTasks,
   };
 }
 
@@ -495,54 +640,98 @@ export function generateFreshmanPlayer(params: {
   isExternal?: boolean;
   isSeleccionadoUfro?: boolean;
 }): DtPlayer {
-  const rand = seededRand(hashSeed(params.seedKey));
-  const firstNames = params.isFemale ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES;
-  const first = firstNames[Math.floor(rand() * firstNames.length)];
-  const last1 = LAST_NAMES[Math.floor(rand() * LAST_NAMES.length)];
-  const last2 = LAST_NAMES[Math.floor(rand() * LAST_NAMES.length)];
-
-  let dorsal = 1 + Math.floor(rand() * 35);
+  const seed = hashSeed(params.seedKey);
+  const positions = getSportPositions(params.sportType);
+  const position = params.position ?? positions[seed % positions.length];
+  let dorsal = 1 + (seed % 32);
   while (params.usedDorsals.has(dorsal)) {
     dorsal = (dorsal % 99) + 1;
   }
   params.usedDorsals.add(dorsal);
 
-  const positions = getSportPositions(params.sportType);
-  const position = params.position ?? positions[Math.floor(rand() * positions.length)];
-  const divBase = params.divisionLevel === 1 ? 66 : params.divisionLevel === 2 ? 59 : 53;
-  const ovr = Math.max(48, Math.min(84, divBase + Math.floor(rand() * 14) - 5 + (params.isSeleccionadoUfro ? 6 : 0)));
-  const age = 18 + Math.floor(rand() * 6);
-  const potential = Math.min(92, ovr + Math.max(2, (24 - age) * 2 + Math.floor(rand() * 5)));
+  const divBase = params.divisionLevel === 1 ? 61 : params.divisionLevel === 2 ? 56 : 52;
+  const ovr = Math.max(48, Math.min(73, divBase + (seed % 11) - 3));
+  const disciplineGroup: DtDisciplineGroup =
+    params.sportType === 'futbol7'
+      ? params.isFemale
+        ? 'f7-m'
+        : 'f7-h'
+      : params.sportType === 'basquetbol'
+        ? 'basquet-h'
+        : params.sportType === 'basquetbol3x3'
+          ? 'basquet-3x3-m'
+          : params.isFemale
+            ? 'voley-m'
+            : 'voley-h';
+
+  const player = createSyntheticPlayer({
+    id: params.id,
+    teamId: params.teamId,
+    disciplineGroup,
+    career: params.career,
+    facultad: params.facultad,
+    position,
+    dorsal,
+    ovr,
+    female: params.isFemale,
+    seed,
+  });
+  player.age = 18 + (seed % 2);
+  player.yearsToGraduate = 5;
+  player.isExternal = params.isExternal ?? false;
+  player.isSeleccionadoUfro = params.isSeleccionadoUfro ?? false;
+  player.potential = Math.min(90, Math.max(player.ovr + 5, player.potential + 3));
+  return player;
+}
+
+function createSyntheticPlayer(params: {
+  id: string;
+  teamId: string;
+  disciplineGroup: DtDisciplineGroup;
+  career: string;
+  facultad: string;
+  position: string;
+  dorsal: number;
+  ovr: number;
+  female: boolean;
+  seed: number;
+}): DtPlayer {
+  const firsts = params.female ? FIRST_NAMES_F : FIRST_NAMES_M;
+  const first = firsts[params.seed % firsts.length];
+  const last1 = LAST_NAMES[(params.seed * 7 + 3) % LAST_NAMES.length];
+  const last2 = LAST_NAMES[(params.seed * 13 + 11) % LAST_NAMES.length];
+  const age = 18 + (params.seed % 6);
+  const potential = Math.min(91, Math.max(params.ovr, params.ovr + (age <= 20 ? 7 : age <= 22 ? 4 : 1)));
+  const marketValue = computePlayerMarketValue(params.ovr, age, potential);
+  const salary = computePlayerSalary(params.ovr);
   const role: DtPlayerRole =
-    ovr >= divBase + 7 ? 'Estrella' : ovr >= divBase + 1 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
-  const marketValue = estimatePlayerMarketValue(ovr, age, Boolean(params.isSeleccionadoUfro));
-  const salary = estimatePlayerSalary(ovr, role);
-  const hasClause = rand() > 0.45;
+    params.ovr >= 75 ? 'Estrella' : params.ovr >= 66 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
 
   return {
     id: params.id,
-    teamId: params.teamId,
-    dorsal,
-    position,
     name: `${first} ${last1} ${last2}`,
+    teamId: params.teamId,
+    disciplineGroup: params.disciplineGroup,
+    position: params.position,
+    dorsal: params.dorsal,
     age,
-    yearsToGraduate: Math.max(1, 25 - age),
     career: params.career,
     facultad: params.facultad,
-    isExternal: Boolean(params.isExternal),
-    isSeleccionadoUfro: Boolean(params.isSeleccionadoUfro),
-    ovr,
+    ovr: params.ovr,
     potential,
-    role,
-    morale: 70 + Math.floor(rand() * 18),
-    fitness: 86 + Math.floor(rand() * 14),
-    contractYearsLeft: 1 + Math.floor(rand() * 3),
     marketValue,
     salary,
-    releaseClause: hasClause ? Math.round((marketValue * 1.45) / 5_000) * 5_000 : undefined,
+    releaseClause: Math.round((marketValue * 1.45) / 5_000) * 5_000,
+    contractYearsLeft: 1 + (params.seed % 3),
+    role,
+    morale: 74 + (params.seed % 14),
+    fitness: 90 + (params.seed % 10),
+    isSeleccionadoUfro: false,
+    isExternal: false,
     transferListed: false,
     wantToLeave: false,
     injuredDaysRemaining: 0,
+    yearsToGraduate: Math.max(1, 25 - age),
     training: { focus: 'NINGUNO', weeksRemaining: 0, totalWeeks: 0 },
     stats: {
       pj: 0,
@@ -556,126 +745,219 @@ export function generateFreshmanPlayer(params: {
   };
 }
 
+/**
+ * Computes each player's 2027 NOT F.C OVR anchored in real 2026 championship data:
+ * 1. Team's 2026 performance OVR + collective stage achieved (Champion/Final/3rd/Semi/QF)
+ * 2. Individual 2026 stats (position-fair: keepers/defenders rewarded for team defense & clean sheets!)
+ * 3. TOTY ballots, Championship MVP votes, Position Award votes & Match MVP votes
+ */
+function computeCalibratedPlayerOvr(params: {
+  raw: Player;
+  pos: string;
+  sportType: SportType;
+  teamProfile: Team2026PerformanceProfile;
+  divLevel: 1 | 2 | 3;
+  voteSignal?: PlayerVoteSignal;
+  maxTotyBallots: number;
+  maxMvpVotes: number;
+  seed: number;
+}): { ovr: number; totyTag?: string } {
+  const {
+    raw,
+    pos,
+    sportType,
+    teamProfile,
+    divLevel,
+    voteSignal,
+    maxTotyBallots,
+    maxMvpVotes,
+    seed,
+  } = params;
+
+  const st = raw.stats ?? {
+    partidosJugados: 0,
+    goles: 0,
+    asistencias: 0,
+    tarjetasAmarillas: 0,
+    tarjetasRojas: 0,
+    puntos: 0,
+    rebotes: 0,
+    triples: 0,
+    faltas: 0,
+    aces: 0,
+    bloqueos: 0,
+  };
+  const pj = Math.max(0, st.partidosJugados || 0);
+
+  // Anchor player around team's 2026 strength (slightly below so stars rise above team average)
+  let score = teamProfile.performanceOvr - 2.5;
+
+  // Collective achievement bonus (champions & finalists have battle-tested rosters)
+  if (teamProfile.stageRank >= 6) score += 3.2;
+  else if (teamProfile.stageRank === 5) score += 2.3;
+  else if (teamProfile.stageRank === 4) score += 1.6;
+  else if (teamProfile.stageRank === 3) score += 1.1;
+  else if (teamProfile.stageRank === 2) score += 0.5;
+
+  // Individual stats contribution (sport & position aware)
+  if (sportType === 'futbol7') {
+    const isDefensive = pos === 'POR' || pos === 'DEF';
+    const goalsImpact = Math.min(8.5, (st.goles || 0) * (isDefensive ? 1.85 : 1.15));
+    const assistsImpact = Math.min(4.5, (st.asistencias || 0) * 0.9);
+    const appearanceImpact = Math.min(2.6, pj * 0.35);
+
+    let defensiveImpact = 0;
+    if (isDefensive && teamProfile.played > 0) {
+      const gcPerGame = teamProfile.gc / teamProfile.played;
+      const csRate = teamProfile.cleanSheets / teamProfile.played;
+      // Low goals conceded & high clean sheet rate reward POR & DEF fairly
+      defensiveImpact = Math.max(-2, Math.min(6.2, (2.2 - gcPerGame) * 2.1 + csRate * 3.5));
+    }
+
+    const disciplinePenalty = Math.min(2.5, (st.tarjetasRojas || 0) * 1.1 + (st.tarjetasAmarillas || 0) * 0.2);
+    score += goalsImpact + assistsImpact + appearanceImpact + defensiveImpact - disciplinePenalty;
+  } else if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
+    const ptsScale = sportType === 'basquetbol3x3' ? 0.32 : 0.14;
+    const ptsImpact = Math.min(8.5, (st.puntos || 0) * ptsScale);
+    const rebImpact = Math.min(3.5, (st.rebotes || 0) * 0.25);
+    const triImpact = Math.min(2.5, (st.triples || 0) * 0.45);
+    const appImpact = Math.min(2.2, pj * 0.3);
+    score += ptsImpact + rebImpact + triImpact + appImpact;
+  } else {
+    // Voleibol
+    const ptsImpact = Math.min(7.5, (st.puntos || 0) * 0.22);
+    const aceImpact = Math.min(3.8, (st.aces || 0) * 0.65);
+    const blkImpact = Math.min(3.8, (st.bloqueos || 0) * 0.65);
+    const appImpact = Math.min(2.2, pj * 0.3);
+    score += ptsImpact + aceImpact + blkImpact + appImpact;
+  }
+
+  // Seleccionado UFRO bump
+  if (raw.esSeleccionadoUfro) {
+    score += 3.2;
+  }
+
+  // TOTY & MVP vote consensus boost from 2026 championship
+  let totyTag: string | undefined;
+  if (voteSignal) {
+    let voteBoost = 0;
+    if (voteSignal.totyBallotCount > 0) {
+      const share = maxTotyBallots > 0 ? voteSignal.totyBallotCount / maxTotyBallots : 1;
+      voteBoost += 2.5 + share * 5.0; // up to +7.5 for top TOTY vote-getter
+      if (share >= 0.45 || voteSignal.totyBallotCount >= 3) {
+        totyTag = 'TOTY 2026';
+      }
+    }
+    const mvpWeighted =
+      voteSignal.championshipMvpCount * 2 +
+      voteSignal.matchMvpCount +
+      voteSignal.positionAwardCount;
+    if (mvpWeighted > 0) {
+      const mvpShare = maxMvpVotes > 0 ? mvpWeighted / maxMvpVotes : 1;
+      voteBoost += 1.5 + mvpShare * 3.2;
+      if (!totyTag && (voteSignal.championshipMvpCount > 0 || voteSignal.positionAwardCount > 0)) {
+        totyTag = 'Premiado 2026';
+      }
+    }
+    if (voteSignal.hasCustomTotyCard) {
+      voteBoost = Math.max(voteBoost, 5.5);
+      totyTag = 'TOTY 2026';
+    }
+    score += Math.min(10.5, voteBoost);
+  }
+
+  // Subtle deterministic variation (±2) so squadmates with identical 0-stat lines aren't cloned
+  const subtleSpread = ((seed % 5) - 2) * 0.9;
+  score += subtleSpread;
+
+  const minFloor = divLevel === 1 ? 56 : divLevel === 2 ? 52 : 48;
+  const maxCeil = divLevel === 1 ? 89 : divLevel === 2 ? 79 : 72;
+  const ovr = Math.max(minFloor, Math.min(maxCeil, Math.round(score)));
+
+  return { ovr, totyTag };
+}
+
 export function buildDisciplineUniverse(
   disciplineGroup: DtDisciplineGroup,
   allTeams: Team[],
   allPlayers: Player[],
-  allMatches: Match[]
+  allMatches: Match[],
+  awardsContext?: DtValuationAwardsContext
 ): { clubs: DtClub[]; players: DtPlayer[] } {
   const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
-  const isFemale =
-    disciplineGroup === 'f7-m' ||
-    disciplineGroup === 'voley-m' ||
-    disciplineGroup === 'basquet-3x3-m';
+  const female = disciplineGroup === 'f7-m' || disciplineGroup === 'basquet-3x3-m' || disciplineGroup === 'voley-m';
 
-  const eligibleTeams = allTeams.filter((t) => meta.disciplineIds.includes(t.disciplineId));
-  const careerCounts = new Map<string, number>();
-  for (const t of eligibleTeams) {
-    careerCounts.set(t.carrera, (careerCounts.get(t.carrera) ?? 0) + 1);
-  }
+  const groupTeams = allTeams.filter((t) => meta.disciplineIds.includes(t.disciplineId));
+  const voteIndex = buildAwardsVoteIndex(meta.disciplineIds, awardsContext);
 
   const clubs: DtClub[] = [];
-  const dtPlayers: DtPlayer[] = [];
+  const players: DtPlayer[] = [];
 
-  for (let idx = 0; idx < eligibleTeams.length; idx += 1) {
-    const team = eligibleTeams[idx];
-    const div = getDivisionFromDisciplineId(team.disciplineId);
-    const perf = computeTeamPerformanceScore(team, allMatches, allPlayers);
-    const expectations = estimateClubExpectations(
-      team,
-      perf.perfScore,
-      careerCounts.get(team.carrera) ?? 1
-    );
+  for (let tIdx = 0; tIdx < groupTeams.length; tIdx += 1) {
+    const team = groupTeams[tIdx];
+    const divLevel = meta.hasDivisions ? getDivisionFromDisciplineId(team.disciplineId) : 1;
+    const teamProfile = computeTeam2026Profile(team, allMatches, meta.sportType);
 
-    const realTeamPlayers = allPlayers.filter(
-      (p) => p.teamId === team.id && p.disciplineId === team.disciplineId
-    );
+    const realTeamPlayers = allPlayers.filter((p) => p.teamId === team.id);
+    const clubSquad: DtPlayer[] = [];
     const usedDorsals = new Set<number>();
-    const squad: DtPlayer[] = [];
 
-    const maxRoster = meta.maxSquadSize;
-    const targetMinSize =
-      meta.sportType === 'basquetbol3x3'
-        ? 4
-        : meta.sportType === 'futbol7'
-          ? 11
-          : 9;
+    realTeamPlayers.slice(0, meta.maxSquadSize).forEach((raw, idx) => {
+      const seed = hashSeed(raw.id + raw.nombre);
+      const pos = normalizePosition(raw.posicion, meta.sportType, idx);
+      const { ovr, totyTag } = computeCalibratedPlayerOvr({
+        raw,
+        pos,
+        sportType: meta.sportType,
+        teamProfile,
+        divLevel,
+        voteSignal: voteIndex.byPlayer.get(raw.id),
+        maxTotyBallots: voteIndex.maxTotyBallots,
+        maxMvpVotes: voteIndex.maxMvpVotes,
+        seed,
+      });
 
-    const divBase = div === 1 ? 66 : div === 2 ? 59 : 53;
+      const age = computeAgeFromDob(raw.fechaNacimiento, seed);
+      const potential = Math.min(
+        92,
+        Math.max(ovr, ovr + (age <= 20 ? 7 : age <= 22 ? 4 : 2))
+      );
 
-    // 1. Convert real tournament players first (respecting max squad size)
-    for (let pIdx = 0; pIdx < Math.min(realTeamPlayers.length, maxRoster); pIdx += 1) {
-      const rp = realTeamPlayers[pIdx];
-      const rand = seededRand(hashSeed(rp.id + team.id));
-      let dorsal = rp.dorsal && rp.dorsal > 0 && rp.dorsal <= 99 ? rp.dorsal : pIdx + 1;
+      let dorsal = raw.dorsal || idx + 1;
       while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
       usedDorsals.add(dorsal);
 
-      const statBoost = Math.min(
-        10,
-        Math.round(
-          (rp.stats.goles || 0) * 1.4 +
-            (rp.stats.asistencias || 0) * 0.9 +
-            (rp.stats.puntos || 0) * 0.15 +
-            (rp.stats.aces || 0) * 0.8 +
-            (rp.stats.bloqueos || 0) * 0.8
-        )
-      );
-      const ovr = Math.max(
-        50,
-        Math.min(
-          89,
-          divBase +
-            Math.round((perf.perfScore - 60) * 0.22) +
-            statBoost +
-            (rp.esSeleccionadoUfro ? 6 : 0) +
-            Math.floor(rand() * 8) -
-            3
-        )
-      );
-
-      let age = 20 + Math.floor(rand() * 4);
-      if (rp.fechaNacimiento && /^\d{4}/.test(rp.fechaNacimiento)) {
-        const birthYear = Number(rp.fechaNacimiento.slice(0, 4));
-        if (birthYear >= 1995 && birthYear <= 2009) {
-          age = Math.max(18, Math.min(26, 2027 - birthYear));
-        }
-      }
+      const marketValue = computePlayerMarketValue(ovr, age, potential);
+      const salary = computePlayerSalary(ovr);
       const role: DtPlayerRole =
-        ovr >= divBase + 7 ? 'Estrella' : ovr >= divBase + 1 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
-      const marketValue = estimatePlayerMarketValue(ovr, age, rp.esSeleccionadoUfro);
-      const salary = estimatePlayerSalary(ovr, role);
-      const fullName = [rp.nombre, rp.apellidoPaterno, rp.apellidoMaterno]
-        .map((part) => (part || '').trim())
-        .filter((part) => Boolean(part) && part !== '-' && part !== '—' && part !== 'N/A')
-        .join(' ')
-        .replace(/(\s+[-—]+)+$/g, '')
-        .trim();
+        ovr >= 75 ? 'Estrella' : ovr >= 66 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
 
-      squad.push({
-        id: `dtp-${rp.id}`,
+      const fullName = [raw.nombre, raw.apellidoPaterno].filter(Boolean).join(' ').trim() || `Jugador ${idx + 1}`;
+      clubSquad.push({
+        id: raw.id,
+        name: fullName,
         teamId: team.id,
+        disciplineGroup,
+        position: pos,
         dorsal,
-        position: normalizePosition(rp.posicion, meta.sportType, pIdx),
-        name: fullName || `Jugador ${dorsal}`,
         age,
-        yearsToGraduate: Math.max(1, 25 - age),
-        career: rp.carrera || team.carrera,
-        facultad: rp.facultad || team.facultad,
-        isExternal: Boolean(rp.carrera && rp.carrera !== team.carrera),
-        isSeleccionadoUfro: Boolean(rp.esSeleccionadoUfro),
+        career: raw.carrera || team.carrera,
+        facultad: raw.facultad || team.facultad,
         ovr,
-        potential: Math.min(92, ovr + Math.max(1, 24 - age)),
-        role,
-        morale: 74 + Math.floor(rand() * 14),
-        fitness: 88 + Math.floor(rand() * 12),
-        contractYearsLeft: 1 + Math.floor(rand() * 3),
+        potential,
         marketValue,
         salary,
-        releaseClause: rand() > 0.45 ? Math.round((marketValue * 1.45) / 5_000) * 5_000 : undefined,
+        releaseClause: Math.round((marketValue * 1.45) / 5_000) * 5_000,
+        contractYearsLeft: 1 + (seed % 3),
+        role,
+        morale: 76 + (seed % 15),
+        fitness: 92 + (seed % 8),
+        isSeleccionadoUfro: Boolean(raw.esSeleccionadoUfro),
+        isExternal: Boolean(raw.carrera && raw.carrera !== team.carrera),
         transferListed: false,
         wantToLeave: false,
         injuredDaysRemaining: 0,
+        yearsToGraduate: Math.max(1, 25 - age),
         training: { focus: 'NINGUNO', weeksRemaining: 0, totalWeeks: 0 },
         stats: {
           pj: 0,
@@ -686,219 +968,184 @@ export function buildDisciplineUniverse(
           ratingSum: 0,
           minutesPlayed: 0,
         },
+        toty2026Tag: totyTag,
       });
-    }
+    });
 
-    // 2. Synthesize realistic UFRO teammates if roster is below playable minimum
+    // Ensure every team has a playable squad (starters + bench)
+    const minPlayable = Math.min(meta.maxSquadSize, meta.startersCount + 4);
     const positions = getSportPositions(meta.sportType);
     let synthIdx = 0;
-    while (squad.length < targetMinSize) {
-      const neededPos =
-        meta.sportType === 'futbol7' && !squad.some((p) => p.position === 'POR')
+    while (clubSquad.length < minPlayable) {
+      let dorsal = 1 + synthIdx;
+      while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+      usedDorsals.add(dorsal);
+
+      const needPos =
+        meta.sportType === 'futbol7' && !clubSquad.some((p) => p.position === 'POR')
           ? 'POR'
-          : meta.sportType === 'voleibol' && !squad.some((p) => p.position === 'ARMADOR')
-            ? 'ARMADOR'
-            : positions[(squad.length + synthIdx) % positions.length];
-
-      const curSelected = squad.filter((p) => p.isSeleccionadoUfro).length;
-      const shouldSelect =
-        curSelected < 2 &&
-        div === 1 &&
-        perf.perfScore >= 74 &&
-        synthIdx === 0;
-
-      const synth = generateFreshmanPlayer({
-        id: `dtp-syn-${team.id}-${synthIdx}`,
-        teamId: team.id,
-        career: team.carrera,
-        facultad: team.facultad,
-        sportType: meta.sportType,
-        isFemale,
-        divisionLevel: div,
-        usedDorsals,
-        position: neededPos,
-        seedKey: `${team.id}-syn-${synthIdx}`,
-        isExternal: false,
-        isSeleccionadoUfro: shouldSelect,
-      });
-      squad.push(synth);
+          : positions[(clubSquad.length + synthIdx) % positions.length];
+      const seed = hashSeed(`${team.id}-synth-${synthIdx}`);
+      const synthOvr = Math.max(
+        50,
+        Math.min(82, teamProfile.performanceOvr - 4 + (seed % 7))
+      );
+      clubSquad.push(
+        createSyntheticPlayer({
+          id: `dt-syn-${team.id}-${synthIdx}`,
+          teamId: team.id,
+          disciplineGroup,
+          career: team.carrera,
+          facultad: team.facultad,
+          position: needPos,
+          dorsal,
+          ovr: synthOvr,
+          female,
+          seed,
+        })
+      );
       synthIdx += 1;
     }
 
-    // Enforce max 4 externals / max 4 UFRO selected on initial universe build
-    let extSeen = 0;
-    let selSeen = 0;
-    for (const p of squad) {
-      if (p.isExternal) {
-        extSeen += 1;
-        if (extSeen > meta.maxExternals) {
-          p.isExternal = false;
-          p.career = team.carrera;
-        }
-      }
-      if (p.isSeleccionadoUfro) {
-        selSeen += 1;
-        if (selSeen > meta.maxUfroSelected) {
-          p.isSeleccionadoUfro = false;
-        }
-      }
-    }
+    // Coherent Team OVR: blends 2026 team campaign OVR with top starting lineup OVR
+    const topStarters = [...clubSquad]
+      .sort((a, b) => b.ovr - a.ovr)
+      .slice(0, meta.startersCount);
+    const avgTopOvr =
+      topStarters.length > 0
+        ? topStarters.reduce((acc, p) => acc + p.ovr, 0) / topStarters.length
+        : teamProfile.performanceOvr;
+    const strengthOvr = Math.round(teamProfile.performanceOvr * 0.55 + avgTopOvr * 0.45);
 
-    const totalSquadValue = squad.reduce((acc, p) => acc + p.marketValue, 0);
-    const rawBudget =
-      (div === 1 ? 250_000 : div === 2 ? 150_000 : 100_000) +
-      Math.round((perf.perfScore - 40) * 5_500) +
-      expectations.financial * 35_000;
-    const budget = Math.max(50_000, Math.round(rawBudget / 50_000) * 50_000);
-    const clubValue = Math.round((totalSquadValue + budget * 1.4) / 10_000) * 10_000;
-    const strengthOvr = Math.round(
-      squad.reduce((acc, p) => acc + p.ovr, 0) / Math.max(1, squad.length)
-    );
-
-    const tactics = buildDefaultTactics(squad, meta.sportType);
-    const hSeed = hashSeed(team.id + team.nombre);
-    const color = CLUB_COLOR_PALETTE[hSeed % CLUB_COLOR_PALETTE.length];
-    const awayColor = pickContrastingAwayColor(color, hSeed);
-    const kitPattern = DEFAULT_KIT_PATTERNS[hSeed % DEFAULT_KIT_PATTERNS.length];
-    const siglaClean = team.sigla || team.nombre.slice(0, 3).toUpperCase();
-    const stadiumName =
-      meta.sportType === 'futbol7'
-        ? DEFAULT_STADIUMS[hSeed % 3]
-        : 'Gimnasio Olímpico UFRO';
+    const budget = computeInitialBudget(team, strengthOvr, divLevel);
+    const clubValue =
+      clubSquad.reduce((acc, p) => acc + p.marketValue, 0) + budget + (divLevel === 1 ? 250_000 : 120_000);
+    const expectations = estimateClubExpectations(team, strengthOvr, divLevel);
+    const primaryColor = CLUB_COLOR_PALETTE[hashSeed(team.id) % CLUB_COLOR_PALETTE.length];
+    const awayColor = pickContrastingAwayColor(primaryColor);
+    const patterns: DtKitPattern[] = ['solid', 'stripes', 'sash', 'hoops'];
+    const kitPattern = patterns[hashSeed(`${team.id}-pat`) % patterns.length];
+    const stadiumOptions = [
+      'Cancha Sintética Norte UFRO',
+      'Complejo Deportivo Campus Andrés Bello',
+      'Cancha 2 Gimnasio Olímpico UFRO',
+      'Cancha Sur Facultad de Ingeniería',
+      'Estadio Universitario Temuco',
+    ];
+    const stadiumName = stadiumOptions[hashSeed(`${team.id}-st`) % stadiumOptions.length];
+    const fanClubName = `La Banda de ${team.sigla}`;
+    const fanChant = `¡Vamos ${team.sigla}, hoy ganamos en la UFRO!`;
 
     clubs.push({
       id: team.id,
       nombre: team.nombre,
-      sigla: siglaClean,
+      sigla: team.sigla,
       escudo: team.escudo,
-      disciplineId: team.disciplineId,
-      divisionLevel: div,
       carrera: team.carrera,
       facultad: team.facultad,
-      budget,
-      initialBudget: budget,
-      clubValue,
-      expectations,
-      primaryColor: color,
+      disciplineGroup,
+      disciplineId: team.disciplineId,
+      divisionLevel: divLevel,
+      originalDivisionLevel: divLevel,
+      primaryColor,
       awayColor,
       kitPattern,
+      fanClubName,
+      fanChant,
       stadiumName,
-      fanChant: `¡Dale ${siglaClean}, deja el alma en la cancha!`,
-      fanClubName: `Barra ${team.sigla || team.nombre.split(' ')[0]}`,
+      budget,
+      clubValue,
+      expectations,
       boardSatisfaction: 72,
-      fanSatisfaction: 70,
+      fanSatisfaction: 74,
       strengthOvr,
-      tactics,
+      stage2026Label: teamProfile.stageLabel,
+      tactics: buildDefaultTactics(clubSquad, meta.sportType),
     });
-    dtPlayers.push(...squad);
+
+    players.push(...clubSquad);
   }
 
-  // Assign deterministic clásico rival for each club (prefer same facultad in same division, else closest OVR in same division)
-  for (const club of clubs) {
-    const sameDiv = clubs.filter(
-      (other) => other.id !== club.id && other.divisionLevel === club.divisionLevel
-    );
-    if (sameDiv.length === 0) continue;
-    const sameFac = sameDiv.filter((other) => other.facultad === club.facultad);
-    const pool = sameFac.length > 0 ? sameFac : sameDiv;
-    const rival = [...pool].sort(
-      (a, b) =>
-        Math.abs(a.strengthOvr - club.strengthOvr) -
-        Math.abs(b.strengthOvr - club.strengthOvr)
-    )[0];
-    if (rival) {
-      club.rivalClubId = rival.id;
-    }
-  }
-
-  // 3. Build Free Agents pool (18 realistic UFRO free agents across careers)
-  const freeDorsals = new Set<number>();
-  for (let i = 0; i < 18; i += 1) {
-    const careerOpt = UFRO_CAREERS[(i * 3 + hashSeed(disciplineGroup)) % UFRO_CAREERS.length];
-    const fa = generateFreshmanPlayer({
-      id: `dtp-fa-${disciplineGroup}-${i}`,
+  // Seed 14 Free Agents so the Transfer Market always has immediate $0 signings
+  const freeCareers = [
+    { c: 'Ingeniería Civil Informática', f: 'Facultad de Ingeniería y Ciencias' },
+    { c: 'Pedagogía en Educación Física, Deportes y Recreación', f: 'Facultad de Educación, Ciencias Sociales y Humanidades' },
+    { c: 'Derecho', f: 'Facultad de Ciencias Jurídicas y Empresariales' },
+    { c: 'Medicina', f: 'Facultad de Medicina' },
+    { c: 'Kinesiología', f: 'Facultad de Medicina' },
+    { c: 'Agronomía', f: 'Facultad de Ciencias Agropecuarias y Medioambiente' },
+    { c: 'Ingeniería Comercial', f: 'Facultad de Ciencias Jurídicas y Empresariales' },
+  ];
+  const positions = getSportPositions(meta.sportType);
+  for (let i = 0; i < 14; i += 1) {
+    const seed = hashSeed(`free-agent-${disciplineGroup}-${i}`);
+    const cf = freeCareers[i % freeCareers.length];
+    const ovr = 58 + (seed % 18); // 58..75
+    const fa = createSyntheticPlayer({
+      id: `dt-fa-${disciplineGroup}-${i}`,
       teamId: 'FREE_AGENT',
-      career: careerOpt.carrera,
-      facultad: careerOpt.facultad,
-      sportType: meta.sportType,
-      isFemale,
-      divisionLevel: i < 5 ? 1 : i < 12 ? 2 : 3,
-      usedDorsals: freeDorsals,
-      seedKey: `fa-${disciplineGroup}-${i}`,
-      isExternal: true,
-      isSeleccionadoUfro: i < 2,
+      disciplineGroup,
+      career: cf.c,
+      facultad: cf.f,
+      position: positions[i % positions.length],
+      dorsal: 10 + i,
+      ovr,
+      female,
+      seed,
     });
     fa.contractYearsLeft = 0;
+    fa.marketValue = 0;
     fa.releaseClause = undefined;
-    dtPlayers.push(fa);
+    players.push(fa);
   }
 
-  return { clubs, players: dtPlayers };
+  clubs.sort((a, b) => a.divisionLevel - b.divisionLevel || b.strengthOvr - a.strengthOvr);
+  return { clubs, players };
 }
 
 export function applyDivisionSwap(
   clubs: DtClub[],
   players: DtPlayer[],
-  sourceClubId: string,
-  replacementClubId: string
+  selectedClubId: string,
+  swapWithClubId: string
 ): { clubs: DtClub[]; players: DtPlayer[] } {
-  const source = clubs.find((c) => c.id === sourceClubId);
-  const replacement = clubs.find((c) => c.id === replacementClubId);
-  if (!source || !replacement || source.divisionLevel === replacement.divisionLevel) {
+  const clubA = clubs.find((c) => c.id === selectedClubId);
+  const clubB = clubs.find((c) => c.id === swapWithClubId);
+  if (!clubA || !clubB || clubA.id === clubB.id) {
     return { clubs, players };
   }
 
+  const divA = clubA.divisionLevel;
+  const divB = clubB.divisionLevel;
+  const discA = clubA.disciplineId;
+  const discB = clubB.disciplineId;
+  const demoted = divB > divA;
+
   const nextClubs = clubs.map((c) => {
-    if (c.id === sourceClubId) {
-      const targetDiv = replacement.divisionLevel;
-      const targetDisciplineId: DisciplineId =
-        targetDiv === 1 ? 'f7-h-1' : targetDiv === 2 ? 'f7-h-2' : 'f7-h-3';
-      return {
-        ...c,
-        divisionLevel: targetDiv,
-        disciplineId: targetDisciplineId,
-      };
+    if (c.id === clubA.id) {
+      return { ...c, divisionLevel: divB, disciplineId: discB };
     }
-    if (c.id === replacementClubId) {
-      const targetDiv = source.divisionLevel;
-      const targetDisciplineId: DisciplineId =
-        targetDiv === 1 ? 'f7-h-1' : targetDiv === 2 ? 'f7-h-2' : 'f7-h-3';
-      return {
-        ...c,
-        divisionLevel: targetDiv,
-        disciplineId: targetDisciplineId,
-      };
+    if (c.id === clubB.id) {
+      return { ...c, divisionLevel: divA, disciplineId: discA };
     }
     return c;
   });
 
-  // Consequences: club moving down has high-OVR players unsettled; club moving up gets morale lift
-  const demotedClubId =
-    replacement.divisionLevel > source.divisionLevel ? sourceClubId : replacementClubId;
-  const promotedClubId =
-    replacement.divisionLevel < source.divisionLevel ? sourceClubId : replacementClubId;
-  const demotedNewDiv = Math.max(source.divisionLevel, replacement.divisionLevel);
-
   const nextPlayers = players.map((p) => {
-    if (p.teamId === demotedClubId) {
-      const ovrThreshold = demotedNewDiv === 3 ? 67 : 71;
-      if (p.ovr >= ovrThreshold) {
-        return {
-          ...p,
-          morale: Math.max(28, p.morale - 24),
-          wantToLeave: true,
-        };
-      }
-      return p;
-    }
-    if (p.teamId === promotedClubId) {
+    if (p.teamId !== clubA.id) return p;
+    if (demoted) {
+      const upset = p.ovr >= 68;
       return {
         ...p,
-        morale: Math.min(96, p.morale + 10),
-        wantToLeave: false,
+        morale: Math.max(25, p.morale - (upset ? 26 : 10)),
+        wantToLeave: upset,
       };
     }
-    return p;
+    return {
+      ...p,
+      morale: Math.min(96, p.morale + 10),
+      wantToLeave: false,
+    };
   });
 
   return { clubs: nextClubs, players: nextPlayers };
@@ -907,70 +1154,50 @@ export function applyDivisionSwap(
 export function validateSquadAddition(
   disciplineGroup: DtDisciplineGroup,
   club: DtClub,
-  currentClubPlayers: DtPlayer[],
-  incomingPlayer: DtPlayer
-): SquadLimitValidation {
+  currentSquad: DtPlayer[],
+  incoming: DtPlayer
+): { valid: boolean; reason?: string } {
   const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
-  const squadCount = currentClubPlayers.length;
-  const externalsCount = currentClubPlayers.filter(
-    (p) => p.career !== club.carrera
-  ).length;
-  const ufroSelectedCount = currentClubPlayers.filter(
-    (p) => p.isSeleccionadoUfro
-  ).length;
-
-  const incomingExternal = incomingPlayer.career !== club.carrera;
-
-  if (squadCount + 1 > meta.maxSquadSize) {
+  if (currentSquad.length >= meta.maxSquadSize) {
     return {
       valid: false,
-      reason: `Plantilla llena: el límite reglamentario es de ${meta.maxSquadSize} jugadores.`,
-      squadCount,
-      maxSquadSize: meta.maxSquadSize,
-      externalsCount,
-      maxExternals: meta.maxExternals,
-      ufroSelectedCount,
-      maxUfroSelected: meta.maxUfroSelected,
-    };
-  }
-  if (incomingExternal && externalsCount + 1 > meta.maxExternals) {
-    return {
-      valid: false,
-      reason: `Cupo de externos completo (${meta.maxExternals}/${meta.maxExternals} jugadores de otras carreras).`,
-      squadCount,
-      maxSquadSize: meta.maxSquadSize,
-      externalsCount,
-      maxExternals: meta.maxExternals,
-      ufroSelectedCount,
-      maxUfroSelected: meta.maxUfroSelected,
-    };
-  }
-  if (incomingPlayer.isSeleccionadoUfro && ufroSelectedCount + 1 > meta.maxUfroSelected) {
-    return {
-      valid: false,
-      reason: `Cupo de Seleccionados UFRO completo (${meta.maxUfroSelected}/${meta.maxUfroSelected}).`,
-      squadCount,
-      maxSquadSize: meta.maxSquadSize,
-      externalsCount,
-      maxExternals: meta.maxExternals,
-      ufroSelectedCount,
-      maxUfroSelected: meta.maxUfroSelected,
+      reason: `Plantel completo (${currentSquad.length}/${meta.maxSquadSize}). Libera o vende un jugador primero.`,
     };
   }
 
-  return {
-    valid: true,
-    squadCount,
-    maxSquadSize: meta.maxSquadSize,
-    externalsCount,
-    maxExternals: meta.maxExternals,
-    ufroSelectedCount,
-    maxUfroSelected: meta.maxUfroSelected,
-  };
+  const isIncomingExternal = incoming.career !== club.carrera;
+  const currentExternals = currentSquad.filter((p) => p.career !== club.carrera).length;
+  if (isIncomingExternal && currentExternals >= meta.maxExternals) {
+    return {
+      valid: false,
+      reason: `Límite de externos alcanzado (${currentExternals}/${meta.maxExternals}) para ${club.carrera}.`,
+    };
+  }
+
+  const currentUfro = currentSquad.filter((p) => p.isSeleccionadoUfro).length;
+  if (incoming.isSeleccionadoUfro && currentUfro >= meta.maxUfroSelected) {
+    return {
+      valid: false,
+      reason: `Límite de Seleccionados UFRO alcanzado (${currentUfro}/${meta.maxUfroSelected}).`,
+    };
+  }
+
+  return { valid: true };
 }
 
 export function getClubAverageOvr(players: DtPlayer[], clubId: string): number {
   const squad = players.filter((p) => p.teamId === clubId);
   if (squad.length === 0) return 60;
   return Math.round(squad.reduce((acc, p) => acc + p.ovr, 0) / squad.length);
+}
+
+export function formatClp(amount: number): string {
+  return `$${Math.round(amount).toLocaleString('es-CL')}`;
+}
+
+export function getDivisionLabel(level: 1 | 2 | 3, hasDivisions: boolean): string {
+  if (!hasDivisions) return 'División Única';
+  if (level === 1) return 'Primera División';
+  if (level === 2) return 'Segunda División';
+  return 'Tercera División';
 }

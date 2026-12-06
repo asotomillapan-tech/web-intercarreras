@@ -263,6 +263,7 @@ function AppContent() {
     handleRejectTransferRequest,
     handleUpdateConfig,
     handleSaveHomeFeatured,
+    handleSaveHomeBlocks,
     handleSaveVotingSections,
   } = useTournamentMutations({
     state,
@@ -595,6 +596,7 @@ function AppContent() {
                     onMigrateTotyFromFirestore={handleMigrateTotyFromFirestore}
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}
                     onSaveHomeFeatured={handleSaveHomeFeatured}
+                    onSaveHomeBlocks={handleSaveHomeBlocks}
                     onRefreshUsers={handleRefreshUsers}
                     syncHealth={syncHealth}
                     onRetryCloudSync={handleRetryInitialSync}

@@ -62,6 +62,7 @@ import type {
   DisciplineFormatConfig,
   DisciplineId,
   DisciplineTotyConfig,
+  HomeBlocksConfig,
   HomeFeaturedConfig,
   MasterSheetKey,
   MasterSheetsConfig,
@@ -78,7 +79,7 @@ import type {
   VotingSectionsConfig,
 } from '../types/tournament';
 import { AdminAwardsManager } from './AdminAwardsManager';
-import { AdminFeaturedManager } from './AdminFeaturedManager';
+import { AdminHomeBlocksEditor } from './AdminHomeBlocksEditor';
 import { AdminMatchEditor } from './AdminMatchEditor';
 import { AdminNewsManager } from './AdminNewsManager';
 import { AdminPlayersManager } from './AdminPlayersManager';
@@ -186,6 +187,7 @@ interface AdminRefereeViewProps {
     importedConfigs: number;
   }>;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
+  onSaveHomeBlocks: (config: HomeBlocksConfig) => Promise<void>;
   onRefreshUsers?: () => Promise<void> | void;
   syncHealth: SyncHealthSummary;
   onRetryCloudSync: () => void;
@@ -359,6 +361,7 @@ export function AdminRefereeView({
   onMigrateTotyFromFirestore,
   onImportLocalTotyBackup,
   onSaveHomeFeatured,
+  onSaveHomeBlocks,
   onRefreshUsers,
   syncHealth,
   onRetryCloudSync,
@@ -1737,7 +1740,11 @@ export function AdminRefereeView({
         )}
 
         {effectivePanel === 'general' && effectiveSubTab === 'portada' && canGeneral && (
-          <AdminFeaturedManager state={state} onSaveHomeFeatured={onSaveHomeFeatured} />
+          <AdminHomeBlocksEditor
+            state={state}
+            onSaveHomeBlocks={onSaveHomeBlocks}
+            onSaveHomeFeatured={onSaveHomeFeatured}
+          />
         )}
       </div>
     </div>

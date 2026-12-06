@@ -36,6 +36,10 @@ interface DtTransfersTabProps {
     fee: number;
     salary: number;
     role: DtPlayerRole;
+    contractYears?: number;
+    signingBonus?: number;
+    releaseClause?: number;
+    sellOnPct?: number;
   }) => { error?: string; immediate: boolean };
   onOpenMechones?: () => void;
 }
@@ -61,9 +65,18 @@ export function DtTransfersTab({
   const [clubRound, setClubRound] = useState(1);
   const [playerRound, setPlayerRound] = useState(1);
   const [offerFee, setOfferFee] = useState(50_000);
+  const [sellOnPct, setSellOnPct] = useState(0);
+  const [bonusFee, setBonusFee] = useState(0);
+  const [lastClubCounter, setLastClubCounter] = useState<number | null>(null);
+  const [clubPatience, setClubPatience] = useState(4);
   const [agreedFee, setAgreedFee] = useState(0);
+  const [agreedSellOnPct, setAgreedSellOnPct] = useState(0);
   const [offerSalary, setOfferSalary] = useState(25_000);
   const [offerRole, setOfferRole] = useState<DtPlayerRole>('Titular');
+  const [contractYears, setContractYears] = useState(2);
+  const [signingBonus, setSigningBonus] = useState(0);
+  const [clauseMult, setClauseMult] = useState<0 | 1.5 | 2 | 2.5>(0);
+  const [playerPatience, setPlayerPatience] = useState(4);
   const [chatLog, setChatLog] = useState<Array<{ from: 'DT' | 'THEM'; text: string }>>([]);
   const [negStatus, setNegStatus] = useState<'active' | 'accepted' | 'rejected'>('active');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -170,8 +183,17 @@ export function DtTransfersTab({
     setNegStatus('active');
     setClubRound(1);
     setPlayerRound(1);
+    setSellOnPct(0);
+    setBonusFee(0);
+    setLastClubCounter(null);
+    setClubPatience(4);
+    setAgreedSellOnPct(0);
     setOfferSalary(Math.max(20_000, p.salary));
-    setOfferRole(p.ovr >= 72 ? 'Estrella' : 'Titular');
+    setOfferRole(p.ovr >= 73 ? 'Estrella' : p.ovr >= 64 ? 'Titular' : 'Rotación');
+    setContractYears(p.age <= 20 ? 3 : p.age >= 24 ? 1 : 2);
+    setSigningBonus(0);
+    setClauseMult(0);
+    setPlayerPatience(4);
 
     if (p.teamId === 'FREE_AGENT') {
       setNegStep('player');
@@ -179,7 +201,7 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `Hola profe, soy agente libre y escucho propuestas. Busco un salario cercano a ${formatClp(p.salary)} para sumarme de inmediato a ${userClub.nombre}.`,
+          text: `Hola profe, soy agente libre y escucho propuestas. Busco un salario cercano a ${formatClp(p.salary)} y proyecto deportivo claro para sumarme a ${userClub.nombre}.`,
         },
       ]);
     } else {
@@ -190,7 +212,7 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). ¿Cuál es tu oferta de traspaso?`,
+          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). Puedes ofertar un monto fijo y sumar % de futura venta o bonos por objetivos.`,
         },
       ]);
     }
@@ -211,23 +233,40 @@ export function DtTransfersTab({
       sellingClub,
       buyingClub: userClub,
       offeredFee: feeToOffer,
+      sellOnPct,
+      bonusFee,
       round: clubRound,
     });
 
+    const extrasLabel = [
+      sellOnPct > 0 ? `${sellOnPct}% futura venta` : '',
+      bonusFee > 0 ? `bono ${formatClp(bonusFee)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ');
+
     const nextLog = [
       ...chatLog,
-      { from: 'DT' as const, text: `Ofrecemos ${formatClp(feeToOffer)} por el pase de ${targetPlayer.name}.` },
+      {
+        from: 'DT' as const,
+        text: `Ofrecemos ${formatClp(feeToOffer)}${extrasLabel ? ` (${extrasLabel})` : ''} por el pase de ${targetPlayer.name}.`,
+      },
       { from: 'THEM' as const, text: res.message },
     ];
 
+    if (typeof res.patienceLeft === 'number') {
+      setClubPatience(res.patienceLeft);
+    }
+
     if (res.accepted) {
       setAgreedFee(feeToOffer);
+      setAgreedSellOnPct(sellOnPct);
       setNegStep('player');
       setChatLog([
         ...nextLog,
         {
           from: 'THEM',
-          text: `${targetPlayer.name}: Ya tenemos el visto bueno del club. Hablemos de mi salario y rol en ${userClub.nombre}.`,
+          text: `${targetPlayer.name}: Ya tenemos el visto bueno del club. Negociemos mi rol, años de contrato, salario y bono de firma en ${userClub.nombre}.`,
         },
       ]);
     } else if (res.rejectedForever) {
@@ -235,13 +274,28 @@ export function DtTransfersTab({
       setNegStatus('rejected');
     } else {
       setChatLog(nextLog);
-      if (res.counterFee) setOfferFee(res.counterFee);
+      if (res.counterFee) {
+        setLastClubCounter(res.counterFee);
+      }
       setClubRound((r) => r + 1);
     }
   };
 
+  const computedReleaseClause =
+    targetPlayer && clauseMult > 0
+      ? Math.round((Math.max(targetPlayer.marketValue, 50_000) * clauseMult) / 5_000) * 5_000
+      : undefined;
+
   const handlePlayerOffer = () => {
     if (!targetPlayer || !userClub || negStatus !== 'active') return;
+    if (agreedFee + signingBonus > userClub.budget) {
+      setErrorBanner(
+        `El traspaso (${formatClp(agreedFee)}) + bono de firma (${formatClp(signingBonus)}) supera tu presupuesto.`
+      );
+      return;
+    }
+    setErrorBanner(null);
+
     const fromClub = clubMap.get(targetPlayer.teamId);
     const res = evaluatePlayerContractOffer({
       player: targetPlayer,
@@ -249,18 +303,30 @@ export function DtTransfersTab({
       targetClub: userClub,
       offeredSalary: offerSalary,
       offeredRole: offerRole,
+      contractYears,
+      signingBonus,
+      releaseClause: computedReleaseClause,
       round: playerRound,
       isRenewal: false,
     });
+
+    const bonusPart = signingBonus > 0 ? `, bono de firma ${formatClp(signingBonus)}` : '';
+    const clausePart = computedReleaseClause
+      ? `, cláusula ${formatClp(computedReleaseClause)}`
+      : '';
 
     const nextLog = [
       ...chatLog,
       {
         from: 'DT' as const,
-        text: `Te proponemos rol de ${offerRole} y salario de ${formatClp(offerSalary)}.`,
+        text: `Proponemos rol de ${offerRole}, ${contractYears} año(s), salario ${formatClp(offerSalary)}${bonusPart}${clausePart}.`,
       },
       { from: 'THEM' as const, text: res.message },
     ];
+
+    if (typeof res.patienceLeft === 'number') {
+      setPlayerPatience(res.patienceLeft);
+    }
 
     if (res.accepted) {
       const result = onCompleteTransfer({
@@ -268,6 +334,10 @@ export function DtTransfersTab({
         fee: agreedFee,
         salary: offerSalary,
         role: offerRole,
+        contractYears,
+        signingBonus,
+        releaseClause: computedReleaseClause,
+        sellOnPct: agreedSellOnPct,
       });
       if (result.error) {
         setErrorBanner(result.error);
@@ -279,8 +349,8 @@ export function DtTransfersTab({
         {
           from: 'THEM',
           text: result.immediate
-            ? `¡Fichaje oficial! ${targetPlayer.name} ya está disponible en tu plantel.`
-            : `Preacuerdo firmado. ${targetPlayer.name} se unirá automáticamente al abrir la ventana de traspasos (${state.transferWindowStartISO}).`,
+            ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible en tu plantel.`
+            : `Preacuerdo firmado por ${contractYears} año(s). ${targetPlayer.name} se unirá automáticamente al abrir la ventana de traspasos (${state.transferWindowStartISO}).`,
         },
       ]);
       setNegStatus('accepted');
@@ -292,6 +362,7 @@ export function DtTransfersTab({
       setChatLog(nextLog);
       if (res.counterSalary) setOfferSalary(res.counterSalary);
       if (res.desiredRole) setOfferRole(res.desiredRole);
+      if (res.desiredYears) setContractYears(res.desiredYears);
       setPlayerRound((r) => r + 1);
     }
   };
@@ -305,9 +376,14 @@ export function DtTransfersTab({
         className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 flex items-center justify-between gap-3"
       >
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-mono text-[#c8ceff]">{p.position}</span>
             <p className="text-xs font-medium text-white truncate">{p.name}</p>
+            {p.toty2026Tag && (
+              <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300">
+                {p.toty2026Tag}
+              </span>
+            )}
             {p.isSeleccionadoUfro && (
               <span className="text-[10px] font-mono text-sky-300">UFRO</span>
             )}
@@ -578,37 +654,63 @@ export function DtTransfersTab({
         </div>
       </div>
 
-      {/* Interactive 2-Step Negotiation Modal */}
+      {/* Interactive Multi-Factor 2-Step Negotiation Modal */}
       {targetPlayer && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Handshake className="w-4 h-4 text-[#a5b0ff]" />
-                <div>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden my-auto">
+            <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Handshake className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                <div className="min-w-0">
                   <p className="text-xs font-medium text-white">
                     {negStep === 'club'
-                      ? 'Paso 1: Negociar con el club'
+                      ? 'Paso 1: Negociar pase con el club'
                       : negStep === 'player'
-                        ? 'Paso 2: Negociar con el jugador'
+                        ? 'Paso 2: Negociar contrato con el jugador'
                         : 'Negociación finalizada'}
                   </p>
-                  <p className="text-[11px] text-zinc-400">
-                    {targetPlayer.name} ({targetPlayer.position} · OVR {targetPlayer.ovr})
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {targetPlayer.name} ({targetPlayer.position} · OVR {targetPlayer.ovr} · {targetPlayer.age} años)
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setTargetPlayer(null)}
-                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                {negStatus === 'active' && (
+                  <div className="text-right">
+                    <p className="text-[9px] font-mono uppercase text-zinc-500">Paciencia</p>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      {[1, 2, 3, 4].map((slot) => {
+                        const rem = negStep === 'club' ? clubPatience : playerPatience;
+                        return (
+                          <span
+                            key={slot}
+                            className={`w-2.5 h-1.5 rounded-full ${
+                              slot <= rem
+                                ? rem >= 3
+                                  ? 'bg-emerald-400'
+                                  : rem === 2
+                                    ? 'bg-amber-400'
+                                    : 'bg-rose-400'
+                                : 'bg-white/[0.1]'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setTargetPlayer(null)}
+                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="p-5 space-y-4">
-              <div className="max-h-52 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
+            <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+              <div className="max-h-44 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
                 {chatLog.map((entry, idx) => (
                   <div
                     key={idx}
@@ -628,33 +730,118 @@ export function DtTransfersTab({
               </div>
 
               {negStep === 'club' && negStatus === 'active' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-4 py-3">
-                    <div>
-                      <p className="text-[11px] text-zinc-400">Oferta de traspaso</p>
-                      <p className="text-base font-mono font-semibold text-white tabular-nums">
-                        {formatClp(offerFee)}
-                      </p>
+                <div className="space-y-3.5">
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] text-zinc-400">Monto fijo de traspaso</p>
+                        <p className="text-lg font-mono font-semibold text-white tabular-nums">
+                          {formatClp(offerFee)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={10_000}
+                          step={5_000}
+                          value={offerFee}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isNaN(val)) setOfferFee(Math.max(10_000, val));
+                          }}
+                          aria-label="Monto fijo de traspaso"
+                          className="w-32 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setOfferFee((f) => Math.max(10_000, f - 10_000))}
+                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          aria-label="Restar 10 mil"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOfferFee((f) => f + 10_000)}
+                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          aria-label="Sumar 10 mil"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setOfferFee((f) => Math.max(10_000, f - 15_000))}
-                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOfferFee((f) => f + 15_000)}
-                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[-25_000, -10_000, 10_000, 25_000, 50_000].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          onClick={() => setOfferFee((f) => Math.max(10_000, f + delta))}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                        >
+                          {delta > 0 ? `+${delta / 1000}k` : `${delta / 1000}k`}
+                        </button>
+                      ))}
+                      {lastClubCounter && (
+                        <button
+                          type="button"
+                          onClick={() => setOfferFee(lastClubCounter)}
+                          className="ml-auto min-h-[32px] px-3 rounded-lg bg-[#707ef9]/20 border border-[#707ef9]/45 text-[11px] font-medium text-[#c8ceff] cursor-pointer"
+                        >
+                          Igualar contraoferta ({formatClp(lastClubCounter)})
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* Deal Sweeteners: Sell-on % & Performance Bonus */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                        % Futura venta al club
+                      </p>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[0, 10, 15, 20].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setSellOnPct(pct)}
+                            className={`min-h-[34px] rounded-lg text-xs font-mono border cursor-pointer ${
+                              sellOnPct === pct
+                                ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                        Bono por objetivos
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[0, 15_000, 30_000].map((b) => (
+                          <button
+                            key={b}
+                            type="button"
+                            onClick={() => setBonusFee(b)}
+                            className={`min-h-[34px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                              bonusFee === b
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                            }`}
+                          >
+                            {b === 0 ? '$0' : `+${b / 1000}k`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     {targetPlayer.releaseClause && (
                       <button
                         type="button"
@@ -667,65 +854,175 @@ export function DtTransfersTab({
                     <button
                       type="button"
                       onClick={() => handleClubOffer(offerFee)}
-                      className="ml-auto min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                      className="ml-auto min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
                     >
-                      Enviar oferta al club
+                      Enviar propuesta al club
                     </button>
                   </div>
                 </div>
               )}
 
               {negStep === 'player' && negStatus === 'active' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-4 py-3">
-                    <div>
-                      <p className="text-[11px] text-zinc-400">Salario semestral</p>
-                      <p className="text-base font-mono font-semibold text-emerald-400 tabular-nums">
-                        {formatClp(offerSalary)}
-                      </p>
+                <div className="space-y-3.5">
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] text-zinc-400">Salario semestral</p>
+                        <p className="text-lg font-mono font-semibold text-emerald-400 tabular-nums">
+                          {formatClp(offerSalary)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={15_000}
+                          step={2_500}
+                          value={offerSalary}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isNaN(val)) setOfferSalary(Math.max(15_000, val));
+                          }}
+                          aria-label="Salario semestral"
+                          className="w-28 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
+                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          aria-label="Restar 5 mil"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOfferSalary((s) => s + 5_000)}
+                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          aria-label="Sumar 5 mil"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
-                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOfferSalary((s) => s + 5_000)}
-                        className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[-10_000, -5_000, 5_000, 10_000, 20_000].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          onClick={() => setOfferSalary((s) => Math.max(15_000, s + delta))}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                        >
+                          {delta > 0 ? `+${delta / 1000}k` : `${delta / 1000}k`}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
-                      (r) => (
+                  {/* Role selector */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                      Rol prometido en el plantel
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
+                        (r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setOfferRole(r)}
+                            className={`min-h-[38px] rounded-lg text-xs border cursor-pointer ${
+                              offerRole === r
+                                ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Contract Years & Signing Bonus */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                        Duración del contrato
+                      </p>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[1, 2, 3, 4].map((yr) => (
+                          <button
+                            key={yr}
+                            type="button"
+                            onClick={() => setContractYears(yr)}
+                            className={`min-h-[34px] rounded-lg text-xs font-mono border cursor-pointer ${
+                              contractYears === yr
+                                ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                            }`}
+                          >
+                            {yr}a
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                        Bono de firma (contado)
+                      </p>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[0, 10_000, 20_000, 35_000].map((b) => (
+                          <button
+                            key={b}
+                            type="button"
+                            onClick={() => setSigningBonus(b)}
+                            className={`min-h-[34px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                              signingBonus === b
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                            }`}
+                          >
+                            {b === 0 ? '$0' : `${b / 1000}k`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Release Clause Option */}
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.08em]">
+                      <span className="text-zinc-400">Cláusula de rescisión (opcional)</span>
+                      <span className="text-zinc-300 tabular-nums">
+                        {computedReleaseClause ? formatClp(computedReleaseClause) : 'Sin cláusula'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {([0, 1.5, 2, 2.5] as const).map((m) => (
                         <button
-                          key={r}
+                          key={m}
                           type="button"
-                          onClick={() => setOfferRole(r)}
-                          className={`min-h-[38px] rounded-lg text-xs border cursor-pointer ${
-                            offerRole === r
-                              ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                              : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                          onClick={() => setClauseMult(m)}
+                          className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                            clauseMult === m
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                              : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
                           }`}
                         >
-                          {r}
+                          {m === 0 ? 'Ninguna' : `${m}x val.`}
                         </button>
-                      )
-                    )}
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                      Desembolso hoy: <strong className="text-white">{formatClp(agreedFee + signingBonus)}</strong>
+                    </p>
                     <button
                       type="button"
                       onClick={handlePlayerOffer}
-                      className="min-h-[42px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                      className="min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
                     >
                       Proponer contrato
                     </button>

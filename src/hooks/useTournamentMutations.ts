@@ -29,12 +29,14 @@ import {
   updateFirestorePlayerStats,
 } from '../services/firestoreService';
 import { saveCachedPublicTournamentState } from '../services/localCache';
+import { normalizeHomeBlocksConfig } from '../domain/homeBlocksEngine';
 import { normalizeVotingSections } from '../domain/votingConfig';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
   DisciplineFormatConfig,
   DisciplineId,
+  HomeBlocksConfig,
   HomeFeaturedConfig,
   LeyendasLeaderboardEntry,
   Match,
@@ -671,6 +673,20 @@ export function useTournamentMutations({
     });
   };
 
+  const handleSaveHomeBlocks = async (config: HomeBlocksConfig) => {
+    const normalized = normalizeHomeBlocksConfig(config);
+    const res = await saveFirestoreSettings({
+      temporada: state.temporada,
+      homeBlocks: normalized,
+    });
+    const saved = res.homeBlocks ? normalizeHomeBlocksConfig(res.homeBlocks) : normalized;
+    setState((prev) => {
+      const next = { ...prev, homeBlocks: saved };
+      saveCachedPublicTournamentState(next);
+      return next;
+    });
+  };
+
   const handleSaveVotingSections = async (config: VotingSectionsConfig) => {
     const normalized = normalizeVotingSections(config);
     await saveFirestoreSettings({
@@ -711,6 +727,7 @@ export function useTournamentMutations({
     handleRejectTransferRequest,
     handleUpdateConfig,
     handleSaveHomeFeatured,
+    handleSaveHomeBlocks,
     handleSaveVotingSections,
   };
 }

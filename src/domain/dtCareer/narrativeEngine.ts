@@ -157,6 +157,16 @@ function slugifyHandle(sigla: string): string {
   return sigla.toLowerCase().replace(/[^a-z0-9]/g, '') || 'ufro';
 }
 
+export function slugifyFanClubHandle(fanClubName?: string, fallbackSigla?: string): string {
+  const clean = (fanClubName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+  if (clean.length >= 3) return `@${clean.slice(0, 22)}`;
+  return `@barra.${slugifyHandle(fallbackSigla ?? 'ufro')}`;
+}
+
 export function buildInitialNewsFeed(
   manager: DtManagerProfile,
   userClub: DtClub,
@@ -173,6 +183,7 @@ export function buildInitialNewsFeed(
   const div3Leader = allClubs.find((c) => c.divisionLevel === 3);
 
   const userHandle = `@${slugifyHandle(userClub.sigla)}.ufro`;
+  const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
   const rivalHandle = `@${slugifyHandle(rival1?.sigla ?? 'ufro')}.oficial`;
   const topHandle = `@${slugifyHandle(topClub.sigla)}.ufro`;
 
@@ -182,8 +193,8 @@ export function buildInitialNewsFeed(
       type: 'NOTICIA',
       handle: '@notintercarreras',
       authorLabel: 'NotiIntercarreras UFRO · Oficial',
-      title: `${userClub.nombre} presenta oficialmente a ${manager.name} en el banquillo`,
-      body: `Movida de impacto en el campus Andrés Bello: ${userClub.nombre} oficializó a ${manager.name} (${manager.career}) como nuevo Director Técnico para el Intercarreras 2027. La dirigencia espera un equipo protagonista desde la Fecha 1.`,
+      title: `${userClub.nombre} presenta a ${manager.name} ante la expectativa de ${userClub.fanClubName}`,
+      body: `Movida de impacto en el campus Andrés Bello: ${userClub.nombre} oficializó a ${manager.name} (${manager.career}) como nuevo Director Técnico para NOT F.C 2027. La dirigencia y ${userClub.fanClubName} esperan un equipo protagonista en ${userClub.stadiumName} desde la Fecha 1.`,
       dateISO: startDateISO,
       likes: 214,
       commentsCount: 36,
@@ -192,13 +203,13 @@ export function buildInitialNewsFeed(
         clubSigla: userClub.sigla,
         clubEscudo: userClub.escudo,
         clubColor: userClub.primaryColor,
-        statHighlight: `OVR ${userClub.strengthOvr} · Presupuesto ${formatClp(userClub.budget)}`,
+        statHighlight: `OVR ${userClub.strengthOvr} · ${userClub.fanClubName.toUpperCase()}`,
       },
       comments: [
         {
-          handle: STUDENT_HANDLES[0],
-          text: `Por fin le meten seriedad al banquillo de ${userClub.sigla}, este año se pelea arriba 🔥`,
-          likes: 19,
+          handle: fanHandle,
+          text: `¡Bienvenido profe ${manager.name}! ${userClub.fanClubName} va a copar ${userClub.stadiumName} desde la fecha 1. ${userClub.fanChant}`,
+          likes: 32,
         },
         {
           handle: STUDENT_HANDLES[3],
@@ -212,8 +223,8 @@ export function buildInitialNewsFeed(
       type: 'INSTAGRAM',
       handle: userHandle,
       authorLabel: `${userClub.nombre} · Instagram`,
-      title: `¡Arranca la era ${manager.name} en la cancha sintética!`,
-      body: `Postales del primer entrenamiento bajo la nueva dirección técnica. Trabajo táctico, pelota detenida y la ${userClub.fanClubName} ya afinando bombos y lienzos para el debut. #Intercarreras2027 #UFRO`,
+      title: `¡Arranca la era ${manager.name} en ${userClub.stadiumName}!`,
+      body: `Postales del primer entrenamiento bajo la nueva dirección técnica. Trabajo táctico, pelota detenida y ${userClub.fanClubName} ya afinando bombos y lienzos para el debut. #NotFC #Intercarreras2027`,
       dateISO: startDateISO,
       likes: 289,
       commentsCount: 48,
@@ -225,6 +236,11 @@ export function buildInitialNewsFeed(
         statHighlight: `ENTRENAMIENTO #1 · ${userClub.fanClubName.toUpperCase()}`,
       },
       comments: [
+        {
+          handle: fanHandle,
+          text: `¡Con todo este semestre! ${userClub.fanClubName} siempre presente en la galería 🙌`,
+          likes: 29,
+        },
         {
           handle: STUDENT_HANDLES[1],
           text: `¡Vamos ${userClub.sigla} con todo este semestre! Presente en la galería 🙌`,
@@ -467,40 +483,53 @@ export function buildPostMatchNews(
   const penTag = pen ? ` (${pen.homeScore}-${pen.awayScore} pen.)` : '';
   const scoreLabel = `${match.homeScore} - ${match.awayScore}${penTag}`;
 
+  const userClub = home.id === userClubId ? home : away;
+  const fanName = userClub.fanClubName || `Barra ${userClub.sigla}`;
+  const fanHandle = slugifyFanClubHandle(fanName, userClub.sigla);
+  const fanChant = userClub.fanChant || `¡Vamos ${userClub.sigla}!`;
+  const venue = home.stadiumName || 'el campus UFRO';
+
   const headline = pen
     ? `¡INFARTO EN PENALES! ${winner.nombre} supera a ${loser.sigla} ${match.homeScore}-${match.awayScore} (${pen.homeScore}-${pen.awayScore} pen.)`
     : draw
       ? `Reparto de puntos: ${home.sigla} ${match.homeScore}-${match.awayScore} ${away.sigla}`
-      : `${winner.nombre} se impone ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`;
+      : userWon
+        ? `${winner.nombre} festeja con ${fanName} tras imponerse ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`
+        : `${winner.nombre} se impone ${match.homeScore}-${match.awayScore} ante ${loser.sigla}`;
 
   const formalBody = pen
-    ? `Dramática definición desde los doce pasos en ${match.roundLabel} ante ${match.attendance} personas en la UFRO. Tras igualar ${match.homeScore}-${match.awayScore} en el tiempo reglamentario, ${winner.nombre} mantuvo la calma en la tanda (${pen.homeScore}-${pen.awayScore}${pen.suddenDeath ? ' en muerte súbita' : ''}) para avanzar de fase.`
+    ? `Dramática definición desde los doce pasos en ${match.roundLabel} ante ${match.attendance} personas en ${venue}, con ${fanName} alentando sin parar. Tras igualar ${match.homeScore}-${match.awayScore} en el tiempo reglamentario, ${winner.nombre} mantuvo la calma en la tanda (${pen.homeScore}-${pen.awayScore}${pen.suddenDeath ? ' en muerte súbita' : ''}).`
     : draw
-      ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes en las galerías de la UFRO, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
-      : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura del compromiso.` : ''}`;
+      ? `En una intensa jornada de ${match.roundLabel} con ${match.attendance} asistentes en ${venue} y gran ambiente de ${fanName}, ${home.nombre} y ${away.nombre} igualaron ${match.homeScore}-${match.awayScore}.${match.mvpPlayerName ? ` La figura del encuentro fue ${match.mvpPlayerName}.` : ''}`
+      : `${winner.nombre} golpeó en el momento justo para quedarse con el triunfo (${match.homeScore}-${match.awayScore}) en ${match.roundLabel} en ${venue}.${match.mvpPlayerName ? ` ${match.mvpPlayerName} se robó los aplausos como figura del compromiso.` : ''} ${userWon ? `${fanName} desató una verdadera fiesta en las galerías.` : `${fanName} despidió al plantel pidiendo revancha la próxima fecha.`}`;
 
   const igBody = draw
-    ? `¡Final del partido en la UFRO! Empate ${scoreLabel} ante ${home.id === userClubId ? away.nombre : home.nombre} en un duelo sumamente parejo. Gracias a las ${match.attendance} personas que acompañaron. #Intercarreras2027`
+    ? `¡Final del partido en ${venue}! Empate ${scoreLabel} ante ${home.id === userClubId ? away.nombre : home.nombre} en un duelo sumamente parejo. Gracias a ${fanName} y las ${match.attendance} personas que acompañaron. #NotFC`
     : userWon
       ? pen
-        ? `¡CLASIFICAMOS EN PENALES! 🧤🔥 Empatamos ${match.homeScore}-${match.awayScore} y lo ganamos ${pen.homeScore}-${pen.awayScore} desde el punto penal en ${match.roundLabel}. ¡Locura total en la UFRO! #VamosUFRO`
-        : `¡TRIUNFAZO DE ${winner.sigla.toUpperCase()}! 🔥 Victoria ${scoreLabel} en ${match.roundLabel}. Gran entrega del plantel${match.mvpPlayerName ? ` con ${match.mvpPlayerName} desatado` : ''} y fiesta total con la hinchada. #VamosUFRO`
+        ? `¡CLASIFICAMOS EN PENALES! 🧤🔥 Empatamos ${match.homeScore}-${match.awayScore} y lo ganamos ${pen.homeScore}-${pen.awayScore} desde el punto penal en ${match.roundLabel}. ¡Locura total con ${fanName}! ${fanChant}`
+        : `¡TRIUNFAZO DE ${winner.sigla.toUpperCase()}! 🔥 Victoria ${scoreLabel} en ${match.roundLabel}. Gran entrega del plantel${match.mvpPlayerName ? ` con ${match.mvpPlayerName} desatado` : ''} y fiesta total junto a ${fanName}. ${fanChant}`
       : pen
-        ? `Final cruel desde los penales (${scoreLabel}) frente a ${winner.nombre}. Dejamos todo en cancha y agradecemos a la barra por alentar hasta el último disparo. #Intercarreras`
-        : `Final en cancha (${scoreLabel}). No se nos dio hoy frente a ${winner.nombre}, pero levantamos cabeza de inmediato pensando en la próxima fecha. ¡Gracias por el aguante! #Intercarreras`;
+        ? `Final cruel desde los penales (${scoreLabel}) frente a ${winner.nombre}. Dejamos todo en cancha y agradecemos a ${fanName} por alentar hasta el último disparo. #NotFC`
+        : `Final en cancha (${scoreLabel}). No se nos dio hoy frente a ${winner.nombre}, pero levantamos cabeza de inmediato junto a ${fanName}. ¡Gracias por el aguante! #NotFC`;
 
   const informalBody = userWon
     ? pen
-      ? `"NO APTO PARA CARDÍACOS 😱🔥 Qué definición por penales de ${winner.sigla}, la galería se vino abajo en el último remate. ¡A seguir soñando!"`
-      : `"LOCURA TOTAL en la cancha 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica${match.mvpPlayerName ? ` y ${match.mvpPlayerName} jugó desnudo` : ''}. ¡Se ilusiona la carrera entera!"`
+      ? `"NO APTO PARA CARDÍACOS 😱🔥 Qué definición por penales de ${winner.sigla}, ${fanName} hizo temblar ${venue} en el último remate. ¡A seguir soñando!"`
+      : `"LOCURA TOTAL en ${venue} 🔥 ${winner.sigla} jugando a otro ritmo hoy, el profe dio en el clavo con la táctica${match.mvpPlayerName ? ` y ${match.mvpPlayerName} jugó desnudo` : ''}. ¡${fanName} ya sueña con la copa!"`
     : draw
-      ? `"Partido durísimo hoy entre ${home.sigla} y ${away.sigla}, estuvo para cualquiera en el cierre 😅. Cada punto va a valer oro cuando se cierre la tabla."`
+      ? `"Partido durísimo hoy entre ${home.sigla} y ${away.sigla}, estuvo para cualquiera en el cierre 😅. ${fanName} no dejó de cantar un solo minuto."`
       : pen
-        ? `"Qué manera más dura de quedar fuera en penales para ${loser.sigla} 😭. Igual dejaron el alma en la cancha."`
-        : `"Duro tropiezo hoy para ${loser.sigla}... la barra salió pidiendo más garra y cambios antes para la próxima fecha. Igual queda torneo para dar vuelta esto."`;
+        ? `"Qué manera más dura de quedar fuera en penales para ${loser.sigla} 😭. Igual ${fanName} aplaudió de pie al plantel."`
+        : `"Duro tropiezo hoy para ${loser.sigla}... ${fanName} salió pidiendo más garra y cambios antes para la próxima fecha. Igual queda torneo para dar vuelta esto."`;
 
   const baseComments: DtNewsComment[] = userWon
     ? [
+        {
+          handle: fanHandle,
+          text: `¡FIESTA TOTAL DE ${fanName.toUpperCase()}! ${fanChant} 🔥🏆`,
+          likes: 34 + (match.attendance % 28),
+        },
         {
           handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
           text: `${match.mvpPlayerName ? `${match.mvpPlayerName} merece citación a la selección UFRO ya` : `Partidazo de ${winner.sigla}, así da gusto ir a la cancha`} 🔥`,
@@ -508,37 +537,35 @@ export function buildPostMatchNews(
         },
         {
           handle: STUDENT_HANDLES[(match.attendance + 3) % STUDENT_HANDLES.length],
-          text: `Tremendo planteamiento del DT hoy, neutralizaron todo lo de ${loser.sigla} 👏`,
+          text: `Tremendo planteamiento del DT hoy y cómo empujó ${fanName} desde la tribuna 👏`,
           likes: 11 + (match.attendance % 15),
         },
       ]
     : draw
       ? [
           {
+            handle: fanHandle,
+            text: `¡Punto peleado! ${fanName} siempre firme en ${venue}. ${fanChant}`,
+            likes: 24 + (match.attendance % 18),
+          },
+          {
             handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
             text: `Qué partidazo más apretado, en el último minuto casi lo gana cualquiera 😱`,
             likes: 14 + (match.attendance % 18),
           },
-          {
-            handle: STUDENT_HANDLES[(match.attendance + 5) % STUDENT_HANDLES.length],
-            text: `Con este empate se prende toda la tabla de posiciones`,
-            likes: 9 + (match.attendance % 12),
-          },
         ]
       : [
+          {
+            handle: fanHandle,
+            text: `Duele perder así, pero ${fanName} en las malas mucho más. ¡A despertar en la próxima fecha! 💪`,
+            likes: 27 + (match.attendance % 20),
+          },
           {
             handle: STUDENT_HANDLES[match.attendance % STUDENT_HANDLES.length],
             text: `Faltó piernas en el segundo tiempo, hay que meter cambios más temprano profe 😅`,
             likes: 15 + (match.attendance % 17),
           },
-          {
-            handle: STUDENT_HANDLES[(match.attendance + 4) % STUDENT_HANDLES.length],
-            text: `A no bajar los brazos ${loser.sigla}, en la vuelta se cobra revancha 💪`,
-            likes: 12 + (match.attendance % 14),
-          },
         ];
-
-  const userClub = home.id === userClubId ? home : away;
 
   return [
     {
@@ -581,15 +608,15 @@ export function buildPostMatchNews(
         rivalSigla: away.sigla,
         rivalEscudo: away.escudo,
         scoreLabel,
-        statHighlight: match.roundLabel.toUpperCase(),
+        statHighlight: `${fanName.toUpperCase()} · ${match.roundLabel.toUpperCase()}`,
       },
       comments: [
         {
-          handle: STUDENT_HANDLES[(match.attendance + 2) % STUDENT_HANDLES.length],
+          handle: fanHandle,
           text: userWon
-            ? `¡Vamos ${userClub.sigla} carajo! Gran victoria hoy 🙌`
-            : `Seguimos firmes apoyando desde la galería, vamos equipo 💙`,
-          likes: 21 + (match.attendance % 19),
+            ? `¡Vamos ${userClub.sigla} carajo! ${fanName} nunca deja de creer 🙌`
+            : `${fanName} sigue firme apoyando desde la galería, vamos equipo 💙`,
+          likes: 31 + (match.attendance % 19),
         },
       ],
     },
@@ -768,15 +795,16 @@ export function buildDailyCampusPulsePost(
     };
   }
 
+  const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
   const chatterTemplates = [
     {
-      handle: '@tercer.tiempo.ufro',
-      authorLabel: 'Comentarios del Campus',
-      title: '¿Quién tiene la mejor barra del Intercarreras?',
-      body: `"Entre bombos, papel picado y cánticos bajo la lluvia de Temuco, la ${userClub.fanClubName} se ha robado varias postales este semestre. ¡Se nota cuando un equipo juega con su carrera detrás!"`,
+      handle: fanHandle,
+      authorLabel: `${userClub.fanClubName} · Barra Oficial`,
+      title: `${userClub.fanClubName} calienta la previa en ${userClub.stadiumName}`,
+      body: `"Entre bombos, papel picado y cánticos bajo la lluvia de Temuco, ${userClub.fanClubName} se roba todas las miradas en NOT F.C ${state.seasonYear}. ${userClub.fanChant}"`,
       tag: 'HINCHADA',
       c1: `Con lluvia en Temuco es cuando mejor se juega, nada de suspender 🌧️⚽`,
-      c2: `La ${userClub.fanClubName} nunca falla, llueva o truene`,
+      c2: `${userClub.fanClubName} nunca falla, llueva o truene en ${userClub.stadiumName}`,
     },
     {
       handle: '@confesiones.ufro.deportes',
@@ -785,16 +813,16 @@ export function buildDailyCampusPulsePost(
       body: `"El verdadero reto de ser DT en la UFRO no es la táctica: es lograr que lleguen todos a entrenar cuando hay prueba de Cálculo y Anatomía al día siguiente 😂📚"`,
       tag: 'VIDA UFRO',
       c1: `Real, en junio se nota altiro quién tiene el plantel más largo 😅`,
-      c2: `Primero el partido, después se trasnocha estudiando jajaja`,
+      c2: `Desde ${userClub.fanClubName} llevamos café y aguante al entrenamiento jajaja`,
     },
     {
       handle: '@barra.campus.ufro',
       authorLabel: 'Foro Intercarreras',
-      title: `Expectativa por el próximo cruce de ${userClub.sigla}`,
-      body: `"Dicen que ${state.manager.name} estuvo probando variantes tácticas toda la semana con ${userClub.nombre}. En las canchas del campus ya se siente clima de definición."`,
+      title: `Expectativa de ${userClub.fanClubName} por el próximo cruce de ${userClub.sigla}`,
+      body: `"Dicen que ${state.manager.name} estuvo probando variantes tácticas e instrucciones personalizadas toda la semana con ${userClub.nombre}. En ${userClub.stadiumName} ya se siente clima de definición."`,
       tag: 'PREVIA',
-      c1: `Mientras no saquen al goleador al descanso todo bien 🙌`,
-      c2: `Se viene partidazo este fin de semana en el campus`,
+      c1: `Mientras el profe meta los ajustes tácticos a tiempo, confiamos 🙌`,
+      c2: `${userClub.fanClubName} ya agotó entradas simbólicas para alentar a ${userClub.sigla} 🔥`,
     },
   ];
   const tpl = chatterTemplates[seed % chatterTemplates.length];
@@ -817,14 +845,14 @@ export function buildDailyCampusPulsePost(
     },
     comments: [
       {
+        handle: fanHandle,
+        text: tpl.c2,
+        likes: 22 + (seed % 18),
+      },
+      {
         handle: STUDENT_HANDLES[seed % STUDENT_HANDLES.length],
         text: tpl.c1,
         likes: 15 + (seed % 21),
-      },
-      {
-        handle: STUDENT_HANDLES[(seed + 6) % STUDENT_HANDLES.length],
-        text: tpl.c2,
-        likes: 11 + (seed % 16),
       },
     ],
   };
@@ -833,7 +861,8 @@ export function buildDailyCampusPulsePost(
 export function applyChatReplyToState(
   state: DtCareerState,
   threadId: string,
-  optionId: string
+  optionId: string,
+  customCounterFee?: number
 ): DtCareerState {
   const thread = state.threads.find((t) => t.id === threadId);
   if (!thread || thread.resolved || !thread.replyOptions) return state;
@@ -844,9 +873,14 @@ export function applyChatReplyToState(
   let nextClubs = [...state.clubs];
   let nextNews = [...state.newsFeed];
   let responseText = 'Entendido, profe. Quedo atento a las próximas decisiones.';
+  let dtMessageText = chosen.previewText;
+  let keepThreadOpen = false;
+  let updatedOfferFee = thread.transferOfferFee;
+  let updatedOfferRound = thread.transferOfferRound ?? 1;
+  let updatedReplyOptions = thread.replyOptions;
   const userClub = nextClubs.find((c) => c.id === state.userClubId);
 
-  // Incoming transfer offer handling (Accept / Counter +15% / Reject)
+  // Incoming transfer offer handling (Accept / Dynamic Multi-Round Counter-Offer / Reject)
   if (
     thread.transferOfferClubId &&
     thread.transferOfferFee &&
@@ -857,6 +891,7 @@ export function applyChatReplyToState(
       (p) => p.id === thread.relatedPlayerId && p.teamId === userClub.id
     );
     const buyerClub = nextClubs.find((c) => c.id === thread.transferOfferClubId);
+    const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
 
     if (targetPlayer && buyerClub) {
       const completeSale = (finalFee: number) => {
@@ -914,7 +949,7 @@ export function applyChatReplyToState(
           handle: '@notintercarreras',
           authorLabel: 'Mercado de Pases UFRO · Oficial',
           title: `¡VENTA CERRADA! ${targetPlayer.name} parte a ${buyerClub.sigla}`,
-          body: `${userClub.nombre} concretó la transferencia de ${targetPlayer.name} (${targetPlayer.position}, OVR ${targetPlayer.ovr}) hacia ${buyerClub.nombre} por ${formatClp(finalFee)}. El monto ya ingresó a las arcas del club.`,
+          body: `${userClub.nombre} concretó la transferencia de ${targetPlayer.name} (${targetPlayer.position}, OVR ${targetPlayer.ovr}) hacia ${buyerClub.nombre} por ${formatClp(finalFee)}. ${userClub.fanClubName} ya debate en redes a quién fichar con ese ingreso.`,
           dateISO: state.currentDateISO,
           likes: 192,
           commentsCount: 34,
@@ -929,9 +964,9 @@ export function applyChatReplyToState(
           },
           comments: [
             {
-              handle: STUDENT_HANDLES[2],
-              text: `Tremenda caja hizo ${userClub.sigla} con esa venta, ahora a traer un refuerzo 💸`,
-              likes: 19,
+              handle: fanHandle,
+              text: `Tremenda caja hizo ${userClub.sigla} con esa venta, desde ${userClub.fanClubName} esperamos un refuerzo de jerarquía 💸`,
+              likes: 28,
             },
           ],
         };
@@ -942,14 +977,63 @@ export function applyChatReplyToState(
         completeSale(thread.transferOfferFee);
         responseText = `¡Trato cerrado! Hemos transferido ${formatClp(thread.transferOfferFee)} a la caja de ${userClub.nombre} y ${targetPlayer.name} ya se sumó a ${buyerClub.nombre}.`;
       } else if (chosen.tone === 'counter-offer') {
-        const counterFee =
-          Math.round((thread.transferOfferFee * 1.15) / 5_000) * 5_000;
-        const canAfford = buyerClub.budget >= counterFee * 0.75 || counterFee <= targetPlayer.marketValue * 1.12;
-        if (canAfford) {
-          completeSale(counterFee);
-          responseText = `Negociación dura, pero aceptamos tu contraoferta de ${formatClp(counterFee)}. El dinero ya fue acreditado a ${userClub.nombre} y ${targetPlayer.name} es nuestro nuevo refuerzo.`;
+        const requestedFee = Math.max(
+          thread.transferOfferFee + 5_000,
+          Math.round(
+            (customCounterFee ?? thread.transferOfferFee * 1.15) / 5_000
+          ) * 5_000
+        );
+        dtMessageText = `Valoramos mucho a ${targetPlayer.name}. Solo aceptaríamos soltarlo si suben la oferta a ${formatClp(requestedFee)}.`;
+
+        const buyerMaxWilling = Math.max(
+          thread.transferOfferFee,
+          Math.round(
+            Math.min(
+              Math.max(buyerClub.budget * 0.92, targetPlayer.marketValue * 1.24),
+              targetPlayer.marketValue * 1.38
+            ) / 5_000
+          ) * 5_000
+        );
+
+        if (requestedFee <= buyerMaxWilling) {
+          completeSale(requestedFee);
+          responseText = `Negociación intensa, pero aceptamos tu contraoferta de ${formatClp(requestedFee)}. El dinero ya fue acreditado a ${userClub.nombre} y ${targetPlayer.name} es nuestro nuevo refuerzo.`;
+        } else if (updatedOfferRound < 3 && requestedFee <= buyerMaxWilling * 1.28) {
+          // Buyer makes a genuine counter-bid halfway up!
+          const raisedBid =
+            Math.round(
+              Math.min(
+                buyerMaxWilling,
+                (thread.transferOfferFee + requestedFee) / 2
+              ) / 5_000
+            ) * 5_000;
+          const nextOffer = Math.max(thread.transferOfferFee + 5_000, raisedBid);
+          keepThreadOpen = true;
+          updatedOfferFee = nextOffer;
+          updatedOfferRound += 1;
+          updatedReplyOptions = [
+            {
+              id: `offer-acc-r${updatedOfferRound}`,
+              label: `Aceptar nueva oferta (${formatClp(nextOffer)})`,
+              tone: 'accept-offer',
+              previewText: `Aceptamos la oferta mejorada de ${formatClp(nextOffer)} por ${targetPlayer.name}.`,
+            },
+            {
+              id: `offer-cnt-r${updatedOfferRound}`,
+              label: `Contraofertar nuevamente`,
+              tone: 'counter-offer',
+              previewText: `Pedimos una mejora adicional por ${targetPlayer.name}.`,
+            },
+            {
+              id: `offer-rej-r${updatedOfferRound}`,
+              label: 'Rechazar y retirar de la mesa',
+              tone: 'reject-offer',
+              previewText: `Gracias por mejorar la oferta, pero ${targetPlayer.name} se queda en ${userClub.nombre}.`,
+            },
+          ];
+          responseText = `${formatClp(requestedFee)} se escapa un poco de nuestro tope, pero hacemos un esfuerzo: subimos nuestra oferta a ${formatClp(nextOffer)} (Ronda ${updatedOfferRound}/3). ¿Cerramos el trato?`;
         } else {
-          responseText = `${formatClp(counterFee)} se escapa de nuestro presupuesto actual. Retiramos la oferta por ${targetPlayer.name}, aunque seguiremos atentos al mercado.`;
+          responseText = `${formatClp(requestedFee)} excede nuestro presupuesto actual. Retiramos la oferta por ${targetPlayer.name}, aunque seguiremos atentos al mercado.`;
         }
       } else if (chosen.tone === 'reject-offer') {
         if (targetPlayer.wantToLeave) {
@@ -1069,16 +1153,14 @@ export function applyChatReplyToState(
           ? { ...c, fanSatisfaction: Math.min(100, c.fanSatisfaction + 9) }
           : c
       );
-      responseText =
-        '¡Esa es la actitud, profe! El próximo partido reventamos la galería apoyando al equipo.';
+      responseText = `¡Esa es la actitud, profe! El próximo partido ${userClub.fanClubName} revienta ${userClub.stadiumName} apoyando al equipo. ${userClub.fanChant}`;
     } else if (chosen.tone === 'angry') {
       nextClubs = nextClubs.map((c) =>
         c.id === userClub.id
           ? { ...c, fanSatisfaction: Math.max(10, c.fanSatisfaction - 14) }
           : c
       );
-      responseText =
-        'Ojalá los resultados te respalden, porque la hinchada no perdona la soberbia.';
+      responseText = `Ojalá los resultados te respalden, porque ${userClub.fanClubName} no perdona la soberbia.`;
     } else {
       nextClubs = nextClubs.map((c) =>
         c.id === userClub.id
@@ -1089,8 +1171,7 @@ export function applyChatReplyToState(
             }
           : c
       );
-      responseText =
-        'Respetamos tu postura, profe. Igual vamos a estar mirando de cerca el rendimiento en cancha.';
+      responseText = `Respetamos tu postura, profe. Igual desde ${userClub.fanClubName} vamos a estar mirando de cerca el rendimiento en ${userClub.stadiumName}.`;
     }
   }
 
@@ -1099,14 +1180,16 @@ export function applyChatReplyToState(
     return {
       ...t,
       unread: false,
-      resolved: true,
-      replyOptions: undefined,
+      resolved: !keepThreadOpen,
+      transferOfferFee: updatedOfferFee,
+      transferOfferRound: updatedOfferRound,
+      replyOptions: keepThreadOpen ? updatedReplyOptions : undefined,
       messages: [
         ...t.messages,
         {
           id: `m-dt-${Date.now()}`,
           sender: 'DT' as const,
-          text: chosen.previewText,
+          text: dtMessageText,
           dateISO: state.currentDateISO,
         },
         {
@@ -1132,6 +1215,8 @@ export interface ClubNegotiationResponse {
   accepted: boolean;
   rejectedForever: boolean;
   counterFee?: number;
+  fairAsking?: number;
+  patienceLeft?: number;
   message: string;
 }
 
@@ -1140,46 +1225,88 @@ export function evaluateClubTransferOffer(params: {
   sellingClub: DtClub;
   buyingClub: DtClub;
   offeredFee: number;
+  sellOnPct?: number;
+  bonusFee?: number;
   round: number;
 }): ClubNegotiationResponse {
-  const { player, sellingClub, buyingClub, offeredFee, round } = params;
+  const {
+    player,
+    sellingClub,
+    buyingClub,
+    offeredFee,
+    sellOnPct = 0,
+    bonusFee = 0,
+    round,
+  } = params;
 
   if (player.releaseClause && offeredFee >= player.releaseClause) {
     return {
       accepted: true,
       rejectedForever: false,
+      patienceLeft: Math.max(0, 4 - round),
       message: `Han cubierto la cláusula de rescisión (${formatClp(player.releaseClause)}). No podemos retener a ${player.name}; pueden negociar directamente con el jugador.`,
     };
   }
 
   const importanceMult =
-    player.role === 'Estrella' ? 1.32 : player.role === 'Titular' ? 1.12 : player.transferListed ? 0.82 : 0.96;
+    player.role === 'Estrella'
+      ? 1.32
+      : player.role === 'Titular'
+        ? 1.12
+        : player.transferListed
+          ? 0.82
+          : 0.96;
   const divisionPremium =
-    sellingClub.divisionLevel < buyingClub.divisionLevel ? 1.25 : 1.0;
-  const fairAsking = Math.round((player.marketValue * importanceMult * divisionPremium) / 5_000) * 5_000;
+    sellingClub.divisionLevel < buyingClub.divisionLevel ? 1.24 : 1.0;
+  const fairAsking =
+    Math.round((player.marketValue * importanceMult * divisionPremium) / 5_000) * 5_000;
 
-  if (offeredFee >= fairAsking * 0.94) {
+  // Dynamic deal sweeteners: sell-on clause & performance bonus add perceived value for seller
+  const sellOnValue = Math.round(fairAsking * (Math.min(25, Math.max(0, sellOnPct)) * 0.0065));
+  const bonusValue = Math.round(Math.max(0, bonusFee) * 0.55);
+  const effectiveOffer = offeredFee + sellOnValue + bonusValue;
+  const patienceLeft = Math.max(0, 4 - round);
+
+  if (effectiveOffer >= fairAsking * 0.93) {
+    const extrasText =
+      sellOnPct > 0 || bonusFee > 0
+        ? ` junto a las variables pactadas (${sellOnPct > 0 ? `${sellOnPct}% futura venta` : ''}${sellOnPct > 0 && bonusFee > 0 ? ' + ' : ''}${bonusFee > 0 ? `bono ${formatClp(bonusFee)}` : ''})`
+        : '';
     return {
       accepted: true,
       rejectedForever: false,
-      message: `Aceptamos la propuesta de ${formatClp(offeredFee)} por ${player.name}. Tienen autorización para negociar su contrato.`,
+      fairAsking,
+      patienceLeft,
+      message: `Aceptamos la propuesta de ${formatClp(offeredFee)}${extrasText} por ${player.name}. Tienen autorización para negociar su contrato.`,
     };
   }
 
-  if (round >= 3 || offeredFee < fairAsking * 0.55) {
+  if (round >= 4 || effectiveOffer < fairAsking * 0.5) {
     return {
       accepted: false,
       rejectedForever: true,
-      message: `La cifra está demasiado lejos de nuestra valoración (${formatClp(fairAsking)}). Damos por cerradas las conversaciones por ${player.name}.`,
+      fairAsking,
+      patienceLeft: 0,
+      message: `La oferta está demasiado lejos de nuestra valoración (${formatClp(fairAsking)}). Damos por cerradas las conversaciones por ${player.name}.`,
     };
   }
 
-  const counterFee = Math.round(((fairAsking + offeredFee) / 2 + fairAsking * 0.08) / 5_000) * 5_000;
+  const remainingCashGap = Math.max(0, fairAsking - sellOnValue - bonusValue);
+  const counterFee = Math.max(
+    offeredFee + 5_000,
+    Math.round((((remainingCashGap + offeredFee) / 2) + fairAsking * 0.06) / 5_000) * 5_000
+  );
   return {
     accepted: false,
     rejectedForever: false,
     counterFee,
-    message: `${player.name} es importante para ${sellingClub.nombre}. No lo soltaremos por ${formatClp(offeredFee)}, pero podríamos cerrar el acuerdo en ${formatClp(counterFee)}.`,
+    fairAsking,
+    patienceLeft,
+    message: `${player.name} es pieza clave en ${sellingClub.nombre}. ${
+      sellOnPct > 0 || bonusFee > 0
+        ? 'Valoramos los incentivos, pero necesitamos'
+        : 'No lo soltaremos por esa cifra; podríamos cerrar en'
+    } ${formatClp(counterFee)} en efectivo (o sumar un % de futura venta / bono por objetivos).`,
   };
 }
 
@@ -1188,6 +1315,8 @@ export interface PlayerNegotiationResponse {
   rejectedForever: boolean;
   counterSalary?: number;
   desiredRole?: DtPlayerRole;
+  desiredYears?: number;
+  patienceLeft?: number;
   message: string;
 }
 
@@ -1197,31 +1326,29 @@ export function evaluatePlayerContractOffer(params: {
   targetClub: DtClub;
   offeredSalary: number;
   offeredRole: DtPlayerRole;
+  contractYears?: number;
+  signingBonus?: number;
+  releaseClause?: number;
   round: number;
   isRenewal: boolean;
 }): PlayerNegotiationResponse {
-  const { player, fromClubDivision, targetClub, offeredSalary, offeredRole, round, isRenewal } = params;
+  const {
+    player,
+    fromClubDivision,
+    targetClub,
+    offeredSalary,
+    offeredRole,
+    contractYears = 2,
+    signingBonus = 0,
+    releaseClause,
+    round,
+    isRenewal,
+  } = params;
 
   const divisionDrop =
     fromClubDivision !== null && targetClub.divisionLevel > fromClubDivision;
-
-  if (!isRenewal && divisionDrop && player.ovr >= 74 && offeredSalary < player.salary * 1.45) {
-    if (round >= 2) {
-      return {
-        accepted: false,
-        rejectedForever: true,
-        message: `Respeto a ${targetClub.nombre}, pero no quiero bajar de división en este momento de mi carrera universitaria.`,
-      };
-    }
-    const demanded = Math.round((player.salary * 1.55) / 2_500) * 2_500;
-    return {
-      accepted: false,
-      rejectedForever: false,
-      counterSalary: demanded,
-      desiredRole: 'Estrella',
-      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de Estrella y un salario de ${formatClp(demanded)}.`,
-    };
-  }
+  const desiredYears = player.age <= 20 ? 3 : player.age >= 24 ? 1 : 2;
+  const patienceLeft = Math.max(0, 4 - round);
 
   const roleRank: Record<DtPlayerRole, number> = {
     Promesa: 1,
@@ -1230,38 +1357,103 @@ export function evaluatePlayerContractOffer(params: {
     Estrella: 4,
   };
   const expectedRole: DtPlayerRole =
-    player.ovr >= 73 ? 'Estrella' : player.ovr >= 64 ? 'Titular' : player.age <= 19 ? 'Promesa' : 'Rotación';
+    player.ovr >= 73
+      ? 'Estrella'
+      : player.ovr >= 64
+        ? 'Titular'
+        : player.age <= 19
+          ? 'Promesa'
+          : 'Rotación';
 
-  const rolePenalty = roleRank[offeredRole] < roleRank[expectedRole] ? 1.25 : 1.0;
-  const moraleFactor = isRenewal && player.wantToLeave ? 1.28 : 1.0;
+  // Signing bonus offsets semester salary demands directly
+  const bonusSalaryCredit = Math.round(Math.max(0, signingBonus) * 0.36);
+  const effectiveSalary = offeredSalary + bonusSalaryCredit;
+
+  if (!isRenewal && divisionDrop && player.ovr >= 74 && effectiveSalary < player.salary * 1.42) {
+    if (round >= 3) {
+      return {
+        accepted: false,
+        rejectedForever: true,
+        patienceLeft: 0,
+        message: `Respeto a ${targetClub.nombre}, pero no quiero bajar de división en este momento de mi carrera universitaria.`,
+      };
+    }
+    const demanded = Math.round((player.salary * 1.5) / 2_500) * 2_500;
+    return {
+      accepted: false,
+      rejectedForever: false,
+      counterSalary: demanded,
+      desiredRole: 'Estrella',
+      desiredYears,
+      patienceLeft,
+      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de Estrella, ${desiredYears} año(s) y ${formatClp(demanded)} (o un buen bono de firma).`,
+    };
+  }
+
+  const roleDiff = roleRank[offeredRole] - roleRank[expectedRole];
+  const roleMult = roleDiff >= 1 ? 0.91 : roleDiff === 0 ? 1.0 : roleDiff === -1 ? 1.22 : 1.45;
+  const yearsDiff = Math.abs(contractYears - desiredYears);
+  const yearsMult =
+    yearsDiff === 0
+      ? 0.96
+      : player.age >= 24 && contractYears >= 3
+        ? 1.12
+        : player.age <= 20 && contractYears >= 3
+          ? 0.94
+          : 1 + yearsDiff * 0.04;
+  const clauseMult =
+    releaseClause && releaseClause > Math.max(player.marketValue, 50_000) * 2.4 ? 1.07 : 1.0;
+  const moraleFactor = isRenewal && player.wantToLeave ? 1.25 : 1.0;
+
   const expectedSalary =
-    Math.round((Math.max(player.salary, 20_000) * rolePenalty * moraleFactor * (divisionDrop ? 1.3 : 1.04)) / 2_500) *
-    2_500;
+    Math.round(
+      (Math.max(player.salary, 20_000) *
+        roleMult *
+        yearsMult *
+        clauseMult *
+        moraleFactor *
+        (divisionDrop ? 1.26 : 1.03)) /
+        2_500
+    ) * 2_500;
 
-  if (offeredSalary >= expectedSalary * 0.94 && roleRank[offeredRole] >= roleRank[expectedRole] - 1) {
+  if (effectiveSalary >= expectedSalary * 0.93 && roleDiff >= -1) {
+    const bonusNote = signingBonus > 0 ? ` + bono de firma ${formatClp(signingBonus)}` : '';
     return {
       accepted: true,
       rejectedForever: false,
+      patienceLeft,
       message: isRenewal
-        ? `¡Trato hecho, profe! Feliz de renovar con ${targetClub.nombre} como ${offeredRole} por ${formatClp(offeredSalary)}.`
-        : `Me convence el proyecto de ${targetClub.nombre}. Acepto el rol de ${offeredRole} y el salario de ${formatClp(offeredSalary)}.`,
+        ? `¡Trato hecho, profe! Feliz de renovar con ${targetClub.nombre} por ${contractYears} temporada(s) como ${offeredRole} (${formatClp(offeredSalary)}${bonusNote}).`
+        : `Me convence el proyecto de ${targetClub.nombre} y el ambiente de ${targetClub.fanClubName}. Acepto firmar por ${contractYears} año(s) como ${offeredRole} (${formatClp(offeredSalary)}${bonusNote}).`,
     };
   }
 
-  if (round >= 3 || offeredSalary < expectedSalary * 0.6) {
+  if (round >= 4 || effectiveSalary < expectedSalary * 0.56) {
     return {
       accepted: false,
       rejectedForever: true,
-      message: `No llegamos a acuerdo. Siento que no valoran lo que puedo aportar al equipo.`,
+      patienceLeft: 0,
+      message: `No llegamos a acuerdo tras varias rondas. Siento que las condiciones no reflejan lo que puedo aportar al equipo.`,
     };
   }
+
+  const counterSalary = Math.max(
+    15_000,
+    Math.round((expectedSalary - bonusSalaryCredit * 0.5) / 2_500) * 2_500
+  );
+  const roleHint =
+    roleDiff < 0 ? ` un rol de ${expectedRole},` : '';
+  const yearsHint =
+    yearsDiff >= 2 ? ` idealmente ${desiredYears} año(s) de contrato,` : '';
 
   return {
     accepted: false,
     rejectedForever: false,
-    counterSalary: expectedSalary,
+    counterSalary,
     desiredRole: expectedRole,
-    message: `Busco un rol de ${expectedRole} y al menos ${formatClp(expectedSalary)} por semestre para firmar tranquilo.`,
+    desiredYears,
+    patienceLeft,
+    message: `Estamos cerca, pero busco${roleHint}${yearsHint} y al menos ${formatClp(counterSalary)} por semestre (puedes compensar mejorando el rol o agregando bono de firma).`,
   };
 }
 

@@ -514,7 +514,7 @@ export function DtPenaltyShootoutPanel({
                     </span>
                   ) : lastKick.outcome === 'SAVED' ? (
                     <span className="text-amber-300">
-                      ¡ATAJÓ {lastKick.keeperName.split(' ')[0].toUpperCase()}!
+                      ¡ATAJÓ {(lastKick.keeperName ?? 'Arquero').split(' ')[0].toUpperCase()}!
                     </span>
                   ) : (
                     <span className="text-rose-300">¡AL PALO! Penal fallado</span>

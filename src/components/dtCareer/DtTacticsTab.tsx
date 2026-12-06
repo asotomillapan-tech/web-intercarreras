@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Sparkles } from 'lucide-react';
+import { ArrowLeftRight, Compass, Sparkles } from 'lucide-react';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
@@ -7,20 +7,17 @@ import {
 } from '../../domain/dtCareer/types';
 import { getSportFormations } from '../../domain/dtCareer/clubValuation';
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
+import {
+  getDefaultInstructionForPosition,
+  getSuggestedInstructionsForPosition,
+  PLAYER_INSTRUCTIONS_BY_SPORT,
+  resolvePlayerInstruction,
+} from '../../domain/dtCareer/tacticsCatalog';
 
 interface DtTacticsTabProps {
   state: DtCareerState;
   onUpdateTactics: (nextTactics: DtTactics) => void;
 }
-
-const SPECIAL_TASK_OPTIONS = [
-  'Sin tarea especial',
-  'Capitán y voz de mando',
-  'Tiros libres / Penales',
-  'Presión alta constante',
-  'Marca personal a la figura rival',
-  'Referente ofensivo',
-];
 
 export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -34,9 +31,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const starters = userClub.tactics.starterIds
     .map((id) => playerMap.get(id))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
-  const bench = squad.filter(
-    (p) => !userClub.tactics.starterIds.includes(p.id)
-  );
+  const bench = squad.filter((p) => !userClub.tactics.starterIds.includes(p.id));
 
   const formations = getSportFormations(meta.sportType);
   const pitchCoords = getTacticalPitchLayout(
@@ -44,6 +39,25 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     userClub.tactics.formation,
     starters.length
   );
+
+  const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[meta.sportType] ?? [];
+
+  const getInstructionFor = (playerId: string, position: string, idx: number) => {
+    const saved = userClub.tactics.specialTasks.find((t) => t.playerId === playerId);
+    const raw =
+      saved?.instruction ??
+      saved?.task ??
+      getDefaultInstructionForPosition(meta.sportType, position, idx);
+    return resolvePlayerInstruction(meta.sportType, raw, position);
+  };
+
+  const handleInstructionChange = (playerId: string, instructionId: string) => {
+    const filtered = userClub.tactics.specialTasks.filter((t) => t.playerId !== playerId);
+    onUpdateTactics({
+      ...userClub.tactics,
+      specialTasks: [...filtered, { playerId, instruction: instructionId }],
+    });
+  };
 
   const handleSelectOrSwap = (clickedId: string) => {
     if (!selectedId) {
@@ -61,7 +75,6 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     const idxBStart = sIds.indexOf(clickedId);
 
     if (idxAStart >= 0 && idxBStart >= 0) {
-      // Swap two starters' positions on pitch
       [sIds[idxAStart], sIds[idxBStart]] = [sIds[idxBStart], sIds[idxAStart]];
     } else if (idxAStart >= 0 && bIds.includes(clickedId)) {
       sIds[idxAStart] = clickedId;
@@ -69,9 +82,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
       sIds[idxBStart] = selectedId;
     }
 
-    const nextBench = squad
-      .filter((p) => !sIds.includes(p.id))
-      .map((p) => p.id);
+    const nextBench = squad.filter((p) => !sIds.includes(p.id)).map((p) => p.id);
 
     onUpdateTactics({
       ...userClub.tactics,
@@ -81,21 +92,14 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     setSelectedId(null);
   };
 
-  const handleTaskChange = (playerId: string, task: string) => {
-    const filtered = userClub.tactics.specialTasks.filter(
-      (t) => t.playerId !== playerId
-    );
-    const nextTasks =
-      task === 'Sin tarea especial' ? filtered : [...filtered, { playerId, task }];
-    onUpdateTactics({
-      ...userClub.tactics,
-      specialTasks: nextTasks,
-    });
-  };
-
-  const getTaskFor = (playerId: string) =>
-    userClub.tactics.specialTasks.find((t) => t.playerId === playerId)?.task ??
-    'Sin tarea especial';
+  const selectedStarterIdx = selectedId ? starters.findIndex((p) => p.id === selectedId) : -1;
+  const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
+  const selectedSuggested = selectedStarter
+    ? getSuggestedInstructionsForPosition(meta.sportType, selectedStarter.position)
+    : [];
+  const selectedCurrentInst = selectedStarter
+    ? getInstructionFor(selectedStarter.id, selectedStarter.position, selectedStarterIdx)
+    : null;
 
   const pitchBg =
     meta.sportType === 'futbol7'
@@ -155,13 +159,13 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
           <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
           <span>
             {selectedId
-              ? 'Ahora toca otro jugador para intercambiar posiciones'
-              : 'Toca un titular y luego un suplente para cambiar la alineación'}
+              ? 'Toca otro jugador para intercambiar o ajusta su rol táctico a la derecha'
+              : 'Toca un titular en cancha para permutar o definir su instrucción táctica'}
           </span>
         </p>
       </div>
 
-      {/* Pitch + Bench Grid */}
+      {/* Pitch + Bench + Custom Instructions Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT: Interactive 2D Pitch / Court */}
         <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 sm:p-6">
@@ -209,15 +213,16 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
 
             {/* Starter Tokens */}
             {starters.map((p, idx) => {
-              const coord = pitchCoords[idx] ?? { x: 50, y: 50 };
+              const coord = pitchCoords[idx] ?? { x: 50, y: 50, label: p.position };
               const isSelected = selectedId === p.id;
+              const inst = getInstructionFor(p.id, p.position, idx);
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => handleSelectOrSwap(p.id)}
                   style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 group cursor-pointer"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-pointer"
                 >
                   <div
                     style={{
@@ -226,19 +231,22 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                     }}
                     className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-md transition-transform ${
                       isSelected
-                        ? 'border-[#c8ceff] scale-110'
-                        : 'border-white/80 group-hover:scale-105'
+                        ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
+                        : 'border-white/85 group-hover:scale-105'
                     }`}
                   >
-                    <span className="text-xs font-mono font-bold leading-none">
+                    <span className="text-xs font-mono font-bold leading-none tabular-nums">
                       {p.dorsal}
                     </span>
-                    <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5">
+                    <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5 tabular-nums">
                       {p.ovr}
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white max-w-[92px] truncate">
-                    {p.name.split(' ')[0]} · {p.position}
+                  <span className="px-2 py-0.5 rounded bg-black/80 text-[10px] font-semibold text-white max-w-[108px] truncate">
+                    {p.name.split(' ')[0]} · {coord.label ?? p.position}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[9px] font-bold text-[#dbe0ff] max-w-[108px] truncate">
+                    {inst.shortLabel}
                   </span>
                 </button>
               );
@@ -246,8 +254,57 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
           </div>
         </div>
 
-        {/* RIGHT: Bench & Special Tasks */}
+        {/* RIGHT: Selected Starter Instruction Detail + Bench + All Starter Instructions */}
         <div className="lg:col-span-5 space-y-4">
+          {selectedStarter && selectedCurrentInst && (
+            <div className="rounded-2xl bg-[#111321] border border-[#707ef9]/45 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Compass className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">
+                      #{selectedStarter.dorsal} {selectedStarter.name}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {selectedStarter.position} · OVR {selectedStarter.ovr} · Físico {selectedStarter.fitness}%
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5"
+                >
+                  Listo
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-1.5">
+                {selectedSuggested.map((opt) => {
+                  const active = selectedCurrentInst.id === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleInstructionChange(selectedStarter.id, opt.id)}
+                      className={`text-left rounded-xl px-3 py-2 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                          : 'bg-[#0c0c12] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold">{opt.label}</p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                        {opt.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Bench */}
           <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
               <h3 className="text-sm font-medium text-white">Banca de Suplentes</h3>
@@ -255,7 +312,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 {bench.length} jugadores
               </span>
             </div>
-            <div className="divide-y divide-white/[0.06] max-h-[290px] overflow-y-auto">
+            <div className="divide-y divide-white/[0.06] max-h-[240px] overflow-y-auto">
               {bench.length === 0 ? (
                 <p className="p-5 text-xs text-zinc-500">Sin suplentes disponibles.</p>
               ) : (
@@ -271,7 +328,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-7 text-xs font-mono text-zinc-400">
+                        <span className="w-7 text-xs font-mono text-zinc-400 tabular-nums">
                           #{p.dorsal}
                         </span>
                         <div className="min-w-0">
@@ -292,34 +349,59 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
             </div>
           </div>
 
-          {/* Special Player Tasks */}
+          {/* All Starters Custom Instructions Matrix */}
           <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-white">
-              <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
-              <span>Tareas Especiales (Titulares)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-white">
+                <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                <span>Instrucciones Personalizadas (Titulares)</span>
+              </div>
+              <span className="text-[10px] text-zinc-500">Impacto directo en cancha</span>
             </div>
-            <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
-              {starters.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="text-zinc-300 truncate max-w-[140px]">
-                    #{p.dorsal} {p.name.split(' ')[0]}
-                  </span>
-                  <select
-                    value={getTaskFor(p.id)}
-                    onChange={(e) => handleTaskChange(p.id, e.target.value)}
-                    className="rounded-lg bg-[#111117] border border-white/[0.08] px-2.5 py-1.5 text-[11px] text-zinc-200 max-w-[190px]"
+            <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+              {starters.map((p, idx) => {
+                const current = getInstructionFor(p.id, p.position, idx);
+                const suggested = getSuggestedInstructionsForPosition(meta.sportType, p.position);
+                const others = allSportInstructions.filter(
+                  (opt) => !suggested.some((s) => s.id === opt.id)
+                );
+                return (
+                  <div
+                    key={p.id}
+                    className="rounded-xl bg-[#111117] border border-white/[0.06] p-2.5 space-y-1.5"
                   >
-                    {SPECIAL_TASK_OPTIONS.map((t) => (
-                      <option key={t} value={t} className="bg-[#111117]">
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-zinc-200 font-medium truncate max-w-[140px]">
+                        <span className="text-[#a5b0ff] font-mono mr-1">{p.position}</span>
+                        #{p.dorsal} {p.name.split(' ')[0]}
+                      </span>
+                      <select
+                        value={current.id}
+                        onChange={(e) => handleInstructionChange(p.id, e.target.value)}
+                        className="rounded-lg bg-[#09090d] border border-white/[0.12] px-2.5 py-1.5 text-[11px] text-white max-w-[195px]"
+                      >
+                        <optgroup label={`Recomendadas (${p.position})`} className="bg-[#09090d]">
+                          {suggested.map((opt) => (
+                            <option key={opt.id} value={opt.id} className="bg-[#09090d]">
+                              {opt.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {others.length > 0 && (
+                          <optgroup label="Otras instrucciones" className="bg-[#09090d]">
+                            {others.map((opt) => (
+                              <option key={opt.id} value={opt.id} className="bg-[#09090d]">
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 leading-snug">{current.description}</p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

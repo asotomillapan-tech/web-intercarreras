@@ -7,6 +7,11 @@ import type {
   DtPlayer,
   PenaltyDirection,
 } from './types';
+import {
+  getDefaultInstructionForPosition,
+  getFormationSlots,
+  resolvePlayerInstruction,
+} from './tacticsCatalog';
 
 export interface SimEntity {
   playerId: string;
@@ -19,6 +24,10 @@ export interface SimEntity {
   y: number; // 0..100 pitch height
   anchorX: number;
   anchorY: number;
+  slotIndex?: number;
+  slotLabel?: string;
+  instructionId?: string;
+  instructionLabel?: string;
   fitness: number; // 0..100
   rating: number; // 4.0..10.0
   goalsOrPoints: number;
@@ -137,106 +146,15 @@ function getFormationAnchors(
   formation: string,
   count: number,
   side: 'home' | 'away'
-): Array<{ x: number; y: number }> {
-  let base: Array<{ x: number; y: number }> = [];
-
-  if (sportType === 'futbol7') {
-    const map: Record<string, Array<{ x: number; y: number }>> = {
-      '1-2-2-2': [
-        { x: 7, y: 50 },
-        { x: 23, y: 28 },
-        { x: 23, y: 72 },
-        { x: 42, y: 30 },
-        { x: 42, y: 70 },
-        { x: 60, y: 34 },
-        { x: 60, y: 66 },
-      ],
-      '1-3-2-1': [
-        { x: 7, y: 50 },
-        { x: 22, y: 20 },
-        { x: 20, y: 50 },
-        { x: 22, y: 80 },
-        { x: 42, y: 34 },
-        { x: 42, y: 66 },
-        { x: 62, y: 50 },
-      ],
-      '1-2-3-1': [
-        { x: 7, y: 50 },
-        { x: 23, y: 30 },
-        { x: 23, y: 70 },
-        { x: 43, y: 18 },
-        { x: 40, y: 50 },
-        { x: 43, y: 82 },
-        { x: 62, y: 50 },
-      ],
-      '1-3-1-2': [
-        { x: 7, y: 50 },
-        { x: 22, y: 20 },
-        { x: 20, y: 50 },
-        { x: 22, y: 80 },
-        { x: 40, y: 50 },
-        { x: 59, y: 32 },
-        { x: 59, y: 68 },
-      ],
-    };
-    base = map[formation] ?? map['1-2-2-2'];
-  } else if (sportType === 'basquetbol') {
-    const map: Record<string, Array<{ x: number; y: number }>> = {
-      'Clásica 1-2-2': [
-        { x: 34, y: 50 },
-        { x: 25, y: 22 },
-        { x: 25, y: 78 },
-        { x: 46, y: 26 },
-        { x: 46, y: 74 },
-      ],
-      'Small Ball': [
-        { x: 36, y: 50 },
-        { x: 28, y: 16 },
-        { x: 28, y: 84 },
-        { x: 48, y: 18 },
-        { x: 48, y: 82 },
-      ],
-      'Torres Gemelas': [
-        { x: 32, y: 50 },
-        { x: 22, y: 28 },
-        { x: 22, y: 72 },
-        { x: 46, y: 38 },
-        { x: 46, y: 62 },
-      ],
-    };
-    base = map[formation] ?? map['Clásica 1-2-2'];
-  } else if (sportType === 'basquetbol3x3') {
-    base =
-      formation === 'Perímetro'
-        ? [
-            { x: 34, y: 50 },
-            { x: 26, y: 20 },
-            { x: 26, y: 80 },
-          ]
-        : [
-            { x: 26, y: 50 },
-            { x: 44, y: 26 },
-            { x: 44, y: 74 },
-          ];
-  } else {
-    // Voleibol: 6 players strictly on their half (left for home, right for away)
-    base = [
-      { x: 16, y: 22 },
-      { x: 16, y: 50 },
-      { x: 16, y: 78 },
-      { x: 37, y: 22 },
-      { x: 37, y: 50 },
-      { x: 37, y: 78 },
-    ];
-  }
-
-  const out: Array<{ x: number; y: number }> = [];
+): Array<{ x: number; y: number; label: string }> {
+  const slots = getFormationSlots(sportType, formation);
+  const out: Array<{ x: number; y: number; label: string }> = [];
   for (let i = 0; i < count; i += 1) {
-    const pt = base[i % base.length];
+    const slot = slots[i % slots.length];
     if (side === 'home') {
-      out.push({ x: pt.x, y: pt.y });
+      out.push({ x: slot.simX, y: slot.simY, label: slot.label });
     } else {
-      out.push({ x: 100 - pt.x, y: 100 - pt.y });
+      out.push({ x: 100 - slot.simX, y: 100 - slot.simY, label: slot.label });
     }
   }
   return out;
@@ -246,12 +164,14 @@ export function getTacticalPitchLayout(
   sportType: SportType,
   formation: string,
   count: number
-): Array<{ x: number; y: number }> {
-  const horiz = getFormationAnchors(sportType, formation, count, 'home');
-  return horiz.map((pt) => ({
-    x: pt.y,
-    y: Math.max(12, Math.min(88, 96 - pt.x * 1.32)),
-  }));
+): Array<{ x: number; y: number; label?: string }> {
+  const slots = getFormationSlots(sportType, formation);
+  const out: Array<{ x: number; y: number; label?: string }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const slot = slots[i % slots.length];
+    out.push({ x: slot.pitchX, y: slot.pitchY, label: slot.label });
+  }
+  return out;
 }
 
 export function createLiveMatchSim(params: {
@@ -290,41 +210,66 @@ export function createLiveMatchSim(params: {
     'away'
   );
 
+  const homeTaskMap = new Map(
+    (homeClub.tactics.specialTasks ?? []).map((t) => [t.playerId, t.instruction])
+  );
+  const awayTaskMap = new Map(
+    (awayClub.tactics.specialTasks ?? []).map((t) => [t.playerId, t.instruction])
+  );
+
   const entities: SimEntity[] = [
-    ...homeStarters.map((p, idx) => ({
-      playerId: p.id,
-      name: p.name,
-      dorsal: p.dorsal,
-      position: p.position,
-      side: 'home' as const,
-      ovr: p.ovr,
-      x: homeAnchors[idx]?.x ?? 25,
-      y: homeAnchors[idx]?.y ?? 50,
-      anchorX: homeAnchors[idx]?.x ?? 25,
-      anchorY: homeAnchors[idx]?.y ?? 50,
-      fitness: Math.max(60, p.fitness),
-      rating: 6.4,
-      goalsOrPoints: 0,
-      assistsOrRebounds: 0,
-      blocksOrAces: 0,
-    })),
-    ...awayStarters.map((p, idx) => ({
-      playerId: p.id,
-      name: p.name,
-      dorsal: p.dorsal,
-      position: p.position,
-      side: 'away' as const,
-      ovr: p.ovr,
-      x: awayAnchors[idx]?.x ?? 75,
-      y: awayAnchors[idx]?.y ?? 50,
-      anchorX: awayAnchors[idx]?.x ?? 75,
-      anchorY: awayAnchors[idx]?.y ?? 50,
-      fitness: Math.max(60, p.fitness),
-      rating: 6.4,
-      goalsOrPoints: 0,
-      assistsOrRebounds: 0,
-      blocksOrAces: 0,
-    })),
+    ...homeStarters.map((p, idx) => {
+      const rawInst =
+        homeTaskMap.get(p.id) ?? getDefaultInstructionForPosition(sportType, p.position, idx);
+      const resolved = resolvePlayerInstruction(sportType, rawInst, p.position);
+      return {
+        playerId: p.id,
+        name: p.name,
+        dorsal: p.dorsal,
+        position: p.position,
+        side: 'home' as const,
+        ovr: p.ovr,
+        x: homeAnchors[idx]?.x ?? 25,
+        y: homeAnchors[idx]?.y ?? 50,
+        anchorX: homeAnchors[idx]?.x ?? 25,
+        anchorY: homeAnchors[idx]?.y ?? 50,
+        slotIndex: idx,
+        slotLabel: homeAnchors[idx]?.label ?? p.position,
+        instructionId: resolved.id,
+        instructionLabel: resolved.shortLabel,
+        fitness: Math.max(60, p.fitness),
+        rating: 6.4,
+        goalsOrPoints: 0,
+        assistsOrRebounds: 0,
+        blocksOrAces: 0,
+      };
+    }),
+    ...awayStarters.map((p, idx) => {
+      const rawInst =
+        awayTaskMap.get(p.id) ?? getDefaultInstructionForPosition(sportType, p.position, idx);
+      const resolved = resolvePlayerInstruction(sportType, rawInst, p.position);
+      return {
+        playerId: p.id,
+        name: p.name,
+        dorsal: p.dorsal,
+        position: p.position,
+        side: 'away' as const,
+        ovr: p.ovr,
+        x: awayAnchors[idx]?.x ?? 75,
+        y: awayAnchors[idx]?.y ?? 50,
+        anchorX: awayAnchors[idx]?.x ?? 75,
+        anchorY: awayAnchors[idx]?.y ?? 50,
+        slotIndex: idx,
+        slotLabel: awayAnchors[idx]?.label ?? p.position,
+        instructionId: resolved.id,
+        instructionLabel: resolved.shortLabel,
+        fitness: Math.max(60, p.fitness),
+        rating: 6.4,
+        goalsOrPoints: 0,
+        assistsOrRebounds: 0,
+        blocksOrAces: 0,
+      };
+    }),
   ];
 
   const firstOwner =
@@ -374,10 +319,17 @@ export function applyLiveSubstitution(
   sim: LiveMatchSimState,
   side: 'home' | 'away',
   outPlayerId: string,
-  inPlayer: DtPlayer
+  inPlayer: DtPlayer,
+  customInstruction?: string
 ): LiveMatchSimState {
   const existing = sim.entities.find((e) => e.playerId === outPlayerId && e.side === side);
   if (!existing) return sim;
+
+  const resolved = resolvePlayerInstruction(
+    sim.sportType,
+    customInstruction ?? existing.instructionId ?? getDefaultInstructionForPosition(sim.sportType, inPlayer.position, existing.slotIndex ?? 0),
+    inPlayer.position
+  );
 
   const replacement: SimEntity = {
     playerId: inPlayer.id,
@@ -390,6 +342,10 @@ export function applyLiveSubstitution(
     y: existing.y,
     anchorX: existing.anchorX,
     anchorY: existing.anchorY,
+    slotIndex: existing.slotIndex,
+    slotLabel: existing.slotLabel,
+    instructionId: resolved.id,
+    instructionLabel: resolved.shortLabel,
     fitness: Math.max(75, inPlayer.fitness),
     rating: 6.5,
     goalsOrPoints: 0,
@@ -405,7 +361,7 @@ export function applyLiveSubstitution(
     playerName: inPlayer.name,
     type: 'SUB',
     points: 0,
-    text: `Ingresa ${inPlayer.name} por ${existing.name}.`,
+    text: `Ingresa ${inPlayer.name} (${inPlayer.position}) por ${existing.name}.`,
   };
 
   return {
@@ -414,6 +370,100 @@ export function applyLiveSubstitution(
     ballOwnerId: sim.ballOwnerId === outPlayerId ? inPlayer.id : sim.ballOwnerId,
     lastBanner: `Cambio táctico: entra #${inPlayer.dorsal} ${inPlayer.name} por ${existing.name}.`,
     highlights: [subHighlight, ...sim.highlights].slice(0, 30),
+  };
+}
+
+export function applyLiveFormationChange(
+  sim: LiveMatchSimState,
+  side: 'home' | 'away',
+  newFormation: string
+): LiveMatchSimState {
+  const sideList = sim.entities.filter((e) => e.side === side);
+  const anchors = getFormationAnchors(sim.sportType, newFormation, sideList.length, side);
+  let sideIdx = 0;
+
+  const nextEntities = sim.entities.map((e) => {
+    if (e.side !== side) return e;
+    const anchor = anchors[sideIdx] ?? { x: e.anchorX, y: e.anchorY, label: e.slotLabel ?? e.position };
+    const idx = sideIdx;
+    sideIdx += 1;
+    return {
+      ...e,
+      anchorX: anchor.x,
+      anchorY: anchor.y,
+      slotIndex: idx,
+      slotLabel: anchor.label,
+    };
+  });
+
+  return {
+    ...sim,
+    entities: nextEntities,
+    lastBanner: `Ajuste táctico en vivo: nuevo esquema ${newFormation}.`,
+  };
+}
+
+export function applyLivePositionSwap(
+  sim: LiveMatchSimState,
+  side: 'home' | 'away',
+  playerAId: string,
+  playerBId: string
+): LiveMatchSimState {
+  const entA = sim.entities.find((e) => e.playerId === playerAId && e.side === side);
+  const entB = sim.entities.find((e) => e.playerId === playerBId && e.side === side);
+  if (!entA || !entB || entA.playerId === entB.playerId) return sim;
+
+  const nextEntities = sim.entities.map((e) => {
+    if (e.playerId === entA.playerId) {
+      return {
+        ...e,
+        anchorX: entB.anchorX,
+        anchorY: entB.anchorY,
+        slotIndex: entB.slotIndex,
+        slotLabel: entB.slotLabel,
+      };
+    }
+    if (e.playerId === entB.playerId) {
+      return {
+        ...e,
+        anchorX: entA.anchorX,
+        anchorY: entA.anchorY,
+        slotIndex: entA.slotIndex,
+        slotLabel: entA.slotLabel,
+      };
+    }
+    return e;
+  });
+
+  return {
+    ...sim,
+    entities: nextEntities,
+    lastBanner: `Permuta táctica: ${entA.name.split(' ')[0]} y ${entB.name.split(' ')[0]} intercambian zonas.`,
+  };
+}
+
+export function applyLiveInstructionChange(
+  sim: LiveMatchSimState,
+  side: 'home' | 'away',
+  playerId: string,
+  instructionIdOrLabel: string
+): LiveMatchSimState {
+  const target = sim.entities.find((e) => e.playerId === playerId && e.side === side);
+  if (!target) return sim;
+  const resolved = resolvePlayerInstruction(sim.sportType, instructionIdOrLabel, target.position);
+
+  return {
+    ...sim,
+    entities: sim.entities.map((e) =>
+      e.playerId === playerId && e.side === side
+        ? {
+            ...e,
+            instructionId: resolved.id,
+            instructionLabel: resolved.shortLabel,
+          }
+        : e
+    ),
+    lastBanner: `Indicación en vivo: ${target.name.split(' ')[0]} pasa a rol "${resolved.label}".`,
   };
 }
 
@@ -510,67 +560,211 @@ export function stepLiveMatchSim(
     }
   }
 
-  // 2. Smooth tactical player movement (purposeful lanes, marking, off-ball runs)
+  // 2. Smooth tactical player movement (Elite F7 zonal basculación, pressing/cover, overlaps, false-9, man-marking)
+  const homeTopStar = [...homeEntities]
+    .filter((p) => p.position !== 'POR')
+    .sort((a, b) => b.ovr - a.ovr)[0];
+  const awayTopStar = [...awayEntities]
+    .filter((p) => p.position !== 'POR')
+    .sort((a, b) => b.ovr - a.ovr)[0];
+
+  // Nearest 2 defending outfielders form the press + cover pair (presión + cobertura)
+  const defendingOutfield = sim.entities
+    .filter((p) => p.side !== possessionSide && !(sim.sportType === 'futbol7' && p.position === 'POR'))
+    .map((p) => ({
+      id: p.playerId,
+      dist: Math.hypot(p.x - ballX, p.y - ballY),
+    }))
+    .sort((a, b) => a.dist - b.dist);
+  const presserId = defendingOutfield[0]?.id ?? null;
+  const coverId = defendingOutfield[1]?.id ?? null;
+
+  const isCounterTransition =
+    sim.sportType === 'futbol7' &&
+    phase === 'BUILDUP' &&
+    phaseTicks <= 4 &&
+    ((possessionSide === 'home' && ballX < 52) || (possessionSide === 'away' && ballX > 48));
+
   const updatedEntities = sim.entities.map((e, idx) => {
     const isAttacking = e.side === possessionSide;
     const dir = e.side === 'home' ? 1 : -1;
+    const club = e.side === 'home' ? homeClub : awayClub;
     const isOwner = e.playerId === ballOwnerId && phase === 'BUILDUP';
     const isReceiver = e.playerId === pendingReceiverId && phase === 'PASS_FLIGHT';
     const isGk = sim.sportType === 'futbol7' && e.position === 'POR';
+    const inst = e.instructionId ?? '';
+
+    const mentalityShift =
+      club.tactics.mentality === 'Ofensiva' ? 8 : club.tactics.mentality === 'Defensiva' ? -8 : 0;
 
     let targetX = e.anchorX;
     let targetY = e.anchorY;
+    let staminaFactor = 1.0;
 
     if (phase === 'GOAL_CELEBRATION') {
-      // Reset gently toward kickoff positions
       targetX = e.anchorX;
       targetY = e.anchorY;
     } else if (sim.sportType === 'voleibol') {
-      // Volleyball players stay on their half, shifting toward ball Y & stepping up to net on attack
       const minX = e.side === 'home' ? 8 : 56;
       const maxX = e.side === 'home' ? 44 : 92;
-      const netPush = isAttacking && e.anchorX * dir > (e.side === 'home' ? 25 : -75) ? dir * 4 : 0;
+      const netPush =
+        isAttacking && (inst === 'v_power' || inst === 'v_block' || e.anchorX * dir > (e.side === 'home' ? 25 : -75))
+          ? dir * 5.5
+          : inst === 'v_libero'
+            ? -dir * 3.5
+            : 0;
       targetX = clamp(e.anchorX + netPush + Math.sin(tickCount * 0.25 + idx) * 2.5, minX, maxX);
-      targetY = clamp(e.anchorY + (ballY - e.anchorY) * 0.24 + Math.cos(tickCount * 0.2 + idx) * 2.2, 12, 88);
-    } else if (isGk) {
-      // Goalkeeper tracks the ball's Y angle inside the 6-yard box
-      targetX = e.side === 'home' ? 6.5 : 93.5;
-      targetY = clamp(50 + (ballY - 50) * 0.34, 34, 66);
-    } else if (isOwner) {
-      // Ball carrier drives purposefully toward opponent goal / hoop
-      const attackGoalX = e.side === 'home' ? 88 : 12;
-      const stepForward = e.side === 'home' ? 9 : -9;
-      targetX = clamp(lerp(e.x, attackGoalX, 0.24) + stepForward * 0.35, 12, 88);
-      targetY = clamp(e.y + (50 - e.y) * 0.14 + Math.sin(tickCount * 0.4 + idx) * 6, 14, 86);
-    } else if (isReceiver) {
-      // Receiver moves smoothly into open pass target
-      targetX = clamp(ballTargetX, 12, 88);
-      targetY = clamp(ballTargetY, 12, 88);
-    } else if (isAttacking) {
-      // Attacking teammates push forward along their flank/lane to create passing triangles
-      const push = sim.sportType === 'futbol7' ? 18 : 22;
-      const ballBiasX = (ballX - 50) * 0.38;
-      targetX = clamp(e.anchorX + dir * push + ballBiasX, 14, 87);
       targetY = clamp(
-        e.anchorY + (ballY - 50) * 0.18 + Math.sin(tickCount * 0.22 + idx * 1.7) * 5.5,
+        e.anchorY + (ballY - e.anchorY) * (inst === 'v_libero' ? 0.38 : 0.24) + Math.cos(tickCount * 0.2 + idx) * 2.2,
         12,
         88
       );
+    } else if (isGk) {
+      if (inst === 'gk_sweeper' && isAttacking && ((e.side === 'home' && ballX > 52) || (e.side === 'away' && ballX < 48))) {
+        // Sweeper keeper steps out as recycling option in F7 buildup
+        targetX = e.side === 'home' ? 18 : 82;
+        targetY = clamp(50 + (ballY - 50) * 0.28, 30, 70);
+        staminaFactor = 1.1;
+      } else if (inst === 'gk_line') {
+        targetX = e.side === 'home' ? 5.8 : 94.2;
+        targetY = clamp(50 + (ballY - 50) * 0.26, 37, 63);
+        staminaFactor = 0.85;
+      } else {
+        targetX = e.side === 'home' ? 7.2 : 92.8;
+        targetY = clamp(50 + (ballY - 50) * 0.34, 34, 66);
+      }
+    } else if (isOwner) {
+      const attackGoalX = e.side === 'home' ? 89 : 11;
+      const driveStep =
+        inst === 'mid_winger' || inst === 'def_wingback'
+          ? 11
+          : inst === 'def_anchor' || inst === 'mid_pivot'
+            ? 5
+            : 9;
+      targetX = clamp(lerp(e.x, attackGoalX, 0.24) + dir * driveStep * 0.38, 12, 88);
+      // Wingers cut inside once deep in opponent half
+      const cutIn =
+        inst === 'mid_winger' && ((e.side === 'home' && e.x > 64) || (e.side === 'away' && e.x < 36))
+          ? (50 - e.y) * 0.32
+          : (50 - e.y) * 0.14;
+      targetY = clamp(e.y + cutIn + Math.sin(tickCount * 0.38 + idx) * 4.5, 13, 87);
+      staminaFactor = 1.15;
+    } else if (isReceiver) {
+      targetX = clamp(ballTargetX, 12, 88);
+      targetY = clamp(ballTargetY, 12, 88);
+      staminaFactor = 1.1;
+    } else if (isAttacking) {
+      // ATTACKING PHASE — authentic F7 triangles, overlaps, false-9 drops & width
+      const basePush = sim.sportType === 'futbol7' ? 16 : 22;
+      let instPushX = 0;
+      let laneY = e.anchorY;
+
+      if (inst === 'def_anchor') {
+        // Stays back as safety cierre fijo
+        instPushX = -10;
+        laneY = lerp(e.anchorY, 50, 0.25);
+        staminaFactor = 0.9;
+      } else if (inst === 'def_wingback') {
+        // Overlaps high & wide down the flank!
+        instPushX = isCounterTransition ? 22 : 16;
+        laneY = e.anchorY < 50 ? 13 : 87;
+        staminaFactor = 1.24;
+      } else if (inst === 'def_ballplaying') {
+        instPushX = 6;
+        laneY = lerp(e.anchorY, 50, 0.18);
+      } else if (inst === 'mid_pivot') {
+        // Central pivot offers constant triangle support behind the ball
+        instPushX = -3;
+        laneY = clamp(50 + (ballY - 50) * 0.32, 28, 72);
+      } else if (inst === 'mid_playmaker') {
+        // Floats into the half-space pocket between opponent defense & midfield
+        instPushX = 10;
+        laneY = clamp(50 + (ballY > 50 ? -12 : 12) + Math.sin(tickCount * 0.25) * 6, 22, 78);
+      } else if (inst === 'mid_boxtobox') {
+        instPushX = isCounterTransition ? 18 : 13;
+        staminaFactor = 1.2;
+      } else if (inst === 'mid_winger') {
+        // Hugs touchline to stretch opponent F7 compact block
+        instPushX = isCounterTransition ? 18 : 12;
+        laneY = e.anchorY < 50 ? 11 : 89;
+        staminaFactor = 1.14;
+      } else if (inst === 'fwd_poacher') {
+        // Pins opponent center-backs high near the box
+        instPushX = 16;
+        laneY = clamp(50 + (e.anchorY - 50) * 0.45, 30, 70);
+      } else if (inst === 'fwd_false9') {
+        // Drops toward midfield to combine & drag markers out of position
+        instPushX = -8;
+        laneY = clamp(50 + (ballY - 50) * 0.4, 26, 74);
+      } else if (inst === 'fwd_press') {
+        instPushX = 11;
+        staminaFactor = 1.18;
+      } else if (inst === 'b5_shooter' || inst === 'b3_perimeter') {
+        laneY = e.anchorY < 50 ? 14 : 86;
+      } else if (inst === 'b5_paint' || inst === 'b3_paint') {
+        instPushX = 12;
+        laneY = 50;
+      }
+
+      const ballBiasX = (ballX - 50) * 0.34;
+      const rawTargetX = e.anchorX + dir * (basePush + instPushX + mentalityShift * 0.55) + ballBiasX;
+      // Cierre fijo never crosses past midfield + 6
+      if (inst === 'def_anchor') {
+        targetX = e.side === 'home' ? clamp(rawTargetX, 15, 44) : clamp(rawTargetX, 56, 85);
+      } else {
+        targetX = clamp(rawTargetX, 14, 89);
+      }
+      targetY = clamp(
+        laneY + (ballY - 50) * 0.16 + Math.sin(tickCount * 0.22 + idx * 1.7) * 3.8,
+        10,
+        90
+      );
     } else {
-      // Defending teammates compact toward ball zone and protect own goal
-      const drop = sim.sportType === 'futbol7' ? -8 : -10;
-      const ballPullX = (ballX - e.anchorX) * 0.26;
-      const ballPullY = (ballY - e.anchorY) * 0.34;
-      targetX = clamp(e.anchorX + dir * drop + ballPullX, 11, 89);
-      targetY = clamp(e.anchorY + ballPullY, 12, 88);
+      // DEFENDING PHASE — Zonal basculación + nearest press + cover + man-marking
+      const oppStar = e.side === 'home' ? awayTopStar : homeTopStar;
+      if (inst === 'def_manmark' && oppStar) {
+        // Shadow opponent's top-OVR star closely on the pitch
+        targetX = clamp(oppStar.x - dir * 4.2, 12, 88);
+        targetY = clamp(oppStar.y + (50 - oppStar.y) * 0.12, 10, 90);
+        staminaFactor = 1.16;
+      } else if (e.playerId === presserId) {
+        // Primary presser closes down ball carrier (alta intensidad)
+        const pressAggression = inst === 'fwd_press' || inst === 'mid_boxtobox' ? 0.85 : 0.72;
+        targetX = clamp(lerp(e.anchorX, ballX, pressAggression) - dir * 1.5, 11, 89);
+        targetY = clamp(lerp(e.anchorY, ballY, pressAggression), 10, 90);
+        staminaFactor = inst === 'fwd_press' ? 1.25 : 1.15;
+      } else if (e.playerId === coverId) {
+        // Second defender holds diagonal cover (cobertura) between ball & own goal
+        targetX = clamp(ballX - dir * 11, 12, 88);
+        targetY = clamp(lerp(ballY, 50, 0.38), 16, 84);
+        staminaFactor = 1.08;
+      } else if (inst === 'fwd_press' && sim.sportType === 'futbol7') {
+        // High pressing striker stays close to enemy defense/GK to force turnovers
+        targetX = clamp(lerp(e.anchorX, ballX, 0.52) + dir * 6, 15, 85);
+        targetY = clamp(lerp(50, ballY, 0.55), 18, 82);
+        staminaFactor = 1.22;
+      } else if (inst === 'fwd_poacher' && sim.sportType === 'futbol7') {
+        // Poacher stays poised near halfway line for instant counter-attack
+        targetX = e.side === 'home' ? clamp(48 + mentalityShift * 0.5, 42, 58) : clamp(52 - mentalityShift * 0.5, 42, 58);
+        targetY = clamp(50 + (ballY - 50) * 0.22, 26, 74);
+        staminaFactor = 0.85;
+      } else {
+        // Compact zonal basculación toward ball Y while protecting central funnel
+        const drop = (sim.sportType === 'futbol7' ? -9 : -10) + mentalityShift * 0.5;
+        const ballPullX = (ballX - e.anchorX) * (inst === 'mid_pivot' ? 0.34 : 0.25);
+        const basculacionY = (ballY - 50) * 0.42;
+        targetX = clamp(e.anchorX + dir * drop + ballPullX, 11, 89);
+        targetY = clamp(lerp(e.anchorY, 50, 0.2) + basculacionY, 12, 88);
+        if (inst === 'mid_boxtobox') staminaFactor = 1.18;
+      }
     }
 
-    const smoothing = isOwner ? 0.36 : isGk ? 0.42 : 0.26;
+    const smoothing = isOwner ? 0.36 : isGk ? 0.44 : e.playerId === presserId ? 0.34 : 0.28;
     const nx = lerp(e.x, targetX, smoothing);
     const ny = lerp(e.y, targetY, smoothing);
     const fatigueDrop = isCelebrating
       ? 0
-      : dtSeconds * (sim.sportType === 'voleibol' ? 0.11 : 0.2);
+      : dtSeconds * (sim.sportType === 'voleibol' ? 0.11 : 0.19) * staminaFactor;
 
     return {
       ...e,
@@ -821,32 +1015,88 @@ export function stepLiveMatchSim(
         ((possessionSide === 'home' && owner.x >= 56) ||
           (possessionSide === 'away' && owner.x <= 44)));
 
+    const ownerInst = owner?.instructionId ?? '';
+    const ownerShootBias =
+      ownerInst === 'fwd_poacher'
+        ? 1.38
+        : ownerInst === 'mid_winger' || ownerInst === 'mid_playmaker' || ownerInst === 'b5_shooter'
+          ? 1.18
+          : ownerInst === 'fwd_false9' || ownerInst === 'mid_pivot' || ownerInst === 'def_anchor'
+            ? 0.72
+            : 1.0;
+
     const shotTriggerChance =
-      sim.sportType === 'futbol7'
+      (sim.sportType === 'futbol7'
         ? inAttackZone
           ? 0.24
-          : 0.04
+          : 0.035
         : sim.sportType === 'basquetbol'
           ? 0.42
           : sim.sportType === 'basquetbol3x3'
             ? 0.44
-            : 0.52;
+            : 0.52) * ownerShootBias;
 
-    const passInterval = sim.sportType === 'futbol7' ? 3 : 2;
+    const passInterval =
+      sim.sportType === 'futbol7'
+        ? ownerInst === 'gk_long' || ownerInst === 'mid_playmaker'
+          ? 2
+          : 3
+        : 2;
     const shouldTryShot =
       owner &&
+      owner.position !== 'POR' &&
       phaseTicks >= 2 &&
       rng() < shotTriggerChance * Math.min(1.6, dtSeconds * 2.6);
 
     if (shouldTryShot && owner) {
-      // Launch a visible shot toward the opponent's goal / basket / court!
+      // Launch a visible shot weighted by shooter OVR, instructions, opposing GK & man-marking!
       const fieldAttack = sidePlayers.filter((p) => p.position !== 'POR');
       const shooter = owner.position === 'POR' && fieldAttack.length > 0 ? fieldAttack[0] : owner;
-      const assister =
-        fieldAttack.find((p) => p.playerId !== shooter.playerId) ?? shooter;
+
+      // Pick realistic assister (playmakers, false-9, wingbacks & wingers create most assists)
+      const assistPool = fieldAttack.filter((p) => p.playerId !== shooter.playerId);
+      const weightedAssister =
+        assistPool.length > 0
+          ? assistPool.reduce((best, cand) => {
+              const score = (e: SimEntity) =>
+                e.ovr * 0.6 +
+                (e.instructionId === 'mid_playmaker'
+                  ? 18
+                  : e.instructionId === 'fwd_false9'
+                    ? 15
+                    : e.instructionId === 'def_wingback' || e.instructionId === 'mid_winger'
+                      ? 12
+                      : e.instructionId === 'b5_floorgen' || e.instructionId === 'v_setter'
+                        ? 16
+                        : 0) +
+                rng() * 14;
+              return score(cand) > score(best) ? cand : best;
+            }, assistPool[0])
+          : shooter;
+
+      const oppGk = oppPlayers.find((p) => p.position === 'POR');
+      const oppHasManMarkOnShooter =
+        oppPlayers.some((p) => p.instructionId === 'def_manmark') &&
+        shooter.playerId ===
+          [...fieldAttack].sort((a, b) => b.ovr - a.ovr)[0]?.playerId;
+      const oppDefWall = oppPlayers.some(
+        (p) => p.instructionId === 'def_anchor' || p.instructionId === 'b5_rimprot' || p.instructionId === 'v_block'
+      );
 
       const powerDiff =
         possessionSide === 'home' ? homePower - awayPower : awayPower - homePower;
+      const shooterOvrEdge = (shooter.ovr - (oppGk?.ovr ?? 64)) * 0.008;
+      const instFinishEdge =
+        shooter.instructionId === 'fwd_poacher'
+          ? 0.075
+          : shooter.instructionId === 'mid_playmaker' || shooter.instructionId === 'b5_shooter' || shooter.instructionId === 'v_power'
+            ? 0.045
+            : shooter.instructionId === 'def_anchor'
+              ? -0.05
+              : 0;
+      const gkSavePenalty = oppGk?.instructionId === 'gk_line' ? -0.055 : 0;
+      const markPenalty = (oppHasManMarkOnShooter ? -0.05 : 0) + (oppDefWall ? -0.025 : 0);
+
       const baseSuccess =
         sim.sportType === 'futbol7'
           ? 0.34
@@ -855,19 +1105,29 @@ export function stepLiveMatchSim(
             : sim.sportType === 'basquetbol3x3'
               ? 0.58
               : 0.58;
-      const successProb = clamp(baseSuccess + powerDiff * 0.014, 0.2, 0.78);
+      const successProb = clamp(
+        baseSuccess + powerDiff * 0.013 + shooterOvrEdge + instFinishEdge + gkSavePenalty + markPenalty,
+        0.16,
+        0.8
+      );
       const willScore = rng() < successProb;
 
       pendingShooterId = shooter.playerId;
-      pendingAssisterId = assister.playerId;
+      pendingAssisterId = weightedAssister.playerId;
       pendingShotSuccess = willScore;
 
       if (sim.sportType === 'basquetbol' || sim.sportType === 'basquetbol3x3') {
-        const isThree = rng() < 0.33;
+        const threeChance =
+          shooter.instructionId === 'b5_shooter' || shooter.instructionId === 'b3_perimeter'
+            ? 0.52
+            : shooter.instructionId === 'b5_paint' || shooter.instructionId === 'b3_paint'
+              ? 0.12
+              : 0.33;
+        const isThree = rng() < threeChance;
         pendingShotIsSpecial = isThree;
         pendingShotPoints = sim.sportType === 'basquetbol3x3' ? (isThree ? 2 : 1) : isThree ? 3 : 2;
       } else if (sim.sportType === 'voleibol') {
-        pendingShotIsSpecial = rng() < 0.22;
+        pendingShotIsSpecial = rng() < (shooter.instructionId === 'v_power' ? 0.3 : 0.21);
         pendingShotPoints = 1;
       } else {
         pendingShotIsSpecial = false;
@@ -897,13 +1157,38 @@ export function stepLiveMatchSim(
             ? `¡Se eleva ${shooter.name} para el remate sobre la red!`
             : `¡Lanzamiento de ${shooter.name} (${attackClub.sigla}) hacia el aro!`;
     } else if (phaseTicks >= passInterval && owner && sidePlayers.length > 1) {
-      // Occasional midfield interception / turnover
-      const turnoverChance = sim.sportType === 'futbol7' ? 0.18 : 0.12;
+      // Midfield interception / high-press recovery weighted by instructions!
+      const oppPressBonus =
+        (oppPlayers.some((p) => p.instructionId === 'fwd_press') ? 0.045 : 0) +
+        (oppPlayers.some((p) => p.instructionId === 'mid_pivot' || p.instructionId === 'def_anchor') ? 0.03 : 0) +
+        (defendClub.tactics.mentality === 'Ofensiva' ? 0.02 : 0);
+      const ballSafetyBonus =
+        ownerInst === 'def_ballplaying' || ownerInst === 'mid_pivot' || ownerInst === 'mid_playmaker'
+          ? -0.045
+          : ownerInst === 'gk_long'
+            ? 0.03
+            : 0;
+      const turnoverChance = clamp(
+        (sim.sportType === 'futbol7' ? 0.17 : 0.12) + oppPressBonus + ballSafetyBonus,
+        0.07,
+        0.3
+      );
+
       if (rng() < turnoverChance && oppPlayers.length > 0) {
-        const interceptor =
-          oppPlayers.filter((p) => p.position !== 'POR')[
-            Math.floor(rng() * Math.max(1, oppPlayers.filter((p) => p.position !== 'POR').length))
-          ] ?? oppPlayers[0];
+        const oppField = oppPlayers.filter((p) => p.position !== 'POR');
+        // Prefer nearest presser or pivot/anchor as interceptor
+        const weightedPool = oppField.length > 0 ? oppField : oppPlayers;
+        const interceptor = weightedPool.reduce((best, cand) => {
+          const score = (e: SimEntity) =>
+            (e.playerId === presserId ? 24 : 0) +
+            (e.instructionId === 'mid_pivot' || e.instructionId === 'def_anchor' || e.instructionId === 'fwd_press'
+              ? 16
+              : 0) +
+            e.ovr * 0.4 +
+            rng() * 18;
+          return score(cand) > score(best) ? cand : best;
+        }, weightedPool[0]);
+        interceptor.rating = Math.min(10, Number((interceptor.rating + 0.12).toFixed(1)));
         possessionSide = possessionSide === 'home' ? 'away' : 'home';
         ballOwnerId = interceptor.playerId;
         ballStartX = ballX;
@@ -912,15 +1197,45 @@ export function stepLiveMatchSim(
         ballTargetY = interceptor.y;
         ballProgress = 0.5;
         phaseTicks = 0;
-        lastBanner = `Recupera ${interceptor.name} (${defendClub.sigla}) en mitad de cancha.`;
+        lastBanner =
+          interceptor.instructionId === 'fwd_press'
+            ? `¡Presión alta! ${interceptor.name} (${defendClub.sigla}) roba en salida rival.`
+            : `Recupera ${interceptor.name} (${defendClub.sigla}) cortando la línea de pase.`;
       } else {
-        // Pick a progressive teammate ahead of the ball carrier
+        // Pick a smart tactical passing target based on role & instructions
         const teammates = sidePlayers.filter((p) => p.playerId !== owner.playerId);
-        const forwardMates = teammates.filter((p) =>
-          possessionSide === 'home' ? p.x >= owner.x - 4 : p.x <= owner.x + 4
-        );
-        const pool = forwardMates.length > 0 ? forwardMates : teammates;
-        const receiver = pool[Math.floor(rng() * pool.length)];
+        let candidatePool = teammates;
+
+        if (ownerInst === 'gk_long') {
+          const longTargets = teammates.filter(
+            (p) => p.position === 'DEL' || p.instructionId === 'mid_winger' || p.instructionId === 'fwd_poacher'
+          );
+          if (longTargets.length > 0) candidatePool = longTargets;
+        } else {
+          const forwardMates = teammates.filter((p) =>
+            possessionSide === 'home' ? p.x >= owner.x - 5 : p.x <= owner.x + 5
+          );
+          if (forwardMates.length > 0) candidatePool = forwardMates;
+        }
+
+        const receiver = candidatePool.reduce((best, cand) => {
+          const score = (e: SimEntity) => {
+            let w = e.ovr * 0.45 + rng() * 24;
+            if (ownerInst === 'mid_playmaker' || ownerInst === 'fwd_false9') {
+              if (e.position === 'DEL' || e.instructionId === 'mid_winger' || e.instructionId === 'def_wingback') {
+                w += 18;
+              }
+            } else if (owner.position === 'POR' || owner.position === 'DEF') {
+              if (e.instructionId === 'mid_pivot' || e.instructionId === 'mid_playmaker' || e.instructionId === 'def_wingback') {
+                w += 14;
+              }
+            }
+            if (e.position === 'POR' && e.instructionId !== 'gk_sweeper') w -= 24;
+            return w;
+          };
+          return score(cand) > score(best) ? cand : best;
+        }, candidatePool[0]);
+
         if (receiver) {
           pendingReceiverId = receiver.playerId;
           ballStartX = owner.x;
@@ -930,7 +1245,12 @@ export function stepLiveMatchSim(
           ballProgress = 0;
           phase = 'PASS_FLIGHT';
           phaseTicks = 0;
-          lastBanner = `Pase de ${owner.name.split(' ')[0]} hacia ${receiver.name.split(' ')[0]} (${attackClub.sigla}).`;
+          lastBanner =
+            ownerInst === 'gk_long'
+              ? `Saque largo de ${owner.name.split(' ')[0]} buscando a ${receiver.name.split(' ')[0]} (${attackClub.sigla}).`
+              : ownerInst === 'fwd_false9'
+                ? `Pivoteo y pared de ${owner.name.split(' ')[0]} hacia ${receiver.name.split(' ')[0]} (${attackClub.sigla}).`
+                : `Pase de ${owner.name.split(' ')[0]} hacia ${receiver.name.split(' ')[0]} (${attackClub.sigla}).`;
         }
       }
     }

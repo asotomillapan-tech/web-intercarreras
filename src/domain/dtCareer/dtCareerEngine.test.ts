@@ -29,9 +29,13 @@ import {
   buildSigningOfferLetter,
   evaluateClubTransferOffer,
   evaluatePlayerContractOffer,
+  slugifyFanClubHandle,
 } from './narrativeEngine';
 import {
   applyHalftimeTalk,
+  applyLiveFormationChange,
+  applyLiveInstructionChange,
+  applyLivePositionSwap,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
@@ -779,5 +783,264 @@ describe('DT Career Domain Engine', () => {
         `Knockout match ${km.id} (${km.competition}) ended in an unresolved tie ${km.homeScore}-${km.awayScore}`
       );
     }
+  });
+
+  it('NOT F.C: recalibrates 2026 team/player OVR using stages, stats, and TOTY/MVP vote context', () => {
+    const teams = makeMockTeams();
+    const emptyStats = {
+      partidosJugados: 6,
+      goles: 0,
+      asistencias: 0,
+      tarjetasAmarillas: 0,
+      tarjetasRojas: 0,
+      puntos: 0,
+      rebotes: 0,
+      triples: 0,
+      faltas: 0,
+      aces: 0,
+      bloqueos: 0,
+    };
+    const makeRealPlayer = (
+      id: string,
+      teamId: string,
+      nombre: string,
+      apellidoPaterno: string,
+      posicion: string,
+      dorsal: number,
+      goles: number,
+      asistencias: number
+    ): Player => ({
+      id,
+      teamId,
+      disciplineId: 'f7-h-1',
+      dorsal,
+      posicion,
+      nombre,
+      apellidoPaterno,
+      apellidoMaterno: 'UFRO',
+      carrera: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      rut: '20.000.000-1',
+      numeroMatricula: '20260001',
+      correoInstitucional: `${id}@ufromail.cl`,
+      nivelAcademico: 'Pregrado',
+      fechaNacimiento: '2004-05-10',
+      fotografia: '',
+      esSeleccionadoUfro: false,
+      stats: { ...emptyStats, goles, asistencias },
+    });
+
+    const realPlayers: Player[] = [
+      makeRealPlayer('p-star-1', 't-d1-0', 'Luciano', 'Villarroel', 'Delantero', 9, 14, 5),
+      makeRealPlayer('p-gk-1', 't-d1-0', 'Matías', 'Rojas', 'Arquero', 1, 0, 0),
+      makeRealPlayer('p-avg-1', 't-d1-1', 'Pedro', 'Tapia', 'Delantero', 11, 1, 0),
+    ];
+    const realMatches: Match[] = [
+      {
+        id: 'm26-final',
+        disciplineId: 'f7-h-1',
+        groupName: 'Playoffs',
+        fase: 'Final',
+        jornada: 10,
+        status: 'FINALIZADO',
+        fecha: '2026-11-20',
+        hora: '18:00',
+        cancha: 'Cancha 1',
+        homeTeamId: 't-d1-0',
+        awayTeamId: 't-d1-1',
+        homeScore: 3,
+        awayScore: 0,
+        periodLabel: 'Final',
+        clock: '00:00',
+        periods: [{ home: 2, away: 0 }, { home: 1, away: 0 }],
+        fouls: { home: 2, away: 3 },
+        timeouts: { home: 0, away: 0 },
+        events: [],
+        refereeId: 'ref-1',
+      },
+    ];
+
+    const { clubs, players } = buildDisciplineUniverse(
+      'f7-h',
+      teams,
+      realPlayers,
+      realMatches,
+      {
+        totyBallots: [
+          {
+            id: 'b1',
+            voterUid: 'u1',
+            disciplineId: 'f7-h-1',
+            selections: { DEL: 'p-star-1', POR: 'p-gk-1' },
+            createdAt: '2026-11-22T12:00:00Z',
+          } as never,
+        ],
+        championshipMvpVotes: [
+          {
+            id: 'mv1',
+            voterUid: 'u1',
+            disciplineId: 'f7-h-1',
+            playerId: 'p-star-1',
+            createdAt: '2026-11-22T12:00:00Z',
+          } as never,
+        ],
+      }
+    );
+
+    const champClub = clubs.find((c) => c.id === 't-d1-0')!;
+    const runnerClub = clubs.find((c) => c.id === 't-d1-1')!;
+    const star = players.find((p) => p.id === 'p-star-1')!;
+    const keeper = players.find((p) => p.id === 'p-gk-1')!;
+    const avg = players.find((p) => p.id === 'p-avg-1')!;
+
+    assert.ok(champClub.strengthOvr > runnerClub.strengthOvr, '2026 champion should have higher OVR than runner-up');
+    assert.ok(champClub.stage2026Label?.includes('Campeón'), 'Champion club should record 2026 stage label');
+    assert.ok(star.ovr > avg.ovr + 6, 'Top scorer + MVP/TOTY star should significantly outrate average forward');
+    assert.ok(star.toty2026Tag, 'TOTY/MVP voted player should receive 2026 TOTY badge tag');
+    assert.ok(keeper.ovr >= 74, 'Clean-sheet champion goalkeeper with TOTY votes should get fair high OVR');
+  });
+
+  it('NOT F.C: schedules Annual TOTY Gala in calendar, triggers interactive reveal on Nov 23, and supports live tactical pitch mutations', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Camila Soto',
+      gender: 'Femenino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // Annual TOTY Gala event must appear in calendar on Nov 23
+    const galaEv = career.calendarEvents.find((ev) => ev.type === 'TOTY_GALA');
+    assert.ok(galaEv, 'Calendar must include annual TOTY_GALA event');
+    assert.equal(galaEv.dateISO, `${career.seasonYear}-11-23`);
+
+    // Custom fan club name appears in news and derived @handle
+    const customFanName = 'Los Lobos del Biobío';
+    const fanHandle = slugifyFanClubHandle(customFanName, 'INF');
+    assert.ok(fanHandle.startsWith('@'), 'Derived fan handle must start with @');
+    career = {
+      ...career,
+      settings: { ...career.settings, fanClubName: customFanName },
+      clubs: career.clubs.map((c) =>
+        c.id === career.userClubId ? { ...c, fanClubName: customFanName } : c
+      ),
+    };
+
+    // Test live tactical pitch mutations (formation, swap, custom instruction)
+    const homeClub = career.clubs.find((c) => c.id === career.userClubId)!;
+    const awayClub = career.clubs.find((c) => c.id === 't-d1-1')!;
+    const firstMatch = career.matches.find((m) => m.isUserMatch)!;
+    const homeStarters = career.players.filter((p) => p.teamId === homeClub.id).slice(0, 7);
+    const awayStarters = career.players.filter((p) => p.teamId === awayClub.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: firstMatch,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 20,
+    });
+    sim = applyLiveFormationChange(sim, 'home', '1-3-1-2');
+    assert.ok(sim.lastBanner.includes('1-3-1-2'));
+    const entA = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 2)!;
+    const entB = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 4)!;
+    sim = applyLivePositionSwap(sim, 'home', entA.playerId, entB.playerId);
+    assert.equal(sim.entities.find((e) => e.playerId === entA.playerId)!.slotIndex, 4);
+    sim = applyLiveInstructionChange(sim, 'home', entA.playerId, 'fwd_false9');
+    assert.equal(sim.entities.find((e) => e.playerId === entA.playerId)!.instructionId, 'fwd_false9');
+
+    // Simulate to Gala day (Nov 23) -> must trigger totyGalaPendingYear & Gala news mentioning fanClubName
+    career = simulateUntilDate(career, `${career.seasonYear}-11-23`);
+    assert.equal(career.totyGalaPendingYear, career.seasonYear);
+    assert.ok(
+      career.totyGalaCompletedYears?.includes(career.seasonYear),
+      'Gala year should be tracked in totyGalaCompletedYears'
+    );
+    const galaPost = career.newsFeed.find((n) => n.tag === 'GALA TOTY');
+    assert.ok(galaPost, 'Gala day should publish a GALA TOTY news post');
+    assert.ok(
+      galaPost.body.includes(customFanName) ||
+        (galaPost.comments ?? []).some((c) => c.handle === fanHandle || c.text.includes(customFanName)),
+      'Gala news or fan comments should highlight the custom fanClubName'
+    );
+  });
+
+  it('NOT F.C: supports dynamic multi-factor club, player, and multi-round incoming negotiations', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let career = createNewCareerState({
+      managerName: 'Ignacio Vera',
+      gender: 'Masculino',
+      career: 'Derecho',
+      facultad: 'Facultad de Ciencias Jurídicas y Empresariales',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const userClub = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const sellerClub = career.clubs.find((c) => c.id === 't-d1-1')!;
+    const target = career.players.find((p) => p.teamId === sellerClub.id)!;
+
+    // 1. Club negotiation: low cash offer sweetened by sell-on % & bonus improves acceptance
+    const lowCashOnly = evaluateClubTransferOffer({
+      player: target,
+      sellingClub: sellerClub,
+      buyingClub: userClub,
+      offeredFee: Math.round((target.marketValue * 0.85) / 5_000) * 5_000,
+      round: 1,
+    });
+    const sweetened = evaluateClubTransferOffer({
+      player: target,
+      sellingClub: sellerClub,
+      buyingClub: userClub,
+      offeredFee: Math.round((target.marketValue * 0.96) / 5_000) * 5_000,
+      sellOnPct: 20,
+      bonusFee: 30_000,
+      round: 1,
+    });
+    assert.ok(typeof lowCashOnly.patienceLeft === 'number');
+    assert.equal(sweetened.accepted, true, 'Sweetened offer with sell-on % and bonus should be accepted');
+
+    // 2. Player negotiation: signing bonus + role + years accepted cleanly
+    const contractRes = evaluatePlayerContractOffer({
+      player: target,
+      fromClubDivision: sellerClub.divisionLevel,
+      targetClub: userClub,
+      offeredSalary: Math.max(25_000, target.salary),
+      offeredRole: 'Estrella',
+      contractYears: 2,
+      signingBonus: 35_000,
+      round: 1,
+      isRenewal: false,
+    });
+    assert.equal(contractRes.accepted, true, 'Generous role + signing bonus + years contract should be accepted');
+
+    // 3. Incoming transfer offer supports custom counter-offer fee and multi-round negotiation
+    const listedId = career.players.find((p) => p.teamId === userClub.id)!.id;
+    career = {
+      ...career,
+      players: career.players.map((p) =>
+        p.id === listedId ? { ...p, transferListed: true } : p
+      ),
+    };
+    career = generateIncomingTransferOffer(career, () => 0.1, true);
+    const offerThread = career.threads.find((t) => t.transferOfferClubId && !t.resolved)!;
+    assert.ok(offerThread, 'Incoming transfer offer thread must be generated');
+    const customCounter = (offerThread.transferOfferFee ?? 50_000) + 15_000;
+    const afterCounter = applyChatReplyToState(career, offerThread.id, 'offer-counter', customCounter);
+    const updatedThread = afterCounter.threads.find((t) => t.id === offerThread.id)!;
+    assert.ok(
+      updatedThread.messages.some((m) => m.sender === 'DT' && m.text.includes(String(customCounter).slice(0, 2))),
+      'Custom counter-offer amount should be recorded in the negotiation thread'
+    );
   });
 });

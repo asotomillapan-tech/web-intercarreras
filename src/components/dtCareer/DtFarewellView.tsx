@@ -74,7 +74,7 @@ export function DtFarewellView({
           <Trophy className="w-10 h-10 text-amber-400 mx-auto" />
           <div className="space-y-1.5">
             <p className="text-[11px] uppercase tracking-[0.14em] text-amber-300">
-              Homenaje de la Directiva · Fin de Ciclo Universitario
+              NOT F.C · Homenaje de la Directiva · Fin de Ciclo
             </p>
             <h1 className="text-2xl sm:text-3xl font-medium text-white">
               Partido de Despedida de {m.name}

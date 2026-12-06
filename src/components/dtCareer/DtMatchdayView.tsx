@@ -29,10 +29,14 @@ import {
 } from '../../domain/dtCareer/types';
 import {
   applyHalftimeTalk,
+  applyLiveFormationChange,
+  applyLiveInstructionChange,
+  applyLivePositionSwap,
   applyLiveSubstitution,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
+  getTacticalPitchLayout,
   isKnockoutMatch,
   resumeNextPeriod,
   stepLiveMatchSim,
@@ -43,8 +47,15 @@ import {
 } from '../../domain/dtCareer/matchSimEngine';
 import {
   getContrastTextColor,
+  getSportFormations,
   resolveNonClashingKitColors,
 } from '../../domain/dtCareer/clubValuation';
+import {
+  getDefaultInstructionForPosition,
+  getSuggestedInstructionsForPosition,
+  PLAYER_INSTRUCTIONS_BY_SPORT,
+  resolvePlayerInstruction,
+} from '../../domain/dtCareer/tacticsCatalog';
 import {
   playBallKick,
   playGoalCelebrationSfx,
@@ -100,9 +111,19 @@ export function DtMatchdayView({
   const [matchOnlyStarters, setMatchOnlyStarters] = useState<DtPlayer[]>(() =>
     pickInitialStarters(userClub)
   );
+  const [matchOnlyFormation, setMatchOnlyFormation] = useState<string>(
+    userClub.tactics.formation
+  );
   const [matchOnlyMentality, setMatchOnlyMentality] = useState<
     DtClub['tactics']['mentality']
   >(userClub.tactics.mentality);
+  const [matchOnlyTasks, setMatchOnlyTasks] = useState<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const t of userClub.tactics.specialTasks ?? []) {
+      map[t.playerId] = t.instruction ?? t.task ?? '';
+    }
+    return map;
+  });
   const [showTacticModal, setShowTacticModal] = useState(false);
   const [mobileRosterTab, setMobileRosterTab] = useState<'home' | 'away'>('home');
   const [sim, setSim] = useState<LiveMatchSimState | null>(null);
@@ -213,6 +234,10 @@ export function DtMatchdayView({
     const awayStarters =
       userSide === 'away' ? matchOnlyStarters : pickInitialStarters(awayClub);
 
+    const matchSpecialTasks = Object.entries(matchOnlyTasks)
+      .filter(([, inst]) => Boolean(inst))
+      .map(([playerId, instruction]) => ({ playerId, instruction }));
+
     const initialSim = createLiveMatchSim({
       match,
       sportType: meta.sportType,
@@ -221,7 +246,12 @@ export function DtMatchdayView({
           ? {
               ...homeClub,
               primaryColor: resolvedKits.homeColor,
-              tactics: { ...homeClub.tactics, mentality: matchOnlyMentality },
+              tactics: {
+                ...homeClub.tactics,
+                formation: matchOnlyFormation,
+                mentality: matchOnlyMentality,
+                specialTasks: matchSpecialTasks,
+              },
             }
           : { ...homeClub, primaryColor: resolvedKits.homeColor },
       awayClub:
@@ -229,7 +259,12 @@ export function DtMatchdayView({
           ? {
               ...awayClub,
               primaryColor: resolvedKits.awayColor,
-              tactics: { ...awayClub.tactics, mentality: matchOnlyMentality },
+              tactics: {
+                ...awayClub.tactics,
+                formation: matchOnlyFormation,
+                mentality: matchOnlyMentality,
+                specialTasks: matchSpecialTasks,
+              },
             }
           : { ...awayClub, primaryColor: resolvedKits.awayColor },
       homeStarters,
@@ -341,7 +376,53 @@ export function DtMatchdayView({
     }
     if (sim) {
       setSim((prev) =>
-        prev ? applyLiveSubstitution(prev, userSide, outPlayerId, inPlayer) : prev
+        prev
+          ? applyLiveSubstitution(
+              prev,
+              userSide,
+              outPlayerId,
+              inPlayer,
+              matchOnlyTasks[inPlayer.id]
+            )
+          : prev
+      );
+    }
+  };
+
+  const handleInMatchSwapStarters = (playerAId: string, playerBId: string) => {
+    if (stage === 'pre') {
+      setMatchOnlyStarters((prev) => {
+        const next = [...prev];
+        const idxA = next.findIndex((p) => p.id === playerAId);
+        const idxB = next.findIndex((p) => p.id === playerBId);
+        if (idxA >= 0 && idxB >= 0) {
+          [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
+        }
+        return next;
+      });
+      return;
+    }
+    if (sim) {
+      setSim((prev) =>
+        prev ? applyLivePositionSwap(prev, userSide, playerAId, playerBId) : prev
+      );
+    }
+  };
+
+  const handleInMatchFormationChange = (nextFormation: string) => {
+    setMatchOnlyFormation(nextFormation);
+    if (stage === 'live' && sim) {
+      setSim((prev) =>
+        prev ? applyLiveFormationChange(prev, userSide, nextFormation) : prev
+      );
+    }
+  };
+
+  const handleInMatchInstructionChange = (playerId: string, instructionId: string) => {
+    setMatchOnlyTasks((prev) => ({ ...prev, [playerId]: instructionId }));
+    if (stage === 'live' && sim) {
+      setSim((prev) =>
+        prev ? applyLiveInstructionChange(prev, userSide, playerId, instructionId) : prev
       );
     }
   };
@@ -842,12 +923,19 @@ export function DtMatchdayView({
         <AnimatePresence>
           {showTacticModal && (
             <MatchTacticModal
-              title="Ajuste táctico previo (solo para este partido)"
+              title="Pizarra táctica previa (solo para este partido)"
+              sportType={meta.sportType}
+              primaryColor={userSide === 'home' ? resolvedKits.homeColor : resolvedKits.awayColor}
+              formation={matchOnlyFormation}
               starters={matchOnlyStarters}
               fullSquad={userFullSquad}
               mentality={matchOnlyMentality}
+              instructionsByPlayer={matchOnlyTasks}
+              onChangeFormation={handleInMatchFormationChange}
               onChangeMentality={setMatchOnlyMentality}
-              onSwap={handleInMatchSub}
+              onChangeInstruction={handleInMatchInstructionChange}
+              onSwapStarters={handleInMatchSwapStarters}
+              onSub={handleInMatchSub}
               onClose={() => setShowTacticModal(false)}
             />
           )}
@@ -1062,11 +1150,18 @@ export function DtMatchdayView({
 
   const homeEntities = sim.entities.filter((e) => e.side === 'home');
   const awayEntities = sim.entities.filter((e) => e.side === 'away');
-  const currentStartersForModal = userFullSquad.filter((p) =>
-    (userSide === 'home' ? homeEntities : awayEntities).some(
-      (e) => e.playerId === p.id
-    )
+  const userLiveEntities = [...(userSide === 'home' ? homeEntities : awayEntities)].sort(
+    (a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0)
   );
+  const currentStartersForModal = userLiveEntities
+    .map((e) => userFullSquad.find((p) => p.id === e.playerId))
+    .filter((p): p is DtPlayer => Boolean(p));
+  const liveFitnessByPlayer: Record<string, number> = {};
+  const liveInstructionsByPlayer: Record<string, string> = { ...matchOnlyTasks };
+  for (const e of userLiveEntities) {
+    liveFitnessByPlayer[e.playerId] = Math.round(e.fitness);
+    if (e.instructionId) liveInstructionsByPlayer[e.playerId] = e.instructionId;
+  }
 
   const remainingSec = Math.max(
     0,
@@ -1570,16 +1665,24 @@ export function DtMatchdayView({
         </div>
       </div>
 
-      {/* Live In-Match Tactical Adjustment Modal */}
+      {/* Live In-Match Interactive 2D Pitch Tactical Adjustment Modal */}
       <AnimatePresence>
         {showTacticModal && (
           <MatchTacticModal
-            title="Ajuste táctico en vivo (no modifica tu táctica guardada)"
+            title="Pizarra táctica en vivo (no modifica tu táctica guardada)"
+            sportType={meta.sportType}
+            primaryColor={userSide === 'home' ? resolvedKits.homeColor : resolvedKits.awayColor}
+            formation={matchOnlyFormation}
             starters={currentStartersForModal}
             fullSquad={userFullSquad}
             mentality={matchOnlyMentality}
+            liveFitnessByPlayer={liveFitnessByPlayer}
+            instructionsByPlayer={liveInstructionsByPlayer}
+            onChangeFormation={handleInMatchFormationChange}
             onChangeMentality={setMatchOnlyMentality}
-            onSwap={handleInMatchSub}
+            onChangeInstruction={handleInMatchInstructionChange}
+            onSwapStarters={handleInMatchSwapStarters}
+            onSub={handleInMatchSub}
             onClose={() => setShowTacticModal(false)}
           />
         )}
@@ -1590,112 +1693,397 @@ export function DtMatchdayView({
 
 interface MatchTacticModalProps {
   title: string;
+  sportType: DtClub['disciplineGroup'] extends never ? never : import('../../types/tournament').SportType;
+  primaryColor: string;
+  formation: string;
   starters: DtPlayer[];
   fullSquad: DtPlayer[];
   mentality: DtClub['tactics']['mentality'];
+  liveFitnessByPlayer?: Record<string, number>;
+  instructionsByPlayer: Record<string, string>;
+  onChangeFormation: (formation: string) => void;
   onChangeMentality: (m: DtClub['tactics']['mentality']) => void;
-  onSwap: (outId: string, inPlayer: DtPlayer) => void;
+  onChangeInstruction: (playerId: string, instructionId: string) => void;
+  onSwapStarters: (playerAId: string, playerBId: string) => void;
+  onSub: (outId: string, inPlayer: DtPlayer) => void;
   onClose: () => void;
 }
 
 function MatchTacticModal({
   title,
+  sportType,
+  primaryColor,
+  formation,
   starters,
   fullSquad,
   mentality,
+  liveFitnessByPlayer,
+  instructionsByPlayer,
+  onChangeFormation,
   onChangeMentality,
-  onSwap,
+  onChangeInstruction,
+  onSwapStarters,
+  onSub,
   onClose,
 }: MatchTacticModalProps) {
-  const [selectedOutId, setSelectedOutId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const starterIds = new Set(starters.map((s) => s.id));
   const bench = fullSquad.filter(
     (p) => !starterIds.has(p.id) && p.injuredDaysRemaining === 0
   );
 
+  const formations = getSportFormations(sportType);
+  const pitchCoords = getTacticalPitchLayout(sportType, formation, starters.length);
+  const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? [];
+
+  const getInstruction = (p: DtPlayer, idx: number) => {
+    const raw =
+      instructionsByPlayer[p.id] ||
+      getDefaultInstructionForPosition(sportType, p.position, idx);
+    return resolvePlayerInstruction(sportType, raw, p.position);
+  };
+
+  const selectedStarterIdx = selectedId
+    ? starters.findIndex((s) => s.id === selectedId)
+    : -1;
+  const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
+  const selectedBench = selectedId ? bench.find((b) => b.id === selectedId) ?? null : null;
+
+  const handleClickStarter = (starterId: string) => {
+    if (!selectedId) {
+      setSelectedId(starterId);
+      return;
+    }
+    if (selectedId === starterId) {
+      setSelectedId(null);
+      return;
+    }
+    if (starterIds.has(selectedId)) {
+      onSwapStarters(selectedId, starterId);
+      setSelectedId(null);
+      return;
+    }
+    const benchPlayer = bench.find((b) => b.id === selectedId);
+    if (benchPlayer) {
+      onSub(starterId, benchPlayer);
+      setSelectedId(null);
+    }
+  };
+
+  const handleClickBench = (benchPlayer: DtPlayer) => {
+    if (selectedStarter) {
+      onSub(selectedStarter.id, benchPlayer);
+      setSelectedId(null);
+      return;
+    }
+    setSelectedId((prev) => (prev === benchPlayer.id ? null : benchPlayer.id));
+  };
+
+  const pitchBg =
+    sportType === 'futbol7'
+      ? '#0f3f2a'
+      : sportType === 'voleibol'
+        ? '#1a2b44'
+        : '#3d2817';
+
+  const inkOnPrimary = getContrastTextColor(primaryColor);
+
   return (
-    <ModalBackdrop onClose={onClose} className="z-50 p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl">
-        <div className="px-5 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
-          <h3 className="text-sm font-medium text-white">{title}</h3>
+    <ModalBackdrop onClose={onClose} className="z-50 p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-5xl rounded-2xl bg-[#0c0c10] border border-white/[0.14] overflow-hidden shadow-2xl my-auto">
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#a5b0ff]">
+              Dirección Técnica en Vivo · NOT F.C
+            </p>
+            <h3 className="text-sm font-semibold text-white truncate">{title}</h3>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-zinc-400 hover:text-white p-1 cursor-pointer"
+            aria-label="Cerrar pizarra táctica"
+            className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onChangeMentality(m)}
-                className={`flex-1 min-h-[38px] rounded-full text-xs font-medium border cursor-pointer transition-colors ${
-                  mentality === m
-                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+        <div className="p-4 sm:p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+          {/* Top Bar: Formation + Mentality + Interaction Hint */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#111117] border border-white/[0.08] p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                  Formación
+                </label>
+                <select
+                  value={formation}
+                  onChange={(e) => onChangeFormation(e.target.value)}
+                  className="min-h-[38px] rounded-lg bg-[#09090d] border border-white/[0.12] px-3 text-xs font-semibold text-white"
+                >
+                  {formations.map((f) => (
+                    <option key={f} value={f} className="bg-[#09090d]">
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-zinc-400">1. Elige quién sale</p>
-              <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                {starters.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setSelectedOutId(p.id)}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs border flex items-center justify-between cursor-pointer ${
-                      selectedOutId === p.id
-                        ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                        : 'bg-[#111117] border-white/[0.06] text-zinc-200'
-                    }`}
-                  >
-                    <span className="truncate">
-                      #{p.dorsal} {p.name}
-                    </span>
-                    <span className="font-mono text-zinc-400 tabular-nums">{p.ovr}</span>
-                  </button>
-                ))}
+              <div>
+                <span className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                  Mentalidad
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onChangeMentality(m)}
+                      className={`min-h-[38px] px-3 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                        mentality === m
+                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                          : 'bg-[#09090d] border-white/[0.08] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-zinc-400">2. Elige quién entra</p>
-              <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                {bench.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-4">Sin suplentes disponibles.</p>
-                ) : (
-                  bench.map((p) => (
+            <div className="text-[11px] text-zinc-300 flex items-center gap-2">
+              <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+              <span>
+                {selectedStarter
+                  ? `Seleccionado #${selectedStarter.dorsal} (${selectedStarter.position}): toca otro titular para permutar, un suplente para sustituir, o edita su rol abajo.`
+                  : selectedBench
+                    ? `Suplente #${selectedBench.dorsal} listo: toca un titular en la cancha para realizar el cambio.`
+                    : 'Toca un jugador en la cancha para ver su rol, permutar zona o hacer un cambio.'}
+              </span>
+            </div>
+          </div>
+
+          {/* Main 2D Pitch + Right Sidebar (Instruction Editor + Bench) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* LEFT: Interactive 2D Pitch */}
+            <div className="lg:col-span-7">
+              <div
+                className="relative w-full aspect-[4/4.6] sm:aspect-[5/4] rounded-xl overflow-hidden border border-white/[0.14]"
+                style={{ backgroundColor: pitchBg }}
+              >
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full opacity-35 pointer-events-none"
+                >
+                  <rect x="4" y="4" width="92" height="92" fill="none" stroke="#ffffff" strokeWidth="0.7" />
+                  <line x1="4" y1="50" x2="96" y2="50" stroke="#ffffff" strokeWidth="0.6" />
+                  {sportType === 'futbol7' && (
+                    <>
+                      <circle cx="50" cy="50" r="10" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                      <rect x="26" y="4" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                      <rect x="26" y="82" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                    </>
+                  )}
+                  {(sportType === 'basquetbol' || sportType === 'basquetbol3x3') && (
+                    <>
+                      <circle cx="50" cy="50" r="9" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                      <rect x="34" y="4" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                      <rect x="34" y="78" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                    </>
+                  )}
+                  {sportType === 'voleibol' && (
+                    <>
+                      <line x1="4" y1="34" x2="96" y2="34" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
+                      <line x1="4" y1="66" x2="96" y2="66" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
+                    </>
+                  )}
+                </svg>
+
+                {/* Direction indicator */}
+                <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-black/55 text-[9px] font-bold uppercase tracking-widest text-white/80 pointer-events-none">
+                  Ataque ↑
+                </span>
+
+                {starters.map((p, idx) => {
+                  const coord = pitchCoords[idx] ?? { x: 50, y: 50, label: p.position };
+                  const isSelected = selectedId === p.id;
+                  const fit = liveFitnessByPlayer?.[p.id] ?? p.fitness;
+                  const inst = getInstruction(p, idx);
+                  const fitColor =
+                    fit >= 65 ? 'bg-emerald-400' : fit >= 45 ? 'bg-amber-400' : 'bg-rose-400';
+
+                  return (
                     <button
                       key={p.id}
                       type="button"
-                      disabled={!selectedOutId}
-                      onClick={() => {
-                        if (!selectedOutId) return;
-                        onSwap(selectedOutId, p);
-                        setSelectedOutId(null);
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs border bg-[#111117] border-white/[0.06] hover:border-emerald-400/50 disabled:opacity-40 text-zinc-200 flex items-center justify-between cursor-pointer"
+                      onClick={() => handleClickStarter(p.id)}
+                      style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-pointer"
                     >
-                      <span className="truncate">
-                        #{p.dorsal} {p.name} ({p.position})
+                      <div className="relative">
+                        <div
+                          style={{
+                            backgroundColor: isSelected ? '#ffffff' : primaryColor,
+                            color: isSelected ? '#050507' : inkOnPrimary,
+                          }}
+                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-lg transition-transform ${
+                            isSelected
+                              ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
+                              : 'border-white/85 group-hover:scale-105'
+                          }`}
+                        >
+                          <span className="text-xs font-mono font-bold leading-none tabular-nums">
+                            {p.dorsal}
+                          </span>
+                          <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5 tabular-nums">
+                            {p.ovr}
+                          </span>
+                        </div>
+                        <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded bg-black/90 border border-white/25 text-[8px] font-black text-amber-300 uppercase leading-none">
+                          {p.position}
+                        </span>
+                      </div>
+
+                      {/* Name + Slot */}
+                      <span className="px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-semibold text-white max-w-[106px] truncate leading-tight">
+                        {p.name.split(' ')[0]} · {coord.label ?? p.position}
                       </span>
-                      <span className="font-mono text-emerald-400 tabular-nums">
-                        {p.ovr}
+
+                      {/* Live Fitness Bar */}
+                      <div className="w-12 h-1 rounded-full bg-black/70 overflow-hidden">
+                        <div className={`h-full ${fitColor}`} style={{ width: `${Math.max(10, Math.min(100, fit))}%` }} />
+                      </div>
+
+                      {/* Instruction Badge */}
+                      <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[8px] font-bold text-[#e2e6ff] max-w-[104px] truncate leading-tight">
+                        {inst.shortLabel}
                       </span>
                     </button>
-                  ))
-                )}
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* RIGHT: Selected Starter Instruction Picker + Bench */}
+            <div className="lg:col-span-5 space-y-3.5">
+              {/* Inline Custom Instruction Panel for Selected Starter */}
+              {selectedStarter ? (
+                <div className="rounded-xl bg-[#121426] border border-[#707ef9]/50 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        #{selectedStarter.dorsal} {selectedStarter.name}
+                      </p>
+                      <p className="text-[11px] text-zinc-300 tabular-nums">
+                        Posición: <strong className="text-amber-300">{selectedStarter.position}</strong> · OVR {selectedStarter.ovr} · Físico {liveFitnessByPlayer?.[selectedStarter.id] ?? selectedStarter.fitness}%
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(null)}
+                      className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5 cursor-pointer"
+                    >
+                      Quitar sel.
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#a5b0ff] mb-1">
+                      Instrucción individual en cancha
+                    </label>
+                    <select
+                      value={getInstruction(selectedStarter, selectedStarterIdx).id}
+                      onChange={(e) =>
+                        onChangeInstruction(selectedStarter.id, e.target.value)
+                      }
+                      className="w-full min-h-[38px] rounded-lg bg-[#09090d] border border-white/[0.15] px-3 text-xs text-white"
+                    >
+                      <optgroup label={`Recomendadas (${selectedStarter.position})`} className="bg-[#09090d]">
+                        {getSuggestedInstructionsForPosition(sportType, selectedStarter.position).map((opt) => (
+                          <option key={opt.id} value={opt.id} className="bg-[#09090d]">
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Otras instrucciones" className="bg-[#09090d]">
+                        {allSportInstructions
+                          .filter(
+                            (opt) =>
+                              !getSuggestedInstructionsForPosition(
+                                sportType,
+                                selectedStarter.position
+                              ).some((s) => s.id === opt.id)
+                          )
+                          .map((opt) => (
+                            <option key={opt.id} value={opt.id} className="bg-[#09090d]">
+                              {opt.label}
+                            </option>
+                          ))}
+                      </optgroup>
+                    </select>
+                    <p className="text-[11px] text-zinc-400 mt-1.5 leading-snug">
+                      {getInstruction(selectedStarter, selectedStarterIdx).description}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 text-xs text-zinc-400">
+                  Toca cualquier jugador en la cancha para cambiar su instrucción táctica, permutar su posición con un compañero o reemplazarlo por un suplente.
+                </div>
+              )}
+
+              {/* Bench Panel */}
+              <div className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
+                  <p className="text-xs font-semibold text-white">Banca de Suplentes</p>
+                  <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                    {bench.length} disp.
+                  </span>
+                </div>
+                <div className="divide-y divide-white/[0.06] max-h-[280px] overflow-y-auto">
+                  {bench.length === 0 ? (
+                    <p className="text-xs text-zinc-500 p-4">Sin suplentes disponibles.</p>
+                  ) : (
+                    bench.map((p) => {
+                      const isSel = selectedId === p.id;
+                      const readyToSub = Boolean(selectedStarter);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleClickBench(p)}
+                          className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-[#707ef9]/25 text-white'
+                              : readyToSub
+                                ? 'hover:bg-emerald-500/15 text-zinc-100'
+                                : 'hover:bg-white/[0.04] text-zinc-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-black text-amber-300 uppercase shrink-0">
+                              {p.position}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-medium text-white truncate">
+                                #{p.dorsal} {p.name}
+                              </p>
+                              <p className="text-[10px] text-zinc-400 tabular-nums">
+                                Físico {p.fitness}%{readyToSub ? ' · Toca para ingresar' : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
+                            {p.ovr}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1704,9 +2092,9 @@ function MatchTacticModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+              className="min-h-[42px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-bold cursor-pointer"
             >
-              Reanudar partido
+              Aplicar y reanudar partido
             </button>
           </div>
         </div>

@@ -55,6 +55,10 @@ import {
   toPublicTotyRevealConfig,
   type TotyRevealDisciplineLineup,
 } from '../src/domain/totyRevealEngine.ts';
+import {
+  normalizeHomeBlocksConfig,
+  validateHomeBlocksConfigOnSave,
+} from '../src/domain/homeBlocksEngine.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -372,6 +376,7 @@ export function createTursoRouter({
         ...rawSettings,
         votingSections: normalizeVotingSections(rawSettings.votingSections),
         totyRevealConfig: toPublicTotyRevealConfig(rawSettings.totyRevealConfig),
+        homeBlocks: normalizeHomeBlocksConfig(rawSettings.homeBlocks),
       };
 
       const configs: Partial<Record<DisciplineId, DisciplineFormatConfig>> = {};
@@ -1994,6 +1999,14 @@ export function createTursoRouter({
         }
         merged.totyRevealConfig = resolvedReveal.config;
       }
+      if ('homeBlocks' in incomingBody) {
+        const checkedBlocks = validateHomeBlocksConfigOnSave(incomingBody.homeBlocks);
+        if (!checkedBlocks.ok) {
+          res.status(400).json({ error: checkedBlocks.error });
+          return;
+        }
+        merged.homeBlocks = checkedBlocks.config;
+      }
       const now = new Date().toISOString();
 
       await client.execute({
@@ -2008,6 +2021,11 @@ export function createTursoRouter({
               totyRevealConfig: toPublicTotyRevealConfig(
                 merged.totyRevealConfig as Partial<TournamentState['totyRevealConfig']>
               ),
+            }
+          : {}),
+        ...(merged.homeBlocks
+          ? {
+              homeBlocks: normalizeHomeBlocksConfig(merged.homeBlocks),
             }
           : {}),
       });

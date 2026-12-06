@@ -408,6 +408,13 @@ export function buildSeasonCalendarEvents(
       detail: 'Campeonato Nacional Universitario con los mejores planteles del país.',
     },
     {
+      id: `ev-toty-gala-${seasonYear}`,
+      dateISO: `${seasonYear}-11-23`,
+      title: `Gala de los TOTY ${seasonYear}`,
+      type: 'TOTY_GALA',
+      detail: `Ceremonia oficial NOT F.C: revelación del Equipo del Año, MVP, Goleador, Mejor Defensa y Mejor DT ${seasonYear}.`,
+    },
+    {
       id: `ev-season-end-${seasonYear}`,
       dateISO: `${seasonYear}-11-26`,
       title: 'Cierre de Temporada y Evaluación Directiva',
@@ -831,7 +838,7 @@ export function createNewCareerState(params: {
       fanClubName: userClub.fanClubName,
       fanChant: userClub.fanChant ?? `¡Vamos ${userClub.sigla}, deja el alma en la cancha!`,
       stadiumName: userClub.stadiumName ?? 'Complejo Deportivo UFRO',
-      periodDurationSeconds: meta.defaultPeriodSeconds,
+      periodDurationSeconds: meta.defaultPeriodSeconds ?? 30,
       soundEnabled: true,
       defaultSimSpeed: 1,
     },
@@ -846,6 +853,8 @@ export function createNewCareerState(params: {
       totalRaised: 0,
     },
     awardsHistory: [],
+    totyGalaPendingYear: null,
+    totyGalaCompletedYears: [],
   };
 
   return {
@@ -1319,23 +1328,91 @@ export function applyMatchResultToState(
   };
 
   const entityMap = new Map(simResult.entities.map((e) => [e.playerId, e]));
+  const isF7 = simResult.sportType === 'futbol7';
+  const homeDiff = simResult.homeScore - simResult.awayScore;
+  const awayDiff = simResult.awayScore - simResult.homeScore;
+
+  // Deterministic bench rotation appearances (1-2 healthy subs per club) so full squads log realistic season stats
+  const matchHash = Array.from(match.id).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const subMinuteBonus = new Map<string, { minutes: number; rating: number; assist: number }>();
+  for (const [club, diff, sideSeed] of [
+    [homeClub, homeDiff, 1] as const,
+    [awayClub, awayDiff, 2] as const,
+  ]) {
+    const healthyBench = state.players
+      .filter(
+        (p) =>
+          p.teamId === club.id &&
+          !entityMap.has(p.id) &&
+          p.injuredDaysRemaining === 0 &&
+          p.fitness >= 55
+      )
+      .sort((a, b) => b.ovr - a.ovr);
+    const subsCount = Math.min(healthyBench.length, isF7 ? 2 : 1);
+    for (let s = 0; s < subsCount; s += 1) {
+      const sub = healthyBench[(matchHash + s + sideSeed) % healthyBench.length];
+      if (!sub || subMinuteBonus.has(sub.id)) continue;
+      const teamBonus = diff > 0 ? 0.35 : diff < 0 ? -0.25 : 0.05;
+      const ovrLift = (sub.ovr - 62) * 0.025;
+      const subRating = Number(
+        Math.max(5.6, Math.min(8.2, 6.3 + teamBonus + ovrLift)).toFixed(2)
+      );
+      subMinuteBonus.set(sub.id, {
+        minutes: 14,
+        rating: subRating,
+        assist: diff > 1 && s === 0 && ((matchHash + sub.ovr) % 5 === 0) ? 1 : 0,
+      });
+    }
+  }
+
   const nextPlayers = state.players.map((p) => {
     const ent = entityMap.get(p.id);
-    if (!ent) return p;
-    const conceded = ent.side === 'home' ? simResult.awayScore : simResult.homeScore;
-    return {
-      ...p,
-      fitness: Math.max(40, Math.round(ent.fitness)),
-      stats: {
-        pj: p.stats.pj + 1,
-        goalsOrPoints: p.stats.goalsOrPoints + ent.goalsOrPoints,
-        assistsOrRebounds: p.stats.assistsOrRebounds + ent.assistsOrRebounds,
-        blocksOrAces: p.stats.blocksOrAces + ent.blocksOrAces,
-        cleanSheets: p.stats.cleanSheets + (conceded === 0 ? 1 : 0),
-        ratingSum: Number((p.stats.ratingSum + ent.rating).toFixed(2)),
-        minutesPlayed: p.stats.minutesPlayed + 40,
-      },
-    };
+    if (ent) {
+      const conceded = ent.side === 'home' ? simResult.awayScore : simResult.homeScore;
+      const teamDiff = ent.side === 'home' ? homeDiff : awayDiff;
+      const posUpper = p.position.toUpperCase();
+      const eligibleCleanSheet = isF7 ? posUpper === 'POR' || posUpper === 'DEF' : true;
+      // Correlate match rating gently with club dominance & result
+      const correlatedRating = Number(
+        Math.max(
+          4.8,
+          Math.min(
+            9.9,
+            ent.rating + (teamDiff > 0 ? 0.18 : teamDiff < 0 ? -0.15 : 0)
+          )
+        ).toFixed(2)
+      );
+      return {
+        ...p,
+        fitness: Math.max(40, Math.round(ent.fitness)),
+        stats: {
+          pj: p.stats.pj + 1,
+          goalsOrPoints: p.stats.goalsOrPoints + ent.goalsOrPoints,
+          assistsOrRebounds: p.stats.assistsOrRebounds + ent.assistsOrRebounds,
+          blocksOrAces: p.stats.blocksOrAces + ent.blocksOrAces,
+          cleanSheets: p.stats.cleanSheets + (conceded === 0 && eligibleCleanSheet ? 1 : 0),
+          ratingSum: Number((p.stats.ratingSum + correlatedRating).toFixed(2)),
+          minutesPlayed: p.stats.minutesPlayed + 40,
+        },
+      };
+    }
+
+    const subInfo = subMinuteBonus.get(p.id);
+    if (subInfo) {
+      return {
+        ...p,
+        fitness: Math.max(48, Math.round(p.fitness - 5)),
+        stats: {
+          ...p.stats,
+          pj: p.stats.pj + 1,
+          assistsOrRebounds: p.stats.assistsOrRebounds + subInfo.assist,
+          ratingSum: Number((p.stats.ratingSum + subInfo.rating).toFixed(2)),
+          minutesPlayed: p.stats.minutesPlayed + subInfo.minutes,
+        },
+      };
+    }
+
+    return p;
   });
 
   const nextMatches = state.matches.map((m) => (m.id === matchId ? updatedMatch : m));
@@ -1433,7 +1510,7 @@ export function applyMatchResultToState(
               id: `m-b-${match.id}`,
               sender: 'THEM',
               dateISO: state.currentDateISO,
-              text: `Profe, hoy no nos gustó nada el resultado. La galería se rompió la garganta igual, pero para el próximo partido exigimos actitud y que ${fanFav?.name ?? 'nuestras figuras'} lideren desde el arranque.`,
+              text: `Profe, desde ${userClub.fanClubName} hoy no nos gustó nada el resultado en ${userClub.stadiumName}. La galería se rompió la garganta igual, pero para el próximo partido exigimos actitud y que ${fanFav?.name ?? 'nuestras figuras'} lideren desde el arranque.`,
             },
           ],
           replyOptions: [
@@ -1922,11 +1999,12 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
         dorsal,
         salary: tr.salary,
         role: tr.role,
-        contractYearsLeft: 2,
+        contractYearsLeft: tr.contractYears ?? 2,
+        releaseClause: tr.releaseClause ?? p.releaseClause,
         isExternal: targetClub ? p.career !== targetClub.carrera : p.isExternal,
         transferListed: false,
         wantToLeave: false,
-        morale: 84,
+        morale: 86,
       };
     });
 
@@ -1956,13 +2034,16 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
       return c;
     });
 
+    const fanBanner = targetClub?.fanClubName
+      ? ` ${targetClub.fanClubName} ya celebra su llegada en redes.`
+      : '';
     nextNews.unshift({
       id: `news-tr-${tr.id}`,
       type: 'INSTAGRAM',
       handle: '@notintercarreras',
       authorLabel: 'Mercado de Pases UFRO',
       title: `¡OFICIAL! ${tr.playerName} ya entrena en ${tr.toClubName}`,
-      body: `Con la apertura de la ventana de traspasos, ${tr.playerName} se suma oficialmente al plantel de ${tr.toClubName} proveniente de ${tr.fromClubName}.`,
+      body: `Con la apertura de la ventana de traspasos, ${tr.playerName} se suma oficialmente al plantel de ${tr.toClubName} por ${tr.contractYears ?? 2} temporada(s) con rol de ${tr.role}, proveniente de ${tr.fromClubName}.${fanBanner}`,
       dateISO: state.currentDateISO,
       likes: 164,
       commentsCount: 27,
@@ -1973,6 +2054,15 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
         clubColor: targetClub?.primaryColor ?? '#707ef9',
         statHighlight: `NUEVO REFUERZO · ${tr.toClubName.toUpperCase()}`,
       },
+      comments: targetClub?.fanClubName
+        ? [
+            {
+              handle: `@${targetClub.fanClubName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20) || targetClub.sigla.toLowerCase()}`,
+              text: `¡Bienvenido ${tr.playerName}! ${targetClub.fanClubName} te recibe con todo en ${targetClub.stadiumName ?? 'la UFRO'} 🔥`,
+              likes: 41,
+            },
+          ]
+        : undefined,
     });
 
     if (tr.toClubId === state.userClubId) {
@@ -2430,6 +2520,81 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
     }
   }
 
+  // 8.5. Annual TOTY Gala Day (Nov 23) — simulate reveal from full season individual stats
+  const galaCompletedYears = nextState.totyGalaCompletedYears ?? [];
+  if (
+    nextDateISO >= `${nextState.seasonYear}-11-23` &&
+    !galaCompletedYears.includes(nextState.seasonYear)
+  ) {
+    // Finish any unplayed AI matches prior to Gala so standings & player stats are complete
+    const preGalaUnplayed = nextState.matches.filter(
+      (m) => !m.played && (!m.isUserMatch || autoSimUserMatch) && m.dateISO <= `${nextState.seasonYear}-11-23`
+    );
+    for (const m of preGalaUnplayed) {
+      const homeClub = nextState.clubs.find((c) => c.id === m.homeClubId);
+      const awayClub = nextState.clubs.find((c) => c.id === m.awayClubId);
+      if (!homeClub || !awayClub) continue;
+      const sim = quickSimMatch({
+        match: m,
+        sportType: meta.sportType,
+        homeClub,
+        awayClub,
+        homeStarters: getClubStarters(homeClub, nextState.players, meta.startersCount),
+        awayStarters: getClubStarters(awayClub, nextState.players, meta.startersCount),
+        allowDraw: m.competition === 'LIGA' || m.competition === 'LIGUILLA',
+      });
+      nextState = applyMatchResultToState(nextState, m.id, sim);
+    }
+
+    const galaAwards = computeSeasonAwards(nextState);
+    const prevAwards = nextState.awardsHistory ?? [];
+    const mergedAwards = prevAwards.some((a) => a.seasonYear === galaAwards.seasonYear)
+      ? prevAwards.map((a) => (a.seasonYear === galaAwards.seasonYear ? galaAwards : a))
+      : [...prevAwards, galaAwards];
+
+    const uClub = nextState.clubs.find((c) => c.id === nextState.userClubId);
+    const userTotyCount = galaAwards.toty.filter((t) => t.isUserClub).length;
+    const fanTag = uClub?.fanClubName ?? 'La hinchada';
+    const galaNews: DtNewsPost = {
+      id: `news-toty-gala-${nextState.seasonYear}`,
+      type: 'INSTAGRAM',
+      handle: '@notintercarreras',
+      authorLabel: 'Gala Oficial TOTY · NOT F.C',
+      title: `¡Noche de Gala! Se revela el Equipo del Año TOTY ${nextState.seasonYear}`,
+      body: `${galaAwards.mvp ? `MVP ${nextState.seasonYear}: ${galaAwards.mvp.playerName} (${galaAwards.mvp.clubSigla}). ` : ''}${galaAwards.topScorer ? `Máximo anotador: ${galaAwards.topScorer.playerName} (${galaAwards.topScorer.goalsOrPoints}). ` : ''}${uClub ? `${uClub.nombre} aporta ${userTotyCount} figura(s) al 7 ideal ante la ovación de ${fanTag}.` : ''}`,
+      dateISO: nextDateISO,
+      likes: 518,
+      commentsCount: 94,
+      tag: 'GALA TOTY',
+      visualMeta: {
+        clubSigla: uClub?.sigla,
+        clubEscudo: uClub?.escudo,
+        clubColor: uClub?.primaryColor ?? '#f59e0b',
+        statHighlight: `TOTY ${nextState.seasonYear} · ${userTotyCount} DE ${uClub?.sigla ?? 'TU CLUB'}`,
+      },
+      comments: uClub
+        ? [
+            {
+              handle: `@${uClub.fanClubName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20) || uClub.sigla.toLowerCase()}`,
+              text:
+                userTotyCount > 0
+                  ? `¡ORGULLO TOTAL! ${userTotyCount} crack(s) en el TOTY ${nextState.seasonYear}. ${uClub.fanClubName} presente en la gala 🏆`
+                  : `El próximo año metemos plantel completo al TOTY. ${uClub.fanClubName} sigue firme con ${uClub.sigla} 💪`,
+              likes: 64,
+            },
+          ]
+        : undefined,
+    };
+
+    nextState = {
+      ...nextState,
+      awardsHistory: mergedAwards,
+      totyGalaPendingYear: nextState.seasonYear,
+      totyGalaCompletedYears: [...galaCompletedYears, nextState.seasonYear],
+      newsFeed: [galaNews, ...nextState.newsFeed].slice(0, 42),
+    };
+  }
+
   // 9. End of season check (Nov 26)
   if (nextDateISO >= `${nextState.seasonYear}-11-26`) {
     // Ensure any unplayed non-user matches are finished so standings & brackets are 100% complete
@@ -2462,6 +2627,7 @@ export function advanceToNextEvent(state: DtCareerState): DtCareerState {
       (m) => m.isUserMatch && !m.played && m.dateISO === cur.currentDateISO
     );
     if (matchToday) return cur;
+    if (cur.totyGalaPendingYear === cur.seasonYear) return cur;
     if (cur.seasonStage === 'FIN_TEMPORADA') return cur;
 
     cur = advanceOneDay(cur, false);
@@ -2469,7 +2635,9 @@ export function advanceToNextEvent(state: DtCareerState): DtCareerState {
     const nextMatchToday = cur.matches.find(
       (m) => m.isUserMatch && !m.played && m.dateISO === cur.currentDateISO
     );
-    if (nextMatchToday || cur.seasonStage === 'FIN_TEMPORADA') return cur;
+    if (nextMatchToday || cur.totyGalaPendingYear === cur.seasonYear || cur.seasonStage === 'FIN_TEMPORADA') {
+      return cur;
+    }
     if (cur.currentDateISO === cur.transferWindowStartISO) return cur;
   }
   return cur;
@@ -2491,15 +2659,34 @@ export function registerTransferDeal(params: {
   fee: number;
   salary: number;
   role: DtPlayerRole;
+  contractYears?: number;
+  signingBonus?: number;
+  releaseClause?: number;
+  sellOnPct?: number;
 }): { state: DtCareerState; error?: string; immediate: boolean } {
-  const { state, playerId, fee, salary, role } = params;
+  const {
+    state,
+    playerId,
+    fee,
+    salary,
+    role,
+    contractYears = 2,
+    signingBonus = 0,
+    releaseClause,
+    sellOnPct = 0,
+  } = params;
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const player = state.players.find((p) => p.id === playerId);
   if (!userClub || !player) {
     return { state, error: 'Jugador o club no encontrado.', immediate: false };
   }
-  if (fee > userClub.budget) {
-    return { state, error: 'Presupuesto insuficiente para cerrar el fichaje.', immediate: false };
+  const totalUpfront = fee + signingBonus;
+  if (totalUpfront > userClub.budget) {
+    return {
+      state,
+      error: 'Presupuesto insuficiente para cubrir el traspaso y el bono de firma.',
+      immediate: false,
+    };
   }
 
   const userSquad = state.players.filter((p) => p.teamId === userClub.id);
@@ -2527,6 +2714,10 @@ export function registerTransferDeal(params: {
     fee,
     salary,
     role,
+    contractYears,
+    signingBonus,
+    releaseClause,
+    sellOnPct,
     joinsOnDateISO,
     completed: false,
   };
@@ -2534,7 +2725,7 @@ export function registerTransferDeal(params: {
   let nextState: DtCareerState = {
     ...state,
     clubs: state.clubs.map((c) => {
-      if (c.id === userClub.id) return { ...c, budget: Math.max(0, c.budget - fee) };
+      if (c.id === userClub.id) return { ...c, budget: Math.max(0, c.budget - totalUpfront) };
       if (fromClub && c.id === fromClub.id) return { ...c, budget: c.budget + fee };
       return c;
     }),
@@ -2761,8 +2952,9 @@ export function startNextSeason(
       stadiumName: userClub.stadiumName ?? state.settings.stadiumName,
     },
     seasonStage: 'SEMESTRE_1',
-    copaFacultadChampionId: undefined,
+    copaFacultadChampionId: null,
     seasonSummary: null,
+    totyGalaPendingYear: null,
   };
 
   return {

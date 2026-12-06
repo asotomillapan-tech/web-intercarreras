@@ -29,9 +29,11 @@ import {
   canVoteMatchMvp,
   shouldRevealPublicMatchData,
 } from '../domain/rbacEngine';
+import { resolveHomeBlockText } from '../domain/homeBlocksEngine';
 import type {
   AppUserProfile,
   DisciplineId,
+  HomeBlockConfig,
   Match,
   MatchPhase,
   Team,
@@ -44,6 +46,8 @@ interface HomeMatchCalendarProps {
   teams: Team[];
   temporada: string;
   currentUser: AppUserProfile | null;
+  sectionIndex?: string;
+  blockConfig?: HomeBlockConfig;
   onOpenMatchModal: (match: Match) => void;
   onOpenMatchInReferee: (matchId: string) => void;
 }
@@ -55,6 +59,8 @@ export function HomeMatchCalendar({
   teams,
   temporada,
   currentUser,
+  sectionIndex = '04',
+  blockConfig,
   onOpenMatchModal,
   onOpenMatchInReferee,
 }: HomeMatchCalendarProps) {
@@ -214,13 +220,28 @@ export function HomeMatchCalendar({
       <RevealSection>
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
           <div className="space-y-2.5">
-            <SectionKicker index="04" label={`Programación ${temporada}`} />
+            <SectionKicker
+              index={sectionIndex}
+              label={
+                resolveHomeBlockText(blockConfig?.kicker, temporada) || `Programación ${temporada}`
+              }
+            />
             <h2
               id="home-calendar-heading"
               className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white"
             >
-              Calendario de <span className="font-editorial text-[#c8ceff]">partidos</span>
+              {resolveHomeBlockText(blockConfig?.title, temporada) || 'Calendario de'}{' '}
+              {blockConfig?.titleAccent !== '' && (
+                <span className="font-editorial text-[#c8ceff]">
+                  {resolveHomeBlockText(blockConfig?.titleAccent, temporada) || 'partidos'}
+                </span>
+              )}
             </h2>
+            {resolveHomeBlockText(blockConfig?.subtitle, temporada) && (
+              <p className="text-sm text-zinc-400 max-w-2xl">
+                {resolveHomeBlockText(blockConfig?.subtitle, temporada)}
+              </p>
+            )}
           </div>
 
           <div className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] border border-white/[0.08] p-1 self-start lg:self-auto">

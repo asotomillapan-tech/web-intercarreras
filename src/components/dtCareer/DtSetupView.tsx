@@ -103,8 +103,8 @@ export function DtSetupView({
               <span>Volver a Minijuegos</span>
             </button>
             <h1 className="text-2xl sm:text-3xl font-medium tracking-[-0.03em] text-white">
-              Modo Carrera{' '}
-              <span className="font-editorial text-[#c8ceff]">Director Técnico</span>
+              NOT <span className="font-editorial text-[#c8ceff]">F.C</span>{' '}
+              <span className="text-zinc-500 font-normal text-lg sm:text-xl">· Modo Carrera</span>
             </h1>
           </div>
           <div className="flex items-center gap-3">
@@ -284,7 +284,7 @@ export function DtSetupView({
                   <span>Ranking Global Semanal</span>
                 </div>
                 <h2 className="text-xl font-medium text-white mt-1">
-                  Mejores Carreras de <span className="font-editorial text-[#c8ceff]">DT · UFRO</span>
+                  Mejores Carreras de <span className="font-editorial text-[#c8ceff]">NOT F.C</span>
                 </h2>
               </div>
               <span className="text-xs font-mono text-zinc-400 tabular-nums">

@@ -22,6 +22,7 @@ import type {
 interface AdminFeaturedManagerProps {
   state: TournamentState;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
+  embedded?: boolean;
 }
 
 const CTA_SECTION_OPTIONS: Array<{ value: HomeFeaturedCtaSection; label: string }> = [
@@ -37,6 +38,7 @@ const CTA_SECTION_OPTIONS: Array<{ value: HomeFeaturedCtaSection; label: string 
 export function AdminFeaturedManager({
   state,
   onSaveHomeFeatured,
+  embedded = false,
 }: AdminFeaturedManagerProps) {
   const initialConfig: HomeFeaturedConfig = state.homeFeatured ?? { mode: 'auto' };
 
@@ -148,18 +150,28 @@ export function AdminFeaturedManager({
     'w-full rounded-xl bg-[#050507] border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#707ef9]';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
+    <div className="space-y-5">
+      <div
+        className={`flex flex-col md:flex-row md:items-end justify-between gap-4 ${
+          embedded ? 'pb-1' : 'border-b border-white/[0.08] pb-5'
+        }`}
+      >
         <div className="space-y-1">
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#a5b0ff]">
-            Portada · Bloque Hero
+            {embedded ? 'Tarjeta destacada del Hero' : 'Portada · Bloque Hero'}
           </p>
-          <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.025em] text-white">
-            Contenido{' '}
-            <span className="font-editorial italic font-normal text-[#c8ceff]">destacado</span>
-          </h2>
+          {embedded ? (
+            <h3 className="text-lg font-medium tracking-[-0.02em] text-white">
+              Contenido destacado superior
+            </h3>
+          ) : (
+            <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.025em] text-white">
+              Contenido{' '}
+              <span className="font-editorial italic font-normal text-[#c8ceff]">destacado</span>
+            </h2>
+          )}
           <p className="text-xs text-zinc-400 max-w-2xl">
-            Define qué aparece en la tarjeta destacada superior de la página principal.
+            Define qué aparece en la tarjeta destacada derecha del bloque Hero (automático, partido fijado o anuncio libre).
           </p>
         </div>
 
@@ -167,10 +179,10 @@ export function AdminFeaturedManager({
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#707ef9] hover:bg-[#5c6bf0] text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start md:self-auto"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-[#707ef9] hover:bg-[#5c6bf0] text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start md:self-auto whitespace-nowrap"
         >
           <Star className="w-4 h-4" />
-          <span>{saving ? 'Guardando...' : 'Publicar en portada'}</span>
+          <span>{saving ? 'Guardando...' : 'Guardar tarjeta destacada'}</span>
         </button>
       </div>
 

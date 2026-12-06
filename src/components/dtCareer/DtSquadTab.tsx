@@ -39,7 +39,15 @@ interface DtSquadTabProps {
   ) => void;
   onToggleTransferList: (playerId: string) => void;
   onChangeDorsal: (playerId: string, newDorsal: number) => void;
-  onRenewContract: (playerId: string, salary: number, role: DtPlayerRole) => void;
+  onRenewContract: (
+    playerId: string,
+    payload: {
+      salary: number;
+      role: DtPlayerRole;
+      contractYears: number;
+      signingBonus: number;
+    }
+  ) => void;
   onReleasePlayer: (playerId: string) => void;
   onSignMechon: (candidateId: string) => { error?: string };
 }
@@ -102,9 +110,13 @@ export function DtSquadTab({
   // Contract renewal negotiation state
   const [offerSalary, setOfferSalary] = useState<number>(30_000);
   const [offerRole, setOfferRole] = useState<DtPlayerRole>('Titular');
+  const [offerYears, setOfferYears] = useState<number>(2);
+  const [offerBonus, setOfferBonus] = useState<number>(0);
   const [negRound, setNegRound] = useState(1);
+  const [negPatience, setNegPatience] = useState(4);
   const [negLog, setNegLog] = useState<Array<{ from: 'DT' | 'PLAYER'; text: string }>>([]);
   const [negDone, setNegDone] = useState<'none' | 'accepted' | 'rejected'>('none');
+  const [negError, setNegError] = useState<string | null>(null);
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -202,44 +214,65 @@ export function DtSquadTab({
     setDorsalInput(p.dorsal);
     setOfferSalary(Math.max(20_000, p.salary));
     setOfferRole(p.role);
+    setOfferYears(p.age <= 20 ? 3 : p.age >= 24 ? 1 : 2);
+    setOfferBonus(0);
     setNegRound(1);
+    setNegPatience(4);
     setNegDone('none');
+    setNegError(null);
     setNegLog([
       {
         from: 'PLAYER',
-        text: `Hola profe. Actualmente tengo rol de ${p.role} con salario ${formatClp(p.salary)} y ${p.contractYearsLeft} año(s) de contrato. ¿Qué me propones?`,
+        text: `Hola profe. Actualmente tengo rol de ${p.role} con salario ${formatClp(p.salary)} y ${p.contractYearsLeft} año(s) de contrato. Podemos hablar de salario, rol, duración y bono de firma.`,
       },
     ]);
   };
 
   const handleSubmitRenewalOffer = () => {
     if (!selectedPlayer || !userClub || negDone !== 'none') return;
+    if (offerBonus > userClub.budget) {
+      setNegError('El bono de firma supera el presupuesto actual del club.');
+      return;
+    }
+    setNegError(null);
     const res = evaluatePlayerContractOffer({
       player: selectedPlayer,
       fromClubDivision: userClub.divisionLevel,
       targetClub: userClub,
       offeredSalary: offerSalary,
       offeredRole: offerRole,
+      contractYears: offerYears,
+      signingBonus: offerBonus,
       round: negRound,
       isRenewal: true,
     });
+    const bonusPart = offerBonus > 0 ? ` + bono ${formatClp(offerBonus)}` : '';
     const nextLog = [
       ...negLog,
       {
         from: 'DT' as const,
-        text: `Te ofrezco renovar con rol de ${offerRole} y salario de ${formatClp(offerSalary)}.`,
+        text: `Te ofrezco renovar por ${offerYears} año(s) con rol de ${offerRole} y salario de ${formatClp(offerSalary)}${bonusPart}.`,
       },
       { from: 'PLAYER' as const, text: res.message },
     ];
     setNegLog(nextLog);
+    if (typeof res.patienceLeft === 'number') {
+      setNegPatience(res.patienceLeft);
+    }
     if (res.accepted) {
       setNegDone('accepted');
-      onRenewContract(selectedPlayer.id, offerSalary, offerRole);
+      onRenewContract(selectedPlayer.id, {
+        salary: offerSalary,
+        role: offerRole,
+        contractYears: offerYears,
+        signingBonus: offerBonus,
+      });
     } else if (res.rejectedForever) {
       setNegDone('rejected');
     } else {
       if (res.counterSalary) setOfferSalary(res.counterSalary);
       if (res.desiredRole) setOfferRole(res.desiredRole);
+      if (res.desiredYears) setOfferYears(res.desiredYears);
       setNegRound((r) => r + 1);
     }
   };
@@ -508,8 +541,13 @@ export function DtSquadTab({
                     </td>
                     <td className="py-3.5 px-2 font-mono text-[#c8ceff]">{p.position}</td>
                     <td className="py-3.5 px-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-white">{p.name}</span>
+                        {p.toty2026Tag && (
+                          <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300">
+                            {p.toty2026Tag}
+                          </span>
+                        )}
                         {p.isSeleccionadoUfro && (
                           <span className="text-[10px] font-mono text-sky-300">UFRO</span>
                         )}
@@ -947,8 +985,31 @@ export function DtSquadTab({
                 )}
 
                 {activeAction === 'renew' && (
-                  <div className="space-y-4">
-                    <div className="max-h-48 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
+                  <div className="space-y-3.5 max-h-[70vh] overflow-y-auto pr-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase text-zinc-400">
+                      <span>Negociación de contrato</span>
+                      <div className="flex items-center gap-1.5">
+                        <span>Paciencia</span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4].map((slot) => (
+                            <span
+                              key={slot}
+                              className={`w-2.5 h-1.5 rounded-full ${
+                                slot <= negPatience
+                                  ? negPatience >= 3
+                                    ? 'bg-emerald-400'
+                                    : negPatience === 2
+                                      ? 'bg-amber-400'
+                                      : 'bg-rose-400'
+                                  : 'bg-white/[0.1]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="max-h-40 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
                       {negLog.map((entry, idx) => (
                         <div
                           key={idx}
@@ -967,30 +1028,62 @@ export function DtSquadTab({
                       ))}
                     </div>
 
+                    {negError && (
+                      <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+                        {negError}
+                      </p>
+                    )}
+
                     {negDone === 'none' ? (
                       <div className="space-y-3">
-                        <div className="flex items-center justify-between rounded-xl bg-[#111117] border border-white/[0.08] px-3.5 py-2.5">
-                          <div>
-                            <p className="text-[11px] text-zinc-400">Salario ofrecido</p>
-                            <p className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
-                              {formatClp(offerSalary)}
-                            </p>
+                        <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="text-[11px] text-zinc-400">Salario semestral</p>
+                              <p className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
+                                {formatClp(offerSalary)}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={15_000}
+                                step={2_500}
+                                value={offerSalary}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isNaN(v)) setOfferSalary(Math.max(15_000, v));
+                                }}
+                                aria-label="Salario ofrecido"
+                                className="w-28 min-h-[36px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
+                                className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOfferSalary((s) => s + 5_000)}
+                                className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
-                              className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setOfferSalary((s) => s + 5_000)}
-                              className="w-9 h-9 rounded-full bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[-5_000, 5_000, 10_000, 20_000].map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setOfferSalary((s) => Math.max(15_000, s + d))}
+                                className="min-h-[28px] px-2.5 rounded-lg bg-[#08080c] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                              >
+                                {d > 0 ? `+${d / 1000}k` : `${d / 1000}k`}
+                              </button>
+                            ))}
                           </div>
                         </div>
 
@@ -1001,7 +1094,7 @@ export function DtSquadTab({
                                 key={r}
                                 type="button"
                                 onClick={() => setOfferRole(r)}
-                                className={`min-h-[38px] rounded-full text-xs border cursor-pointer ${
+                                className={`min-h-[36px] rounded-full text-xs border cursor-pointer ${
                                   offerRole === r
                                     ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
                                     : 'bg-[#111117] border-white/[0.08] text-zinc-400'
@@ -1011,6 +1104,52 @@ export function DtSquadTab({
                               </button>
                             )
                           )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-2.5 space-y-1.5">
+                            <p className="text-[10px] font-mono uppercase text-zinc-400">
+                              Años de contrato
+                            </p>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[1, 2, 3, 4].map((yr) => (
+                                <button
+                                  key={yr}
+                                  type="button"
+                                  onClick={() => setOfferYears(yr)}
+                                  className={`min-h-[32px] rounded-lg text-xs font-mono border cursor-pointer ${
+                                    offerYears === yr
+                                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                      : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                                  }`}
+                                >
+                                  {yr}a
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-2.5 space-y-1.5">
+                            <p className="text-[10px] font-mono uppercase text-zinc-400">
+                              Bono de firma
+                            </p>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[0, 10_000, 20_000, 35_000].map((b) => (
+                                <button
+                                  key={b}
+                                  type="button"
+                                  onClick={() => setOfferBonus(b)}
+                                  className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                    offerBonus === b
+                                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                      : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                                  }`}
+                                >
+                                  {b === 0 ? '$0' : `${b / 1000}k`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
 
                         <div className="flex justify-end gap-2 pt-1">
@@ -1026,7 +1165,7 @@ export function DtSquadTab({
                             onClick={handleSubmitRenewalOffer}
                             className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
                           >
-                            Enviar oferta
+                            Enviar propuesta
                           </button>
                         </div>
                       </div>

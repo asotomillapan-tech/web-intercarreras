@@ -68,7 +68,7 @@ export function DtSigningLetterView({
               className="rounded-2xl border border-white/[0.12] bg-[#0c0c10] p-1.5"
             />
             <div className="min-w-0 space-y-1">
-              <SectionKicker index="03" label="Oferta Formal · Dirección Técnica 2027" />
+              <SectionKicker index="03" label="NOT F.C · Oferta Formal 2027" />
               <h1 className="text-xl sm:text-2xl font-medium text-white truncate">
                 {club.nombre}
               </h1>

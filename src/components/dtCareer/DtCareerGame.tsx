@@ -52,9 +52,11 @@ import {
 import {
   formatClp,
   pickContrastingAwayColor,
+  type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import {
   applyPostMatchPressReply,
+  computeSeasonAwards,
   generateMechonesTrial,
   runClubFundraiser,
   signMechonCandidate,
@@ -75,6 +77,7 @@ import { DtCalendarTab } from './DtCalendarTab';
 import { DtSettingsTab } from './DtSettingsTab';
 import { DtMatchdayView } from './DtMatchdayView';
 import { DtFarewellView } from './DtFarewellView';
+import { DtTotyGalaModal } from './DtTotyGalaModal';
 
 const STORAGE_KEY = 'ufro_dt_career_save_v1';
 
@@ -125,6 +128,8 @@ function loadSavedCareer(): DtCareerState | null {
       },
       fundraisers: parsed.fundraisers ?? { lastUsedByType: {}, totalRaised: 0 },
       awardsHistory: parsed.awardsHistory ?? [],
+      totyGalaPendingYear: parsed.totyGalaPendingYear ?? null,
+      totyGalaCompletedYears: parsed.totyGalaCompletedYears ?? [],
     };
     if (!hydrated.mechonesTrial) {
       hydrated.mechonesTrial = generateMechonesTrial(hydrated);
@@ -164,6 +169,24 @@ export function DtCareerGame({
     facultad: string;
   } | null>(null);
   const [screen, setScreen] = useState<'setup' | 'team-select' | 'active'>('setup');
+  const [manualGalaYear, setManualGalaYear] = useState<number | null>(null);
+
+  const awardsContext = useMemo<DtValuationAwardsContext>(
+    () => ({
+      totyBallots: state.totyBallots,
+      mvpVotes: state.mvpVotes,
+      championshipMvpVotes: state.championshipMvpVotes,
+      positionAwardVotes: state.positionAwardVotes,
+      totyPlayerCards: state.totyPlayerCards,
+    }),
+    [
+      state.totyBallots,
+      state.mvpVotes,
+      state.championshipMvpVotes,
+      state.positionAwardVotes,
+      state.totyPlayerCards,
+    ]
+  );
 
   // Weekly global leaderboard state
   const weekKey = useMemo(() => getIsoWeekKey(new Date()), []);
@@ -355,6 +378,7 @@ export function DtCareerGame({
           allTeams={state.teams}
           allPlayers={state.players}
           allMatches={state.matches}
+          awardsContext={awardsContext}
           onBack={() => setScreen('setup')}
           onSignClub={handleSignClub}
         />
@@ -498,10 +522,13 @@ export function DtCareerGame({
                 <h1 className="text-sm sm:text-base font-medium text-white truncate">
                   {userClub?.nombre}
                 </h1>
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[#707ef9]/20 border border-[#707ef9]/40 text-[10px] font-mono tracking-[0.08em] text-[#c8ceff] shrink-0">
+                  NOT F.C
+                </span>
                 <img
                   src={LOGO_LIGHT_SVG}
                   alt="UFRO"
-                  className="hidden sm:block h-4 w-auto opacity-75 shrink-0"
+                  className="hidden md:block h-4 w-auto opacity-75 shrink-0"
                 />
               </div>
               <p className="text-[11px] text-zinc-400 truncate">
@@ -529,7 +556,7 @@ export function DtCareerGame({
 
         {/* 8-Tab Navigation Bar */}
         <nav
-          aria-label="Navegación Modo Carrera DT"
+          aria-label="Navegación NOT F.C"
           className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 border-t border-white/[0.06]"
         >
           <div className="flex items-center gap-1.5 overflow-x-auto py-2.5">
@@ -614,8 +641,10 @@ export function DtCareerGame({
                 ),
               }))
             }
-            onReply={(threadId, optionId) =>
-              updateCareer((prev) => applyChatReplyToState(prev, threadId, optionId))
+            onReply={(threadId, optionId, customCounterFee) =>
+              updateCareer((prev) =>
+                applyChatReplyToState(prev, threadId, optionId, customCounterFee)
+              )
             }
           />
         )}
@@ -644,16 +673,21 @@ export function DtCareerGame({
                 ),
               }))
             }
-            onRenewContract={(playerId, salary: number, role: DtPlayerRole) =>
+            onRenewContract={(playerId, payload) =>
               updateCareer((prev) => ({
                 ...prev,
+                clubs: prev.clubs.map((c) =>
+                  c.id === prev.userClubId
+                    ? { ...c, budget: Math.max(0, c.budget - (payload.signingBonus || 0)) }
+                    : c
+                ),
                 players: prev.players.map((p) =>
                   p.id === playerId
                     ? {
                         ...p,
-                        salary,
-                        role,
-                        contractYearsLeft: Math.min(4, p.contractYearsLeft + 2),
+                        salary: payload.salary,
+                        role: payload.role,
+                        contractYearsLeft: payload.contractYears,
                         morale: Math.min(98, p.morale + 14),
                         wantToLeave: false,
                       }
@@ -721,6 +755,10 @@ export function DtCareerGame({
                   fee: payload.fee,
                   salary: payload.salary,
                   role: payload.role,
+                  contractYears: payload.contractYears,
+                  signingBonus: payload.signingBonus,
+                  releaseClause: payload.releaseClause,
+                  sellOnPct: payload.sellOnPct,
                 });
                 out = { error: res.error, immediate: res.immediate };
                 return res.state;
@@ -785,6 +823,7 @@ export function DtCareerGame({
             onTriggerFarewell={() =>
               updateCareer((prev) => prepareFarewellMatch(prev))
             }
+            onOpenTotyGala={(yr) => setManualGalaYear(yr ?? career.seasonYear)}
             onRunFundraiser={(type) => {
               let out: { amountRaised: number; message: string; error?: string } = {
                 amountRaised: 0,
@@ -810,6 +849,7 @@ export function DtCareerGame({
             onSimulateUntilDate={(targetDateISO) =>
               updateCareer((prev) => simulateUntilDate(prev, targetDateISO))
             }
+            onOpenTotyGala={(yr) => setManualGalaYear(yr ?? career.seasonYear)}
           />
         )}
 
@@ -846,6 +886,34 @@ export function DtCareerGame({
           </motion.div>
         </AnimatePresence>
       </main>
+
+      {/* Annual Interactive TOTY Gala Reveal Modal */}
+      {(() => {
+        const galaYear = career.totyGalaPendingYear ?? manualGalaYear;
+        if (!galaYear) return null;
+        const galaAwards =
+          career.awardsHistory?.find((a) => a.seasonYear === galaYear) ??
+          (career.seasonSummary?.awards?.seasonYear === galaYear
+            ? career.seasonSummary.awards
+            : computeSeasonAwards(career));
+        return (
+          <DtTotyGalaModal
+            awards={galaAwards}
+            userClub={userClub}
+            disciplineLabel={meta.label}
+            isFootball={meta.sportType === 'futbol7'}
+            onClose={() => {
+              setManualGalaYear(null);
+              if (career.totyGalaPendingYear) {
+                updateCareer((prev) => ({
+                  ...prev,
+                  totyGalaPendingYear: null,
+                }));
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

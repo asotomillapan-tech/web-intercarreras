@@ -37,10 +37,17 @@ import {
   shouldRevealPublicMatchData,
 } from '../domain/rbacEngine';
 import { computeStandings } from '../domain/tournamentEngine';
+import {
+  formatBlockIndex,
+  normalizeHomeBlocksConfig,
+  resolveHomeBlockText,
+} from '../domain/homeBlocksEngine';
 import type { Editorial2025Photos } from '../services/googleDrive';
 import type {
   AppUserProfile,
   DisciplineId,
+  HomeBlockConfig,
+  HomeBlockCtaSection,
   Match,
   NewsArticle,
   Player,
@@ -192,82 +199,118 @@ export function HomeView({
     allPublished: publishedNews,
   } = useMemo(() => sortNewsForHomepage(state.news), [state.news]);
 
-  return (
-    <div className="bg-[#050507] text-zinc-100">
-      {/* (01) Editorial Obsidian Hero */}
-      <section className="relative overflow-hidden border-b border-white/[0.06]">
-        <div className="absolute inset-0 pointer-events-none">
-          {editorialPhotos?.heroUrl ? (
-            <img
-              src={editorialPhotos.heroUrl}
-              alt={editorialPhotos.heroCaption || 'Fotografía oficial del Campeonato Intercarreras UFRO'}
-              className="w-full h-full object-cover object-center opacity-45 scale-[1.02]"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-[#0e101d] via-[#050507] to-[#0a0b12]" />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#050507] via-[#050507]/82 to-[#050507]/38" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/55" />
-          <div
-            className="absolute -top-24 right-[10%] w-[520px] h-[520px] rounded-full opacity-[0.09] blur-[120px] pointer-events-none"
-            style={{ background: 'radial-gradient(circle, #707ef9 0%, transparent 70%)' }}
-          />
-        </div>
+  const orderedVisibleBlocks = useMemo(() => {
+    const normalized = normalizeHomeBlocksConfig(state.homeBlocks);
+    const totyAllowed =
+      isTotyRevealPublic(state.totyRevealConfig) ||
+      isVotingSectionEnabled(state.votingSections, 'toty');
+    return normalized.blocks.filter((block) => {
+      if (!block.visible) return false;
+      if (block.id === 'toty' && !totyAllowed) return false;
+      return true;
+    });
+  }, [state.homeBlocks, state.totyRevealConfig, state.votingSections]);
 
-        <div className="relative max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-22 lg:py-26">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
-            {/* Editorial Headline */}
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.52, ease: EDITORIAL_EASE }}
-              className="lg:col-span-7 flex flex-col justify-between space-y-8"
-            >
-              <div className="space-y-5">
-                <div className="inline-flex items-center gap-2.5 text-xs text-zinc-400">
-                  <img
-                    src={LOGO_COLOR_SVG}
-                    alt=""
-                    aria-hidden="true"
-                    className="h-4 w-auto shrink-0"
-                    referrerPolicy="no-referrer"
-                  />
-                  <span className="text-zinc-500">(01)</span>
-                  <span>UFRO · Temporada {state.temporada}</span>
-                </div>
+  const navigateBlockCta = (section: HomeBlockCtaSection | undefined, fallback: NavSection) => {
+    if (section === 'noticias') {
+      document.getElementById('home-news-heading')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    onNavigate(section ?? fallback);
+  };
 
-                <h1 className="text-5xl sm:text-6xl lg:text-[68px] font-medium tracking-[-0.038em] leading-[1.01] text-white text-balance max-w-2xl">
-                  Campeonato{' '}
-                  <span className="font-editorial text-[#c8ceff] font-normal">Intercarreras</span>{' '}
-                  UFRO
-                </h1>
+  const renderHomeBlock = (block: HomeBlockConfig, sectionIndex: string) => {
+    const resolvedKicker = resolveHomeBlockText(block.kicker, state.temporada);
+    const resolvedTitle = resolveHomeBlockText(block.title, state.temporada);
+    const resolvedAccent = resolveHomeBlockText(block.titleAccent, state.temporada);
+    const resolvedSuffix = resolveHomeBlockText(block.titleSuffix, state.temporada);
+    const resolvedSubtitle = resolveHomeBlockText(block.subtitle, state.temporada);
 
-                <p className="text-base text-zinc-400 max-w-lg leading-relaxed">
-                  Resultados oficiales, tablas, votación MVP y archivo fotográfico de las{' '}
-                  {DISCIPLINES.length} categorías universitarias.
-                </p>
-              </div>
+    switch (block.id) {
+      case 'hero':
+        return (
+          <section key="hero" className="relative overflow-hidden border-b border-white/[0.06]">
+            <div className="absolute inset-0 pointer-events-none">
+              {editorialPhotos?.heroUrl ? (
+                <img
+                  src={editorialPhotos.heroUrl}
+                  alt={
+                    editorialPhotos.heroCaption ||
+                    'Fotografía oficial del Campeonato Intercarreras UFRO'
+                  }
+                  className="w-full h-full object-cover object-center opacity-45 scale-[1.02]"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#0e101d] via-[#050507] to-[#0a0b12]" />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-r from-[#050507] via-[#050507]/82 to-[#050507]/38" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/55" />
+              <div className="absolute -top-24 right-[10%] w-[520px] h-[520px] rounded-full opacity-[0.09] blur-[120px] pointer-events-none bg-[radial-gradient(circle,#707ef9_0%,transparent_70%)]" />
+            </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('posiciones')}
-                  className="inline-flex items-center gap-2.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] font-medium text-sm px-6 py-3 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            <div className="relative max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-22 lg:py-26">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
+                {/* Editorial Headline */}
+                <motion.div
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.52, ease: EDITORIAL_EASE }}
+                  className="lg:col-span-7 flex flex-col justify-between space-y-8"
                 >
-                  <span>Tablas y playoffs</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('galeria')}
-                  className="inline-flex items-center gap-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.12] hover:border-white/25 text-zinc-100 text-sm font-normal px-5 py-3 transition-all cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Galería oficial</span>
-                  <ChevronRight className="w-4 h-4 text-zinc-400" />
-                </button>
-              </div>
-            </motion.div>
+                  <div className="space-y-5">
+                    <div className="inline-flex items-center gap-2.5 text-xs text-zinc-400">
+                      <img
+                        src={LOGO_COLOR_SVG}
+                        alt=""
+                        aria-hidden="true"
+                        className="h-4 w-auto shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                      <span className="text-zinc-500 tabular-nums">({sectionIndex})</span>
+                      <span>{resolvedKicker || `UFRO · Temporada ${state.temporada}`}</span>
+                    </div>
+
+                    <h1 className="text-5xl sm:text-6xl lg:text-[68px] font-medium tracking-[-0.038em] leading-[1.01] text-white text-balance max-w-2xl">
+                      {resolvedTitle || 'Campeonato'}{' '}
+                      {resolvedAccent && (
+                        <span className="font-editorial text-[#c8ceff] font-normal">
+                          {resolvedAccent}
+                        </span>
+                      )}
+                      {resolvedSuffix ? ` ${resolvedSuffix}` : ''}
+                    </h1>
+
+                    {resolvedSubtitle && (
+                      <p className="text-base text-zinc-400 max-w-lg leading-relaxed">
+                        {resolvedSubtitle}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {block.primaryCtaLabel?.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => navigateBlockCta(block.primaryCtaSection, 'posiciones')}
+                        className="inline-flex items-center gap-2.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] font-medium text-sm px-6 py-3 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>{block.primaryCtaLabel.trim()}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    )}
+                    {block.secondaryCtaLabel?.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => navigateBlockCta(block.secondaryCtaSection, 'galeria')}
+                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.12] hover:border-white/25 text-zinc-100 text-sm font-normal px-5 py-3 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>{block.secondaryCtaLabel.trim()}</span>
+                        <ChevronRight className="w-4 h-4 text-zinc-400" />
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
 
             {/* Featured Match / Highlight Glass Card */}
             <motion.div
@@ -494,67 +537,80 @@ export function HomeView({
           </div>
 
           {/* Minimalist Quantitative Proof Strip */}
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.48, delay: 0.16, ease: EDITORIAL_EASE }}
-            className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-14 pt-8 border-t border-white/[0.08]"
-          >
-            <div>
-              <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                {DISCIPLINES.length}
-              </p>
-              <p className="text-xs text-zinc-500 mt-1">Disciplinas activas</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                {state.teams.length}
-              </p>
-              <p className="text-xs text-zinc-500 mt-1">Equipos inscritos</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                {activeWindowMatches.length}
-              </p>
-              <p className="text-xs text-zinc-500 mt-1">MVP abiertos hoy</p>
-            </div>
-            <div>
-              <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                {state.matches.length}
-              </p>
-              <p className="text-xs text-zinc-500 mt-1">Partidos programados</p>
-            </div>
-          </motion.div>
+          {block.showMetricsStrip !== false && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.48, delay: 0.16, ease: EDITORIAL_EASE }}
+              className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-14 pt-8 border-t border-white/[0.08]"
+            >
+              <div>
+                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
+                  {DISCIPLINES.length}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">Disciplinas activas</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
+                  {state.teams.length}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">Equipos inscritos</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
+                  {activeWindowMatches.length}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">MVP abiertos hoy</p>
+              </div>
+              <div>
+                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
+                  {state.matches.length}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">Partidos programados</p>
+              </div>
+            </motion.div>
+          )}
         </div>
       </section>
+        );
 
-      {/* (02) TOTYs Reveal / Spotlight */}
-      {(isTotyRevealPublic(state.totyRevealConfig) ||
-        isVotingSectionEnabled(state.votingSections, 'toty')) && (
-        <HomeTotySpotlight
-          state={state}
-          currentUser={currentUser}
-          onNavigate={onNavigate}
-          onSelectDiscipline={onSelectDiscipline}
-        />
-      )}
+      case 'toty':
+        return (
+          <HomeTotySpotlight
+            key="toty"
+            state={state}
+            currentUser={currentUser}
+            sectionIndex={sectionIndex}
+            blockConfig={block}
+            onNavigate={onNavigate}
+            onSelectDiscipline={onSelectDiscipline}
+          />
+        );
 
-      {/* (03) Noticias del Campeonato */}
-      <section
-        aria-labelledby="home-news-heading"
-        className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]"
-      >
-        <RevealSection>
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-            <div className="space-y-2.5">
-              <SectionKicker index="03" label="Sala de Prensa" />
-              <h2
-                id="home-news-heading"
-                className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white"
-              >
-                Noticias del <span className="font-editorial text-[#c8ceff]">campeonato</span>
-              </h2>
-            </div>
+      case 'news':
+        return (
+          <section
+            key="news"
+            aria-labelledby="home-news-heading"
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]"
+          >
+            <RevealSection>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+                <div className="space-y-2.5">
+                  <SectionKicker index={sectionIndex} label={resolvedKicker || 'Sala de Prensa'} />
+                  <h2
+                    id="home-news-heading"
+                    className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white"
+                  >
+                    {resolvedTitle || 'Noticias del'}{' '}
+                    {resolvedAccent && (
+                      <span className="font-editorial text-[#c8ceff]">{resolvedAccent}</span>
+                    )}
+                  </h2>
+                  {resolvedSubtitle && (
+                    <p className="text-sm text-zinc-400 max-w-2xl">{resolvedSubtitle}</p>
+                  )}
+                </div>
 
             <div className="flex flex-wrap items-center gap-3">
               {publishedNews.length > 0 && (
@@ -674,7 +730,7 @@ export function HomeView({
                           onClick={() => onOpenNewsArticle(leadNews)}
                           className="inline-flex items-center gap-2.5 pl-4 pr-2.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
                         >
-                          <span>Leer más</span>
+                          <span>{block.primaryCtaLabel?.trim() || 'Leer más'}</span>
                           <span className="w-6 h-6 rounded-full bg-white/[0.1] inline-flex items-center justify-center">
                             <ChevronRight className="w-3.5 h-3.5" />
                           </span>
@@ -734,41 +790,64 @@ export function HomeView({
           )}
         </RevealSection>
       </section>
+        );
 
-      {/* (03) Calendario de Partidos */}
-      <HomeMatchCalendar
-        matches={state.matches}
-        teams={state.teams}
-        temporada={state.temporada}
-        currentUser={currentUser}
-        onOpenMatchModal={onOpenMatchModal}
-        onOpenMatchInReferee={onOpenMatchInReferee}
-      />
+      case 'calendar':
+        return (
+          <HomeMatchCalendar
+            key="calendar"
+            matches={state.matches}
+            teams={state.teams}
+            temporada={state.temporada}
+            currentUser={currentUser}
+            sectionIndex={sectionIndex}
+            blockConfig={block}
+            onOpenMatchModal={onOpenMatchModal}
+            onOpenMatchInReferee={onOpenMatchInReferee}
+          />
+        );
 
-      {/* (04) Últimas Transferencias */}
-      <HomeTransfersSection
-        transfers={state.transfers}
-        temporada={state.temporada}
-        currentUser={currentUser}
-        onInspectTeam={onInspectTeam}
-        onNavigate={onNavigate}
-      />
+      case 'transfers':
+        return (
+          <HomeTransfersSection
+            key="transfers"
+            transfers={state.transfers}
+            temporada={state.temporada}
+            currentUser={currentUser}
+            sectionIndex={sectionIndex}
+            blockConfig={block}
+            onInspectTeam={onInspectTeam}
+            onNavigate={onNavigate}
+          />
+        );
 
-      {/* (06) Centro de Encuentros */}
-      <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]">
-        <RevealSection>
-          <div className="space-y-6 mb-8">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-              <div className="space-y-2.5">
-                <SectionKicker index="06" label="Centro de Encuentros" />
-                <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
-                  Resultados y <span className="font-editorial text-[#c8ceff]">votación MVP</span>
-                </h2>
-              </div>
-              <p className="text-xs text-zinc-500 max-w-xs sm:text-right">
-                Marcadores al finalizar · Votación MVP abierta durante el partido.
-              </p>
-            </div>
+      case 'matches':
+        return (
+          <section
+            key="matches"
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]"
+          >
+            <RevealSection>
+              <div className="space-y-6 mb-8">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="space-y-2.5">
+                    <SectionKicker
+                      index={sectionIndex}
+                      label={resolvedKicker || 'Centro de Encuentros'}
+                    />
+                    <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
+                      {resolvedTitle || 'Resultados y'}{' '}
+                      {resolvedAccent && (
+                        <span className="font-editorial text-[#c8ceff]">{resolvedAccent}</span>
+                      )}
+                    </h2>
+                  </div>
+                  {resolvedSubtitle && (
+                    <p className="text-xs text-zinc-500 max-w-xs sm:text-right">
+                      {resolvedSubtitle}
+                    </p>
+                  )}
+                </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -1006,47 +1085,55 @@ export function HomeView({
           )}
         </RevealSection>
       </section>
+        );
 
-      {/* (07) Panorama: Quick Standings + Individual Leaders */}
-      <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]">
-        <RevealSection>
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-            <div className="space-y-2.5">
-              <SectionKicker index="07" label="Panorama" />
-              <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
-                {activeDisciplineMeta.nombre}
-              </h2>
-            </div>
+      case 'panorama':
+        return (
+          <section
+            key="panorama"
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 border-b border-white/[0.06]"
+          >
+            <RevealSection>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+                <div className="space-y-2.5">
+                  <SectionKicker index={sectionIndex} label={resolvedKicker || 'Panorama'} />
+                  <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
+                    {resolvedTitle || activeDisciplineMeta.nombre}
+                  </h2>
+                  {resolvedSubtitle && (
+                    <p className="text-sm text-zinc-400 max-w-2xl">{resolvedSubtitle}</p>
+                  )}
+                </div>
 
-            <label className="flex items-center gap-2.5 text-xs text-zinc-400">
-              <span>Disciplina</span>
-              <select
-                value={selectedDiscipline}
-                onChange={(e) => onSelectDiscipline(e.target.value as DisciplineId)}
-                className="rounded-full bg-[#111117] border border-white/[0.12] px-4 py-2 text-xs sm:text-sm text-zinc-100 focus:outline-none focus:border-[#707ef9]"
-              >
-                {DISCIPLINES.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Top 5 Standings */}
-            <div className="lg:col-span-7 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium text-zinc-300">Grupo A · Top 5</h3>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('posiciones')}
-                  className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer"
-                >
-                  Ver tablas completas →
-                </button>
+                <label className="flex items-center gap-2.5 text-xs text-zinc-400">
+                  <span>Disciplina</span>
+                  <select
+                    value={selectedDiscipline}
+                    onChange={(e) => onSelectDiscipline(e.target.value as DisciplineId)}
+                    className="rounded-full bg-[#111117] border border-white/[0.12] px-4 py-2 text-xs sm:text-sm text-zinc-100 focus:outline-none focus:border-[#707ef9]"
+                  >
+                    {DISCIPLINES.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                {/* Top 5 Standings */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium text-zinc-300">Grupo A · Top 5</h3>
+                    <button
+                      type="button"
+                      onClick={() => navigateBlockCta(block.primaryCtaSection, 'posiciones')}
+                      className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {block.primaryCtaLabel?.trim() || 'Ver tablas completas'} →
+                    </button>
+                  </div>
 
               <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
@@ -1142,10 +1229,10 @@ export function HomeView({
                 </h3>
                 <button
                   type="button"
-                  onClick={() => onNavigate('jugadores')}
+                  onClick={() => navigateBlockCta(block.secondaryCtaSection, 'jugadores')}
                   className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer"
                 >
-                  Directorio →
+                  {block.secondaryCtaLabel?.trim() || 'Directorio'} →
                 </button>
               </div>
 
@@ -1194,22 +1281,27 @@ export function HomeView({
           </div>
         </RevealSection>
       </section>
+        );
 
-      {/* (08) Artfolio-style Editorial Discipline Collections */}
-      <section className="py-16 sm:py-22">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
-          <RevealSection>
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-              <div className="space-y-2.5">
-                <SectionKicker index="08" label="Categorías" />
-                <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
-                  Las 8 <span className="font-editorial text-[#c8ceff]">disciplinas</span>
-                </h2>
-              </div>
-              <p className="text-sm text-zinc-500 max-w-sm">
-                Fase de grupos todos contra todos y llave directa de playoffs.
-              </p>
-            </div>
+      case 'disciplines':
+        return (
+          <section key="disciplines" className="py-16 sm:py-22 border-b border-white/[0.06] last:border-b-0">
+            <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
+              <RevealSection>
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+                  <div className="space-y-2.5">
+                    <SectionKicker index={sectionIndex} label={resolvedKicker || 'Categorías'} />
+                    <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white">
+                      {resolvedTitle || 'Las 8'}{' '}
+                      {resolvedAccent && (
+                        <span className="font-editorial text-[#c8ceff]">{resolvedAccent}</span>
+                      )}
+                    </h2>
+                  </div>
+                  {resolvedSubtitle && (
+                    <p className="text-sm text-zinc-500 max-w-sm">{resolvedSubtitle}</p>
+                  )}
+                </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {DISCIPLINES.map((disc) => {
@@ -1266,7 +1358,7 @@ export function HomeView({
                       </div>
 
                       <div className="flex items-center justify-between px-3.5 py-2 rounded-full bg-white/[0.1] backdrop-blur-md border border-white/[0.16] group-hover:bg-white/[0.18] transition-colors text-xs text-white">
-                        <span>Ver tabla</span>
+                        <span>{block.primaryCtaLabel?.trim() || 'Ver tabla'}</span>
                         <ChevronRight className="w-3.5 h-3.5 text-zinc-200 transition-transform group-hover:translate-x-0.5" />
                       </div>
                     </div>
@@ -1277,6 +1369,15 @@ export function HomeView({
           </RevealSection>
         </div>
       </section>
+        );
+    }
+  };
+
+  return (
+    <div className="bg-[#050507] text-zinc-100">
+      {orderedVisibleBlocks.map((block, visibleIdx) =>
+        renderHomeBlock(block, formatBlockIndex(visibleIdx))
+      )}
     </div>
   );
 }

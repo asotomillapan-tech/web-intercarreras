@@ -2,6 +2,7 @@ import type { PublicRealtimeStreamKey } from '../../domain/realtimeSyncEngine';
 import type {
   DisciplineFormatConfig,
   DisciplineId,
+  HomeBlocksConfig,
   HomeFeaturedConfig,
   MasterSheetsConfig,
   Match,
@@ -59,12 +60,17 @@ export async function saveFirestoreSettings(settings: {
   lastSyncedSpreadsheetId?: string;
   lastSyncedAt?: string;
   homeFeatured?: HomeFeaturedConfig;
+  homeBlocks?: HomeBlocksConfig;
   votingSections?: VotingSectionsConfig;
   totyVotingDeadline?: string | null;
   totyRevealAt?: string | null;
   totyRevealConfig?: TotyRevealConfig;
-}): Promise<{ ok: boolean; totyRevealConfig?: TotyRevealConfig }> {
-  return tursoRequest<{ ok: boolean; totyRevealConfig?: TotyRevealConfig }>('/settings', {
+}): Promise<{ ok: boolean; totyRevealConfig?: TotyRevealConfig; homeBlocks?: HomeBlocksConfig }> {
+  return tursoRequest<{
+    ok: boolean;
+    totyRevealConfig?: TotyRevealConfig;
+    homeBlocks?: HomeBlocksConfig;
+  }>('/settings', {
     method: 'PUT',
     requiresAuth: true,
     body: settings,

@@ -29,6 +29,7 @@ export function sanitizePublicStateForCache(state: Partial<TournamentState>): Pa
   return {
     temporada: state.temporada,
     homeFeatured: state.homeFeatured,
+    homeBlocks: state.homeBlocks,
     driveUploadRootFolderId: state.driveUploadRootFolderId,
     driveUploadRootFolderName: state.driveUploadRootFolderName,
     masterSheets: state.masterSheets,

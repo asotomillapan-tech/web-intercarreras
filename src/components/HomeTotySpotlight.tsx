@@ -10,7 +10,13 @@ import {
   isTotyRevealPublic,
   normalizeTotyRevealConfig,
 } from '../domain/totyRevealEngine';
-import type { AppUserProfile, DisciplineId, TournamentState } from '../types/tournament';
+import { resolveHomeBlockText } from '../domain/homeBlocksEngine';
+import type {
+  AppUserProfile,
+  DisciplineId,
+  HomeBlockConfig,
+  TournamentState,
+} from '../types/tournament';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { TotyBlankCardArtwork } from './TotyRevealCard';
@@ -24,6 +30,8 @@ import {
 interface HomeTotySpotlightProps {
   state: TournamentState;
   currentUser?: AppUserProfile | null;
+  sectionIndex?: string;
+  blockConfig?: HomeBlockConfig;
   onNavigate: (section: NavSection) => void;
   onSelectDiscipline: (id: DisciplineId) => void;
 }
@@ -57,6 +65,8 @@ const SPORT_FORMATIONS: {
 export function HomeTotySpotlight({
   state,
   currentUser = null,
+  sectionIndex = '02',
+  blockConfig,
   onNavigate,
   onSelectDiscipline,
 }: HomeTotySpotlightProps) {
@@ -93,6 +103,21 @@ export function HomeTotySpotlight({
     return { left: cards[1], center: cards[0], right: cards[2] };
   }, [revealConfig.blankCards]);
 
+  const customKicker = resolveHomeBlockText(blockConfig?.kicker, state.temporada);
+  const customTitle = resolveHomeBlockText(blockConfig?.title, state.temporada);
+  const customTitleAccent = resolveHomeBlockText(blockConfig?.titleAccent, state.temporada);
+  const customSubtitle = resolveHomeBlockText(blockConfig?.subtitle, state.temporada);
+  const customPrimaryCtaLabel = blockConfig?.primaryCtaLabel?.trim();
+
+  const handlePrimaryCta = (fallbackSection: NavSection) => {
+    const dest = blockConfig?.primaryCtaSection;
+    if (dest === 'noticias') {
+      document.getElementById('home-news-heading')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    onNavigate(dest ?? fallbackSection);
+  };
+
   return (
     <section
       aria-labelledby="home-toty-heading"
@@ -101,11 +126,12 @@ export function HomeTotySpotlight({
       <RevealSection>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-7">
           <SectionKicker
-            index="02"
+            index={sectionIndex}
             label={
-              showRevealShowcase
+              customKicker ||
+              (showRevealShowcase
                 ? `Revelación Oficial · ${state.temporada}`
-                : `Premios Comunidad · ${state.temporada}`
+                : `Premios Comunidad · ${state.temporada}`)
             }
           />
           <p className="text-xs text-zinc-400 tabular-nums">
@@ -150,12 +176,25 @@ export function HomeTotySpotlight({
                   {revealIsPublic ? (
                     <>
                       <p className="text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#eef6ff] pt-1">
-                        {revealConfig.headline || `Equipo del Año · Temporada ${state.temporada}`}
+                        {customTitle ? (
+                          <>
+                            {customTitle}
+                            {customTitleAccent ? (
+                              <>
+                                {' '}
+                                <span className="font-editorial italic font-normal text-[#b8dcff]">
+                                  {customTitleAccent}
+                                </span>
+                              </>
+                            ) : null}
+                          </>
+                        ) : (
+                          revealConfig.headline || `Equipo del Año · Temporada ${state.temporada}`
+                        )}
                       </p>
                       <p className="text-sm text-[#c7dcff]/85 max-w-xl leading-relaxed">
-                        Entra a la revelación interactiva y descubre carta por carta a las figuras
-                        elegidas por la comunidad en las {DISCIPLINES.length} divisiones del
-                        campeonato.
+                        {customSubtitle ||
+                          `Entra a la revelación interactiva y descubre carta por carta a las figuras elegidas por la comunidad en las ${DISCIPLINES.length} divisiones del campeonato.`}
                       </p>
                     </>
                   ) : (
@@ -218,12 +257,14 @@ export function HomeTotySpotlight({
                       <button
                         type="button"
                         data-testid="home-toty-reveal-cta"
-                        onClick={() => onNavigate('toty')}
+                        onClick={() => handlePrimaryCta('toty')}
                         className="min-h-[48px] inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-gradient-to-r from-[#eef6ff] via-white to-[#d2e7ff] hover:brightness-105 text-[#06102e] text-sm font-bold tracking-[0.06em] uppercase shadow-[0_16px_38px_-12px_rgba(184,220,255,0.8)] transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
                       >
                         <Sparkles className="w-4 h-4 text-[#1842b8]" />
                         <span>
-                          {revealIsPublic ? 'Entrar a la revelación' : 'Vista previa de revelación'}
+                          {revealIsPublic
+                            ? customPrimaryCtaLabel || 'Entrar a la revelación'
+                            : 'Vista previa de revelación'}
                         </span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
@@ -335,22 +376,40 @@ export function HomeTotySpotlight({
                   </h2>
                   <TotyWordmark size="hero" />
                   <p className="text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#d9ecff] pt-1">
-                    Vota por tus favoritos.
+                    {customTitle ? (
+                      <>
+                        {customTitle}
+                        {customTitleAccent ? (
+                          <>
+                            {' '}
+                            <span className="font-editorial italic font-normal text-[#b8dcff]">
+                              {customTitleAccent}
+                            </span>
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      'Vota por tus favoritos.'
+                    )}
                   </p>
                   <p className="text-sm text-[#c7dcff]/80 max-w-xl leading-relaxed">
-                    Arma tu formación titular en cualquiera de las {DISCIPLINES.length} disciplinas
-                    del campeonato y elige a las figuras de los{' '}
-                    <span className="font-editorial text-white text-base">TOTYs</span>.
+                    {customSubtitle || (
+                      <>
+                        Arma tu formación titular en cualquiera de las {DISCIPLINES.length}{' '}
+                        disciplinas del campeonato y elige a las figuras de los{' '}
+                        <span className="font-editorial text-white text-base">TOTYs</span>.
+                      </>
+                    )}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 pt-2">
                   <button
                     type="button"
-                    onClick={() => onNavigate('votaciones')}
+                    onClick={() => handlePrimaryCta('votaciones')}
                     className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-gradient-to-r from-[#eef6ff] via-white to-[#d2e7ff] hover:brightness-105 text-[#06102e] text-sm font-semibold shadow-[0_14px_32px_-12px_rgba(184,220,255,0.75)] transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
                   >
-                    <span>Votar en los TOTYs</span>
+                    <span>{customPrimaryCtaLabel || 'Votar en los TOTYs'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   <span className="text-xs text-[#c7e2ff]/80">

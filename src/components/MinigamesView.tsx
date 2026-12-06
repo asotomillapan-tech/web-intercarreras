@@ -81,25 +81,25 @@ export function MinigamesView({
       {/* Featured Games Grid */}
       <RevealSection className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-          {/* Card 1: Director Técnico — Modo Carrera (NEW Playable Now) */}
+          {/* Card 1: NOT F.C — Modo Carrera (Playable Now) */}
           <article className="rounded-3xl bg-[#0c0c10] border border-[#707ef9]/45 overflow-hidden flex flex-col justify-between transition-colors hover:border-[#707ef9]/75">
             <div>
               <div className="p-7 border-b border-white/[0.08] bg-gradient-to-br from-[#707ef9]/[0.16] via-[#0c0c10] to-[#0c0c10]">
                 <div className="flex items-center justify-between gap-3">
                   <span className="inline-flex items-center gap-1.5 text-xs text-[#a5b0ff] font-medium">
                     <Briefcase className="w-3.5 h-3.5" />
-                    <span>Gestión &amp; Simulación 2027</span>
+                    <span>Modo Carrera · Gestión &amp; Simulación</span>
                   </span>
                   <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-emerald-400">
                     Nuevo · Disponible
                   </span>
                 </div>
                 <h2 className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white mt-4">
-                  Director <span className="font-editorial text-[#c8ceff]">Técnico</span>
+                  NOT <span className="font-editorial text-[#c8ceff]">F.C</span>
                 </h2>
                 <p className="text-sm text-zinc-400 mt-2 leading-relaxed">
-                  Asume el banquillo de cualquier club UFRO: táctica, mercado de pases, plantel,
-                  mensajes de la barra y partidos 2D en vivo rumbo al título 2027.
+                  Dirige cualquier club real de la UFRO: táctica F7 avanzada, instrucciones por jugador,
+                  negociaciones dinámicas, Gala TOTY anual y partidos 2D en vivo.
                 </p>
               </div>
 
@@ -108,23 +108,23 @@ export function MinigamesView({
                   {[
                     {
                       icon: ClipboardList,
-                      title: 'Táctica y 2D en vivo',
-                      desc: 'Formaciones por deporte, cambios en cancha y simulación visual.',
+                      title: 'Táctica F7 y 2D en vivo',
+                      desc: 'Pizarra interactiva en cancha, instrucciones por jugador y movimiento real.',
                     },
                     {
                       icon: Users,
-                      title: 'Plantel y Traspasos',
-                      desc: 'Negocia con clubes y jugadores, entrenamientos y cupos UFRO.',
+                      title: 'Mercado dinámico',
+                      desc: 'Negocia montos, rol, años de contrato, bonos y cláusulas en múltiples rondas.',
                     },
                     {
                       icon: Trophy,
-                      title: 'Calendario 2027 real',
-                      desc: 'Fase Liga por niveles, Copa de Facultad, Playoffs y Liguilla.',
+                      title: 'Gala TOTY año a año',
+                      desc: 'Estadísticas individuales en vivo y ceremonia interactiva de revelación TOTY.',
                     },
                     {
                       icon: Crown,
-                      title: 'Ranking global DT',
-                      desc: 'Partido de despedida y ranking semanal entre entrenadores.',
+                      title: 'Ranking global NOT F.C',
+                      desc: 'OVR calibrados con datos reales 2026, barra personalizada y partido homenaje.',
                     },
                   ].map((feat) => {
                     const Icon = feat.icon;
@@ -150,14 +150,14 @@ export function MinigamesView({
                   className="w-full rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium py-3.5 px-6 transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  <span>Jugar Modo Carrera DT</span>
+                  <span>Jugar NOT F.C</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
             <div className="px-7 py-4 border-t border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-              <span>6 disciplinas · 3 divisiones F7</span>
+              <span>6 disciplinas · 3 divisiones F7 · Gala TOTY</span>
               <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
                 {state.teams.length} equipos · Temporada 2027
               </span>

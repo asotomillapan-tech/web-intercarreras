@@ -26,6 +26,7 @@ import {
   getContrastTextColor,
   pickContrastingAwayColor,
 } from '../../domain/dtCareer/clubValuation';
+import { slugifyFanClubHandle } from '../../domain/dtCareer/narrativeEngine';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 interface DtSettingsTabProps {
@@ -383,7 +384,7 @@ export function DtSettingsTab({
               htmlFor="dt-fan-chant"
               className="block text-xs font-medium text-zinc-300"
             >
-              Cántico / Lema oficial de la hinchada (aparece en previas y en vivo)
+              Cántico / Lema oficial de la hinchada (aparece en previas, noticias y en vivo)
             </label>
             <input
               id="dt-fan-chant"
@@ -394,6 +395,40 @@ export function DtSettingsTab({
               placeholder="Ej: ¡Dale, dale que hoy ganamos en la UFRO!"
               className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-sm text-white"
             />
+          </div>
+        </div>
+
+        {/* Live News & Social Media Preview for Fan Club Identity */}
+        <div className="rounded-2xl bg-[#0b0b10] border border-white/[0.08] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#a5b0ff]">
+              Vista previa en Noticias, Gala TOTY y Redes UFRO
+            </p>
+            <span className="text-[11px] font-mono text-zinc-400">
+              {slugifyFanClubHandle(fanClubName || userClub?.fanClubName, userClub?.sigla ?? 'UFRO')}
+            </span>
+          </div>
+          <div className="rounded-xl bg-[#111117] border border-white/[0.06] p-3.5 space-y-2">
+            <p className="text-xs font-medium text-white">
+              “{userClub?.nombre ?? 'Tu club'} festeja con{' '}
+              <span className="text-[#c8ceff]">
+                {fanClubName.trim() || userClub?.fanClubName || 'tu hinchada'}
+              </span>{' '}
+              en{' '}
+              <span className="text-zinc-200">
+                {stadiumName.trim() || userClub?.stadiumName || 'el Campus Andrés Bello'}
+              </span>
+              ”
+            </p>
+            <div className="rounded-lg bg-[#08080c] border border-white/[0.05] px-3 py-2 text-xs text-zinc-300">
+              <span className="font-mono text-[#a5b0ff] mr-2">
+                {slugifyFanClubHandle(fanClubName || userClub?.fanClubName, userClub?.sigla ?? 'UFRO')}
+              </span>
+              <span>
+                ¡FIESTA TOTAL DE {(fanClubName.trim() || userClub?.fanClubName || 'LA HINCHADA').toUpperCase()}!{' '}
+                {fanChant.trim() || userClub?.fanChant || `¡Vamos ${userClub?.sigla ?? 'UFRO'}!`}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -492,9 +527,9 @@ export function DtSettingsTab({
 
       <div className="obsidian-card rounded-2xl border-rose-500/25 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-white">Reiniciar Modo Carrera</p>
+          <p className="text-sm font-medium text-white">Reiniciar carrera en NOT F.C</p>
           <p className="text-xs text-zinc-400">
-            Vuelve a la pantalla inicial para crear un nuevo entrenador desde cero.
+            Vuelve a la pantalla inicial de NOT F.C para crear un nuevo entrenador desde cero.
           </p>
         </div>
         <button

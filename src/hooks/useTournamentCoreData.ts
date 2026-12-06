@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createInitialTournamentState } from '../data/ufroSeed';
 import type { NavSection } from '../domain/navigationRoutes';
+import { normalizeHomeBlocksConfig } from '../domain/homeBlocksEngine';
 import { normalizeVotingSections } from '../domain/votingConfig';
 import {
   getLazyCollectionsForSection,
@@ -129,7 +130,8 @@ export function buildInitialBootSnapshot(): InitialBootSnapshot {
     merged.players.length > 0 ||
     merged.matches.length > 0 ||
     merged.news.length > 0 ||
-    Boolean(merged.homeFeatured);
+    Boolean(merged.homeFeatured) ||
+    Boolean(merged.homeBlocks);
 
   return {
     state: merged,
@@ -386,6 +388,9 @@ export function useTournamentCoreData({
             core.settings?.homeFeatured !== undefined
               ? core.settings.homeFeatured
               : prev.homeFeatured,
+          homeBlocks: core.settings?.homeBlocks
+            ? normalizeHomeBlocksConfig(core.settings.homeBlocks)
+            : prev.homeBlocks,
           totyVotingDeadline: core.settings
             ? core.settings.totyVotingDeadline || undefined
             : prev.totyVotingDeadline,
@@ -711,6 +716,7 @@ export function useTournamentCoreData({
     initialSyncPhase,
     state.temporada,
     state.homeFeatured,
+    state.homeBlocks,
     state.votingSections,
     state.totyVotingDeadline,
     state.totyRevealAt,

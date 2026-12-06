@@ -31,6 +31,7 @@ import {
   clampExpectation,
   formatClp,
   getDivisionLabel,
+  type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
 import {
@@ -44,6 +45,7 @@ interface DtTeamSelectViewProps {
   allTeams: Team[];
   allPlayers: Player[];
   allMatches: Match[];
+  awardsContext?: DtValuationAwardsContext;
   onBack: () => void;
   onSignClub: (payload: {
     disciplineGroup: DtDisciplineGroup;
@@ -60,6 +62,7 @@ export function DtTeamSelectView({
   allTeams,
   allPlayers,
   allMatches,
+  awardsContext,
   onBack,
   onSignClub,
 }: DtTeamSelectViewProps) {
@@ -75,8 +78,14 @@ export function DtTeamSelectView({
   const currentUniverse = useMemo(() => {
     const cached = universeCache[disciplineGroup];
     if (cached) return cached;
-    return buildDisciplineUniverse(disciplineGroup, allTeams, allPlayers, allMatches);
-  }, [universeCache, disciplineGroup, allTeams, allPlayers, allMatches]);
+    return buildDisciplineUniverse(
+      disciplineGroup,
+      allTeams,
+      allPlayers,
+      allMatches,
+      awardsContext
+    );
+  }, [universeCache, disciplineGroup, allTeams, allPlayers, allMatches, awardsContext]);
 
   const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
 
@@ -251,12 +260,12 @@ export function DtTeamSelectView({
                 className="w-6 h-6 opacity-90 shrink-0"
               />
               <h1 className="text-2xl sm:text-3xl font-medium tracking-[-0.03em] text-white">
-                Selección de <span className="font-editorial text-[#c8ceff]">Equipo</span>
+                NOT F.C · <span className="font-editorial text-[#c8ceff]">Selección de Equipo</span>
               </h1>
             </div>
           </div>
           <div className="flex items-center gap-3 text-xs text-zinc-400">
-            <SectionKicker index="02" label="Banquillo 2027" />
+            <SectionKicker index="02" label="OVR Calibrados 2026" />
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums text-zinc-300">
               {visibleClubs.length} clubes disponibles
@@ -344,9 +353,19 @@ export function DtTeamSelectView({
                         size="xl"
                         className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl border border-white/[0.12] bg-[#111117] p-2.5 shadow-2xl"
                       />
-                      <span className="text-xs font-mono text-zinc-400 tabular-nums">
-                        OVR {activeClub.strengthOvr} · Club {safeIdx + 1} de {visibleClubs.length}
-                      </span>
+                      <div className="text-center space-y-0.5">
+                        <span className="text-xs font-mono text-white font-semibold tabular-nums block">
+                          OVR {activeClub.strengthOvr}{' '}
+                          <span className="text-zinc-500 font-normal">
+                            · Club {safeIdx + 1} de {visibleClubs.length}
+                          </span>
+                        </span>
+                        {activeClub.stage2026Label && (
+                          <span className="text-[11px] font-mono text-[#c8ceff] block">
+                            {activeClub.stage2026Label}
+                          </span>
+                        )}
+                      </div>
                     </motion.div>
                   </AnimatePresence>
 

@@ -3,178 +3,27 @@ import type { DisciplineId, SportType } from '../../types/tournament';
 export type DtDisciplineGroup =
   | 'f7-h'
   | 'f7-m'
-  | 'voley-h'
-  | 'voley-m'
   | 'basquet-h'
-  | 'basquet-3x3-m';
+  | 'basquet-3x3-m'
+  | 'voley-m'
+  | 'voley-h';
 
-export interface DtDisciplineGroupMeta {
-  id: DtDisciplineGroup;
-  label: string;
-  shortLabel: string;
-  sportType: SportType;
-  disciplineIds: DisciplineId[];
-  hasDivisions: boolean;
-  startersCount: number;
-  maxSquadSize: number;
-  maxExternals: number;
-  maxUfroSelected: number;
-  defaultPeriodSeconds: number;
-  periodsCount: number;
-  periodLabel: string;
-}
-
-export const DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] = [
-  {
-    id: 'f7-h',
-    label: 'Fútbol 7 Varones',
-    shortLabel: 'Fútbol 7 Varones',
-    sportType: 'futbol7',
-    disciplineIds: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
-    hasDivisions: true,
-    startersCount: 7,
-    maxSquadSize: 16,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 60,
-    periodsCount: 2,
-    periodLabel: 'Tiempo',
-  },
-  {
-    id: 'f7-m',
-    label: 'Fútbol 7 Damas',
-    shortLabel: 'Fútbol 7 Damas',
-    sportType: 'futbol7',
-    disciplineIds: ['f7-m'],
-    hasDivisions: false,
-    startersCount: 7,
-    maxSquadSize: 16,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 60,
-    periodsCount: 2,
-    periodLabel: 'Tiempo',
-  },
-  {
-    id: 'voley-h',
-    label: 'Voleibol Varones',
-    shortLabel: 'Voleibol Varones',
-    sportType: 'voleibol',
-    disciplineIds: ['voley-h'],
-    hasDivisions: false,
-    startersCount: 6,
-    maxSquadSize: 14,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 60,
-    periodsCount: 3,
-    periodLabel: 'Set',
-  },
-  {
-    id: 'voley-m',
-    label: 'Voleibol Damas',
-    shortLabel: 'Voleibol Damas',
-    sportType: 'voleibol',
-    disciplineIds: ['voley-m'],
-    hasDivisions: false,
-    startersCount: 6,
-    maxSquadSize: 14,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 60,
-    periodsCount: 3,
-    periodLabel: 'Set',
-  },
-  {
-    id: 'basquet-h',
-    label: 'Básquetbol Varones',
-    shortLabel: 'Básquetbol Varones',
-    sportType: 'basquetbol',
-    disciplineIds: ['basquet-h'],
-    hasDivisions: false,
-    startersCount: 5,
-    maxSquadSize: 14,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 30,
-    periodsCount: 4,
-    periodLabel: 'Cuarto',
-  },
-  {
-    id: 'basquet-3x3-m',
-    label: 'Básquetbol 3x3 Damas',
-    shortLabel: 'Básquet 3x3 Damas',
-    sportType: 'basquetbol3x3',
-    disciplineIds: ['basquet-3x3-m'],
-    hasDivisions: false,
-    startersCount: 3,
-    maxSquadSize: 5,
-    maxExternals: 4,
-    maxUfroSelected: 4,
-    defaultPeriodSeconds: 30,
-    periodsCount: 2,
-    periodLabel: 'Tiempo',
-  },
-];
-
-export const DT_DISCIPLINE_GROUP_MAP: Record<DtDisciplineGroup, DtDisciplineGroupMeta> =
-  Object.fromEntries(DT_DISCIPLINE_GROUPS.map((g) => [g.id, g])) as Record<
-    DtDisciplineGroup,
-    DtDisciplineGroupMeta
-  >;
+export type ManagerGender = 'Masculino' | 'Femenino' | 'Otro';
 
 export type ExpectationLevel = 0 | 1 | 2 | 3 | 4;
 
 export const EXPECTATION_LABELS: Record<ExpectationLevel, string> = {
-  0: 'Nada exigente',
-  1: 'Algo exigente',
-  2: 'Medio exigente',
-  3: 'Exigente',
-  4: 'Muy Exigente',
+  0: 'Muy baja',
+  1: 'Baja',
+  2: 'Media',
+  3: 'Alta',
+  4: 'Muy alta',
 };
 
 export interface ClubExpectations {
-  sporting: ExpectationLevel;
-  fans: ExpectationLevel;
-  financial: ExpectationLevel;
-}
-
-export type ManagerGender = 'Masculino' | 'Femenino' | 'Otro';
-
-export interface DtTrophy {
-  id: string;
-  seasonYear: number;
-  title: string;
-  clubName: string;
-  competition: string;
-}
-
-export interface DtCoachedPlayerSnapshot {
-  id: string;
-  name: string;
-  position: string;
-  ovr: number;
-  dorsal: number;
-  clubName: string;
-  goalsOrPoints: number;
-}
-
-export interface DtManagerProfile {
-  name: string;
-  gender: ManagerGender;
-  career: string;
-  facultad: string;
-  careerYearsTotal: number;
-  currentYearIndex: number;
-  postgradoUsed: boolean;
-  reputation: number;
-  seasonsCompleted: number;
-  totalWins: number;
-  totalDraws: number;
-  totalLosses: number;
-  titles: DtTrophy[];
-  clubsManaged: string[];
-  coachedPlayersHistory: DtCoachedPlayerSnapshot[];
+  sporting: ExpectationLevel; // Éxito deportivo
+  fans: ExpectationLevel; // Devoción de la Hinchada
+  financial: ExpectationLevel; // Estabilidad económica
 }
 
 export type DtPlayerRole = 'Estrella' | 'Titular' | 'Rotación' | 'Promesa';
@@ -189,9 +38,9 @@ export type DtTrainingFocus =
 
 export interface DtPlayerTraining {
   focus: DtTrainingFocus;
+  targetPosition?: string;
   weeksRemaining: number;
   totalWeeks: number;
-  targetPosition?: string;
 }
 
 export interface DtPlayerSeasonStats {
@@ -206,44 +55,48 @@ export interface DtPlayerSeasonStats {
 
 export interface DtPlayer {
   id: string;
-  teamId: string; // club id or 'FREE_AGENT'
-  dorsal: number;
-  position: string;
   name: string;
+  teamId: string; // DtClub.id or 'FREE_AGENT'
+  disciplineGroup?: DtDisciplineGroup;
+  position: string;
+  dorsal: number;
   age: number;
-  yearsToGraduate: number;
   career: string;
   facultad: string;
-  isExternal: boolean;
-  isSeleccionadoUfro: boolean;
   ovr: number;
   potential: number;
-  role: DtPlayerRole;
-  morale: number; // 0-100
-  fitness: number; // 0-100
-  contractYearsLeft: number;
   marketValue: number; // CLP
   salary: number; // CLP per semester
   releaseClause?: number;
+  contractYearsLeft: number;
+  role: DtPlayerRole;
+  morale: number; // 0..100
+  fitness: number; // 0..100
+  isSeleccionadoUfro: boolean;
+  isExternal: boolean;
   transferListed: boolean;
   wantToLeave: boolean;
   ufroCallupConflict?: boolean;
-  onUfroDutyUntil?: string;
   injuredDaysRemaining: number;
+  yearsToGraduate: number;
   training: DtPlayerTraining;
   stats: DtPlayerSeasonStats;
+  /** Optional 2026 TOTY / MVP reference tag shown in scouting/squad. */
+  toty2026Tag?: string;
 }
 
 export interface DtSpecialTask {
   playerId: string;
-  task: string;
+  instruction: string;
+  /** Legacy save compatibility alias. */
+  task?: string;
 }
 
 export interface DtTactics {
   formation: string;
+  mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
   starterIds: string[];
   benchIds: string[];
-  mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
   specialTasks: DtSpecialTask[];
 }
 
@@ -254,24 +107,28 @@ export interface DtClub {
   nombre: string;
   sigla: string;
   escudo?: string;
-  disciplineId: DisciplineId;
-  divisionLevel: 1 | 2 | 3;
   carrera: string;
   facultad: string;
-  budget: number;
-  initialBudget: number;
-  clubValue: number;
-  expectations: ClubExpectations;
+  disciplineGroup?: DtDisciplineGroup;
+  disciplineId: DisciplineId;
+  divisionLevel: 1 | 2 | 3; // 1 for non-F7H
+  originalDivisionLevel?: 1 | 2 | 3;
+  rivalClubId?: string;
   primaryColor: string;
   awayColor: string;
   kitPattern: DtKitPattern;
-  rivalClubId?: string;
-  stadiumName?: string;
-  fanChant?: string;
   fanClubName: string;
-  boardSatisfaction: number; // 0-100
-  fanSatisfaction: number; // 0-100
+  fanChant: string;
+  stadiumName: string;
+  budget: number; // CLP
+  initialBudget?: number;
+  clubValue: number; // CLP
+  expectations: ClubExpectations;
+  boardSatisfaction: number; // 0..100
+  fanSatisfaction: number; // 0..100
   strengthOvr: number;
+  /** Optional summary of real 2026 championship finish used to anchor OVR. */
+  stage2026Label?: string;
   tactics: DtTactics;
 }
 
@@ -279,24 +136,37 @@ export type DtCompetitionType =
   | 'LIGA'
   | 'COPA_FACULTAD'
   | 'PLAYOFFS'
+  | 'FINAL_FOUR'
   | 'LIGUILLA'
   | 'INTERFACULTAD'
-  | 'FINAL_FOUR'
   | 'DESPEDIDA';
+
+export type DtBracketRound = 'REPECHAJE' | 'CUARTOS' | 'SEMIFINAL' | 'FINAL';
 
 export type PenaltyDirection = 'LEFT' | 'CENTER' | 'RIGHT';
 
+export interface DtMatchHighlight {
+  minute: number;
+  period: number;
+  teamId: string;
+  playerId?: string;
+  playerName?: string;
+  type: string;
+  points?: number;
+  text: string;
+}
+
 export interface DtPenaltyKickRecord {
-  round: number; // 1-based (1..5 regular, 6+ sudden death)
+  round: number;
   side: 'home' | 'away';
   takerId: string;
   takerName: string;
   takerDorsal: number;
-  keeperName: string;
+  keeperName?: string;
   aim: PenaltyDirection;
   keeperDive: PenaltyDirection;
-  outcome: 'GOAL' | 'SAVED' | 'POST';
   scored: boolean;
+  outcome: 'GOAL' | 'SAVED' | 'POST';
 }
 
 export interface DtPenaltyShootoutSummary {
@@ -307,36 +177,15 @@ export interface DtPenaltyShootoutSummary {
   suddenDeath: boolean;
 }
 
-export interface DtMatchHighlight {
-  minute: number;
-  period: number;
-  teamId: string;
-  playerId?: string;
-  playerName: string;
-  type:
-    | 'SCORE'
-    | 'ASSIST'
-    | 'SAVE'
-    | 'BLOCK'
-    | 'TRIPLE'
-    | 'ACE'
-    | 'CARD'
-    | 'INJURY'
-    | 'SUB'
-    | 'PENALTY';
-  points: number;
-  text: string;
-}
-
 export interface DtMatch {
   id: string;
   seasonYear: number;
-  dateISO: string;
+  dateISO: string; // YYYY-MM-DD
   time: string;
   competition: DtCompetitionType;
   roundLabel: string;
   divisionLevel?: 1 | 2 | 3;
-  bracketRound?: 'REPECHAJE' | 'CUARTOS' | 'SEMIFINAL' | 'FINAL';
+  bracketRound?: DtBracketRound;
   bracketSlot?: number;
   liguillaGroup?: '1-2' | '2-3';
   homeClubId: string;
@@ -371,28 +220,28 @@ export interface DtStandingsRow {
 
 export type DtSenderRole =
   | 'DIRECTIVA'
+  | 'JUGADOR'
+  | 'CAPITAN'
   | 'BARRA'
   | 'COORDINACION'
   | 'ARBITROS'
-  | 'MEDICO'
-  | 'CAPITAN'
-  | 'JUGADOR';
+  | 'MEDICO';
 
-export interface DtReplyOption {
+export interface DtChatReplyOption {
   id: string;
   label: string;
   tone:
     | 'friendly'
     | 'firm'
     | 'angry'
-    | 'release'
     | 'keep'
+    | 'release'
     | 'accept-offer'
     | 'counter-offer'
     | 'reject-offer'
     | 'exam-allow'
-    | 'exam-demand'
-    | 'exam-hybrid';
+    | 'exam-hybrid'
+    | 'exam-demand';
   previewText: string;
 }
 
@@ -411,10 +260,12 @@ export interface DtChatThread {
   relatedPlayerId?: string;
   transferOfferClubId?: string;
   transferOfferFee?: number;
+  /** Tracks counter-offer rounds on incoming offers so users can negotiate dynamically. */
+  transferOfferRound?: number;
   unread: boolean;
   resolved: boolean;
   messages: DtChatMessage[];
-  replyOptions?: DtReplyOption[];
+  replyOptions?: DtChatReplyOption[];
 }
 
 export interface DtNewsComment {
@@ -444,8 +295,8 @@ export interface DtNewsPost {
   likes: number;
   commentsCount: number;
   tag: string;
-  comments?: DtNewsComment[];
   visualMeta?: DtNewsVisualMeta;
+  comments?: DtNewsComment[];
 }
 
 export interface DtPendingTransfer {
@@ -459,6 +310,10 @@ export interface DtPendingTransfer {
   fee: number;
   salary: number;
   role: DtPlayerRole;
+  contractYears?: number;
+  signingBonus?: number;
+  releaseClause?: number;
+  sellOnPct?: number;
   joinsOnDateISO: string;
   completed: boolean;
 }
@@ -467,9 +322,45 @@ export interface DtCalendarEvent {
   id: string;
   dateISO: string;
   title: string;
-  type: 'MATCH' | 'TRANSFER_WINDOW' | 'UFRO_SELECTION' | 'CUP' | 'SEASON_END';
+  type: 'MATCH' | 'TRANSFER_WINDOW' | 'UFRO_SELECTION' | 'CUP' | 'TOTY_GALA' | 'SEASON_END';
   detail: string;
   matchId?: string;
+}
+
+export interface DtTrophy {
+  id: string;
+  seasonYear: number;
+  title: string;
+  clubName: string;
+  competition: string;
+}
+
+export interface DtCoachedPlayerRecord {
+  id: string;
+  name: string;
+  position: string;
+  ovr: number;
+  dorsal: number;
+  clubName: string;
+  goalsOrPoints: number;
+}
+
+export interface DtManagerProfile {
+  name: string;
+  gender: ManagerGender;
+  career: string;
+  facultad: string;
+  careerYearsTotal: number;
+  currentYearIndex: number; // 1..careerYearsTotal
+  postgradoUsed: boolean;
+  reputation: number; // 0..100
+  seasonsCompleted: number;
+  totalWins: number;
+  totalDraws: number;
+  totalLosses: number;
+  titles: DtTrophy[];
+  clubsManaged: string[];
+  coachedPlayersHistory: DtCoachedPlayerRecord[];
 }
 
 export interface DtJobOffer {
@@ -481,38 +372,12 @@ export interface DtJobOffer {
   message: string;
 }
 
-export interface DtSettings {
-  primaryColor: string;
-  awayColor: string;
-  kitPattern: DtKitPattern;
-  fanClubName: string;
-  fanChant: string;
-  stadiumName: string;
-  periodDurationSeconds: number;
-  soundEnabled: boolean;
-  defaultSimSpeed: 1 | 2;
-}
-
-export type DtFundraiserType = 'COMPLETADA' | 'RIFA' | 'AUSPICIO';
-
-export interface DtFundraiserState {
-  lastUsedByType: Partial<Record<DtFundraiserType, string>>;
-  totalRaised: number;
-}
-
-export interface DtMechonCandidate {
-  id: string;
-  player: DtPlayer;
-  potentialHint: string;
-  scoutNote: string;
-  signed?: boolean;
-}
-
-export interface DtMechonesTrial {
-  seasonYear: number;
-  candidates: DtMechonCandidate[];
-  signedCount: number;
-  maxSignings: number;
+export interface DtDivisionMovement {
+  clubId: string;
+  clubName: string;
+  fromDiv: 1 | 2 | 3;
+  toDiv: 1 | 2 | 3;
+  reason: string;
 }
 
 export interface DtTotyEntry {
@@ -520,15 +385,21 @@ export interface DtTotyEntry {
   playerId: string;
   playerName: string;
   position: string;
+  dorsal: number;
+  ovr: number;
   clubId: string;
   clubName: string;
   clubSigla: string;
   clubEscudo?: string;
-  ovr: number;
+  clubColor?: string;
+  isUserClub: boolean;
+  pj: number;
   goalsOrPoints: number;
   assistsOrRebounds: number;
+  cleanSheets?: number;
   avgRating: number;
-  isUserClub: boolean;
+  /** Team stage or rank context shown during the Gala reveal. */
+  teamHighlight?: string;
 }
 
 export interface DtSeasonAwards {
@@ -538,35 +409,31 @@ export interface DtSeasonAwards {
   bestDefender: DtTotyEntry | null;
   bestYoungster: DtTotyEntry | null;
   bestManagerName: string;
-  bestManagerClub: string;
+  bestManagerClub?: string;
   toty: DtTotyEntry[];
   userAwardBonusPoints: number;
 }
 
-export type DtPhase =
-  | 'setup'
-  | 'team-select'
-  | 'signing'
-  | 'hub'
-  | 'matchday'
-  | 'farewell';
+export type DtFundraiserType = 'COMPLETADA' | 'RIFA' | 'AUSPICIO';
 
-export type DtHubTab =
-  | 'central'
-  | 'notificaciones'
-  | 'plantilla'
-  | 'tactica'
-  | 'traspasos'
-  | 'gestion'
-  | 'calendario'
-  | 'ajustes';
+export interface DtFundraiserTracker {
+  lastUsedByType: Partial<Record<DtFundraiserType, string>>;
+  totalRaised: number;
+}
 
-export interface DtDivisionMovement {
-  clubId: string;
-  clubName: string;
-  fromDiv: 1 | 2 | 3;
-  toDiv: 1 | 2 | 3;
-  reason: string;
+export interface DtMechonCandidate {
+  id: string;
+  player: DtPlayer;
+  scoutNote: string;
+  potentialHint: string;
+  signed: boolean;
+}
+
+export interface DtMechonesTrial {
+  seasonYear: number;
+  candidates: DtMechonCandidate[];
+  maxSignings: number;
+  signedCount: number;
 }
 
 export interface DtSeasonSummary {
@@ -582,18 +449,50 @@ export interface DtSeasonSummary {
   verdictMessage: string;
   jobOffers: DtJobOffer[];
   divisionMovements?: DtDivisionMovement[];
-  championsByDivision?: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }>;
+  championsByDivision?: Array<{ divisionLevel: 1 | 2 | 3; clubId?: string; clubName: string }>;
   awards?: DtSeasonAwards;
 }
 
+export interface DtSettings {
+  primaryColor: string;
+  awayColor: string;
+  kitPattern: DtKitPattern;
+  fanClubName: string;
+  fanChant: string;
+  stadiumName: string;
+  periodDurationSeconds: number; // default 30s per half / quarter / set
+  soundEnabled: boolean;
+  defaultSimSpeed: 1 | 2;
+}
+
+export type DtHubTab =
+  | 'central'
+  | 'notificaciones'
+  | 'plantilla'
+  | 'tactica'
+  | 'traspasos'
+  | 'gestion'
+  | 'calendario'
+  | 'ajustes';
+
+export type DtCareerPhase = 'signing' | 'hub' | 'matchday' | 'farewell';
+
+export type DtSeasonStage =
+  | 'SEMESTRE_1'
+  | 'VENTANA_TRASPASOS'
+  | 'SEMESTRE_2'
+  | 'FIN_TEMPORADA';
+
 export interface DtCareerState {
   id: string;
-  version: number;
-  phase: DtPhase;
+  version?: number;
+  createdAt?: string;
+  phase: DtCareerPhase;
   activeTab: DtHubTab;
   disciplineGroup: DtDisciplineGroup;
-  seasonYear: number;
-  currentDateISO: string;
+  seasonYear: number; // starts at 2027
+  currentDateISO: string; // YYYY-MM-DD
+  seasonStage: DtSeasonStage;
   transferWindowStartISO: string;
   transferWindowEndISO: string;
   manager: DtManagerProfile;
@@ -605,26 +504,137 @@ export interface DtCareerState {
   newsFeed: DtNewsPost[];
   pendingTransfers: DtPendingTransfer[];
   calendarEvents: DtCalendarEvent[];
-  settings: DtSettings;
   activeMatchId: string | null;
-  seasonStage: 'SEMESTRE_1' | 'VENTANA_TRASPASOS' | 'SEMESTRE_2' | 'FIN_TEMPORADA';
-  copaFacultadChampionId?: string;
-  seasonSummary?: DtSeasonSummary | null;
-  farewellMatchId?: string | null;
-  farewellMatchPlayed?: boolean;
-  savedToLeaderboard?: boolean;
-  fundraisers?: DtFundraiserState;
+  copaFacultadChampionId?: string | null;
+  seasonSummary: DtSeasonSummary | null;
+  farewellMatchId: string | null;
+  farewellMatchPlayed: boolean;
+  savedToLeaderboard: boolean;
+  settings: DtSettings;
+  fundraisers?: DtFundraiserTracker;
   mechonesTrial?: DtMechonesTrial;
   awardsHistory?: DtSeasonAwards[];
+  /** When set to seasonYear, opens the interactive NOT F.C TOTY Gala reveal ceremony. */
+  totyGalaPendingYear?: number | null;
+  /** Seasons where the TOTY Gala has already been triggered so it runs once per year. */
+  totyGalaCompletedYears?: number[];
 }
 
-export interface SquadLimitValidation {
-  valid: boolean;
-  reason?: string;
-  squadCount: number;
+export interface DtDisciplineGroupMeta {
+  id: DtDisciplineGroup;
+  label: string;
+  shortLabel: string;
+  sportType: SportType;
+  disciplineIds: DisciplineId[];
+  hasDivisions: boolean;
+  startersCount: number;
   maxSquadSize: number;
-  externalsCount: number;
   maxExternals: number;
-  ufroSelectedCount: number;
   maxUfroSelected: number;
+  formations: string[];
+  periodsCount: number;
+  defaultPeriodSeconds?: number;
+  periodLabel: string;
 }
+
+export const DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] = [
+  {
+    id: 'f7-h',
+    label: 'Fútbol 7 Varones',
+    shortLabel: 'Fútbol 7 (H)',
+    sportType: 'futbol7',
+    disciplineIds: ['f7-h-1', 'f7-h-2', 'f7-h-3'],
+    hasDivisions: true,
+    startersCount: 7,
+    maxSquadSize: 16,
+    maxExternals: 4,
+    maxUfroSelected: 4,
+    formations: ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'],
+    periodsCount: 2,
+    periodLabel: 'Tiempo',
+  },
+  {
+    id: 'f7-m',
+    label: 'Fútbol 7 Mujeres',
+    shortLabel: 'Fútbol 7 (M)',
+    sportType: 'futbol7',
+    disciplineIds: ['f7-m'],
+    hasDivisions: false,
+    startersCount: 7,
+    maxSquadSize: 16,
+    maxExternals: 4,
+    maxUfroSelected: 4,
+    formations: ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'],
+    periodsCount: 2,
+    periodLabel: 'Tiempo',
+  },
+  {
+    id: 'basquet-h',
+    label: 'Básquetbol 5v5 Varones',
+    shortLabel: 'Básquetbol 5v5',
+    sportType: 'basquetbol',
+    disciplineIds: ['basquet-h'],
+    hasDivisions: false,
+    startersCount: 5,
+    maxSquadSize: 12,
+    maxExternals: 3,
+    maxUfroSelected: 4,
+    formations: ['2-1-2 Zona', '1-2-2 Presión', '5-Out Abierto', '1-3-1 Trampa'],
+    periodsCount: 4,
+    periodLabel: 'Cuarto',
+  },
+  {
+    id: 'basquet-3x3-m',
+    label: 'Básquetbol 3x3 Mujeres',
+    shortLabel: 'Básquetbol 3x3',
+    sportType: 'basquetbol3x3',
+    disciplineIds: ['basquet-3x3-m'],
+    hasDivisions: false,
+    startersCount: 3,
+    maxSquadSize: 6,
+    maxExternals: 2,
+    maxUfroSelected: 2,
+    formations: ['Triángulo 1-2', 'Aislamiento 2-1', 'Pick & Roll'],
+    periodsCount: 2,
+    periodLabel: 'Bloque',
+  },
+  {
+    id: 'voley-m',
+    label: 'Voleibol Mujeres',
+    shortLabel: 'Voleibol (M)',
+    sportType: 'voleibol',
+    disciplineIds: ['voley-m'],
+    hasDivisions: false,
+    startersCount: 6,
+    maxSquadSize: 12,
+    maxExternals: 3,
+    maxUfroSelected: 4,
+    formations: ['5-1 Clásico', '4-2 Ofensivo', '6-2 Rotación'],
+    periodsCount: 3,
+    periodLabel: 'Set',
+  },
+  {
+    id: 'voley-h',
+    label: 'Voleibol Varones',
+    shortLabel: 'Voleibol (H)',
+    sportType: 'voleibol',
+    disciplineIds: ['voley-h'],
+    hasDivisions: false,
+    startersCount: 6,
+    maxSquadSize: 12,
+    maxExternals: 3,
+    maxUfroSelected: 4,
+    formations: ['5-1 Clásico', '4-2 Ofensivo', '6-2 Rotación'],
+    periodsCount: 3,
+    periodLabel: 'Set',
+  },
+];
+
+export const DT_DISCIPLINE_GROUP_MAP: Record<DtDisciplineGroup, DtDisciplineGroupMeta> =
+  DT_DISCIPLINE_GROUPS.reduce(
+    (acc, item) => {
+      acc[item.id] = item;
+      return acc;
+    },
+    {} as Record<DtDisciplineGroup, DtDisciplineGroupMeta>
+  );

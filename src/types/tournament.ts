@@ -579,6 +579,48 @@ export interface HomeFeaturedConfig {
   updatedAt?: string;
 }
 
+export type HomeBlockId =
+  | 'hero'
+  | 'toty'
+  | 'news'
+  | 'calendar'
+  | 'transfers'
+  | 'matches'
+  | 'panorama'
+  | 'disciplines';
+
+export type HomeBlockCtaSection =
+  | 'posiciones'
+  | 'equipos'
+  | 'jugadores'
+  | 'votaciones'
+  | 'toty'
+  | 'galeria'
+  | 'inscripciones'
+  | 'transferencias-publicas'
+  | 'minijuegos'
+  | 'noticias';
+
+export interface HomeBlockConfig {
+  id: HomeBlockId;
+  visible: boolean;
+  kicker?: string;
+  title?: string;
+  titleAccent?: string;
+  titleSuffix?: string;
+  subtitle?: string;
+  primaryCtaLabel?: string;
+  primaryCtaSection?: HomeBlockCtaSection;
+  secondaryCtaLabel?: string;
+  secondaryCtaSection?: HomeBlockCtaSection;
+  showMetricsStrip?: boolean;
+}
+
+export interface HomeBlocksConfig {
+  blocks: HomeBlockConfig[];
+  updatedAt?: string;
+}
+
 export interface VotingSectionsConfig {
   toty: boolean;
   potm: boolean;
@@ -611,6 +653,8 @@ export interface TotyRevealConfig {
 export interface TournamentState {
   temporada: string;
   homeFeatured?: HomeFeaturedConfig;
+  /** Admin-editable block order, visibility, headings, and CTAs for the public home page. */
+  homeBlocks?: HomeBlocksConfig;
   /** Admin-controlled visibility for each voting section (TOTY, POTM, MVP, Posiciones). */
   votingSections?: VotingSectionsConfig;
   configs: Record<DisciplineId, DisciplineFormatConfig>;

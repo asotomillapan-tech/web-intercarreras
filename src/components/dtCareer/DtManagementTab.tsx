@@ -49,6 +49,7 @@ interface DtManagementTabProps {
   onApplyToClub: (clubId: string) => { accepted: boolean; message: string };
   onStartNextSeason: (targetClubId: string, enrollPostgrado: boolean) => void;
   onTriggerFarewell: () => void;
+  onOpenTotyGala?: (seasonYear?: number) => void;
   onRunFundraiser: (type: DtFundraiserType) => {
     amountRaised: number;
     message: string;
@@ -63,6 +64,7 @@ export function DtManagementTab({
   onApplyToClub,
   onStartNextSeason,
   onTriggerFarewell,
+  onOpenTotyGala,
   onRunFundraiser,
 }: DtManagementTabProps) {
   const [jobMessage, setJobMessage] = useState<string | null>(null);
@@ -1172,37 +1174,50 @@ export function DtManagementTab({
                     </p>
                   </div>
 
-                  {state.awardsHistory && state.awardsHistory.length > 0 && (
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenTotyGala && (
                       <button
                         type="button"
-                        onClick={() => setSelectedAwardsYear('current')}
-                        className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
-                          selectedAwardsYear === 'current'
-                            ? 'bg-white text-[#050507] border-white'
-                            : 'bg-[#111117] border-white/[0.1] text-zinc-400'
-                        }`}
+                        id="btn-dt-open-toty-gala"
+                        onClick={() => onOpenTotyGala(activeAwards.seasonYear)}
+                        className="min-h-[34px] px-4 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/45 text-amber-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        {state.seasonYear}
+                        <Crown className="w-3.5 h-3.5" />
+                        <span>Revivir Gala TOTY {activeAwards.seasonYear}</span>
                       </button>
-                      {state.awardsHistory
-                        .filter((a) => a.seasonYear !== state.seasonYear)
-                        .map((a) => (
-                          <button
-                            key={a.seasonYear}
-                            type="button"
-                            onClick={() => setSelectedAwardsYear(a.seasonYear)}
-                            className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
-                              selectedAwardsYear === a.seasonYear
-                                ? 'bg-white text-[#050507] border-white'
-                                : 'bg-[#111117] border-white/[0.1] text-zinc-400'
-                            }`}
-                          >
-                            {a.seasonYear}
-                          </button>
-                        ))}
-                    </div>
-                  )}
+                    )}
+                    {state.awardsHistory && state.awardsHistory.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAwardsYear('current')}
+                          className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                            selectedAwardsYear === 'current'
+                              ? 'bg-white text-[#050507] border-white'
+                              : 'bg-[#111117] border-white/[0.1] text-zinc-400'
+                          }`}
+                        >
+                          {state.seasonYear}
+                        </button>
+                        {state.awardsHistory
+                          .filter((a) => a.seasonYear !== state.seasonYear)
+                          .map((a) => (
+                            <button
+                              key={a.seasonYear}
+                              type="button"
+                              onClick={() => setSelectedAwardsYear(a.seasonYear)}
+                              className={`px-3 py-1 rounded-full text-[11px] font-mono border cursor-pointer ${
+                                selectedAwardsYear === a.seasonYear
+                                  ? 'bg-white text-[#050507] border-white'
+                                  : 'bg-[#111117] border-white/[0.1] text-zinc-400'
+                              }`}
+                            >
+                              {a.seasonYear}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Individual Gala Awards */}

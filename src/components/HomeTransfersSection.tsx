@@ -8,7 +8,8 @@ import {
   getSportCategoryForDiscipline,
   SPORT_FILTER_LABELS,
 } from '../domain/transfersEngine';
-import type { AppUserProfile, TransferRecord } from '../types/tournament';
+import { resolveHomeBlockText } from '../domain/homeBlocksEngine';
+import type { AppUserProfile, HomeBlockConfig, TransferRecord } from '../types/tournament';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 
@@ -16,6 +17,8 @@ interface HomeTransfersSectionProps {
   transfers: TransferRecord[];
   temporada: string;
   currentUser: AppUserProfile | null;
+  sectionIndex?: string;
+  blockConfig?: HomeBlockConfig;
   onInspectTeam: (teamId: string) => void;
   onNavigate: (section: NavSection) => void;
 }
@@ -24,6 +27,8 @@ export function HomeTransfersSection({
   transfers,
   temporada,
   currentUser,
+  sectionIndex = '05',
+  blockConfig,
   onInspectTeam,
   onNavigate,
 }: HomeTransfersSectionProps) {
@@ -47,13 +52,26 @@ export function HomeTransfersSection({
       <RevealSection>
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
           <div className="space-y-2.5">
-            <SectionKicker index="05" label="Mercado Oficial" />
+            <SectionKicker
+              index={sectionIndex}
+              label={resolveHomeBlockText(blockConfig?.kicker, temporada) || 'Mercado Oficial'}
+            />
             <h2
               id="home-transfers-heading"
               className="text-3xl sm:text-4xl font-medium tracking-[-0.03em] text-white"
             >
-              Últimas <span className="font-editorial text-[#c8ceff]">transferencias</span>
+              {resolveHomeBlockText(blockConfig?.title, temporada) || 'Últimas'}{' '}
+              {blockConfig?.titleAccent !== '' && (
+                <span className="font-editorial text-[#c8ceff]">
+                  {resolveHomeBlockText(blockConfig?.titleAccent, temporada) || 'transferencias'}
+                </span>
+              )}
             </h2>
+            {resolveHomeBlockText(blockConfig?.subtitle, temporada) && (
+              <p className="text-sm text-zinc-400 max-w-2xl">
+                {resolveHomeBlockText(blockConfig?.subtitle, temporada)}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -69,10 +87,16 @@ export function HomeTransfersSection({
             )}
             <button
               type="button"
-              onClick={() => onNavigate('transferencias-publicas')}
+              onClick={() => {
+                if (blockConfig?.primaryCtaSection === 'noticias') {
+                  document.getElementById('home-news-heading')?.scrollIntoView({ behavior: 'smooth' });
+                } else {
+                  onNavigate(blockConfig?.primaryCtaSection ?? 'transferencias-publicas');
+                }
+              }}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.12] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
             >
-              <span>Ver todas</span>
+              <span>{blockConfig?.primaryCtaLabel?.trim() || 'Ver todas'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

@@ -31,13 +31,175 @@ function diffDays(fromISO: string, toISO: string): number {
 // 1. GALA DE PREMIOS & TOTY (TEAM OF THE YEAR)
 // ---------------------------------------------------------------------------
 
+function normalizePosKey(pos: string): string {
+  return (pos || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+}
+
+function makeFanHandle(fanClubName?: string, fallbackSigla?: string): string {
+  const clean = (fanClubName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+  if (clean.length >= 3) return `@${clean.slice(0, 22)}`;
+  return `@barra.${(fallbackSigla ?? 'ufro').toLowerCase()}`;
+}
+
+interface ClubCampaignContext {
+  clubId: string;
+  wins: number;
+  draws: number;
+  losses: number;
+  played: number;
+  gf: number;
+  gc: number;
+  points: number;
+  rank: number;
+  stageRank: number;
+  highlight: string;
+  seasonBonus: number;
+}
+
+function buildClubCampaignContexts(state: DtCareerState): Map<string, ClubCampaignContext> {
+  const byClub = new Map<string, ClubCampaignContext>();
+  for (const club of state.clubs) {
+    byClub.set(club.id, {
+      clubId: club.id,
+      wins: 0,
+      draws: 0,
+      losses: 0,
+      played: 0,
+      gf: 0,
+      gc: 0,
+      points: 0,
+      rank: 99,
+      stageRank: 0,
+      highlight: `División ${club.divisionLevel}`,
+      seasonBonus: 0,
+    });
+  }
+
+  for (const m of state.matches) {
+    if (!m.played) continue;
+    const h = byClub.get(m.homeClubId);
+    const a = byClub.get(m.awayClubId);
+    if (!h || !a) continue;
+
+    h.played += 1;
+    a.played += 1;
+    h.gf += m.homeScore;
+    h.gc += m.awayScore;
+    a.gf += m.awayScore;
+    a.gc += m.homeScore;
+
+    const penWin = m.penaltyShootout?.winnerSide;
+    const homeWon = m.homeScore > m.awayScore || (m.homeScore === m.awayScore && penWin === 'home');
+    const awayWon = m.awayScore > m.homeScore || (m.homeScore === m.awayScore && penWin === 'away');
+
+    if (homeWon) {
+      h.wins += 1;
+      a.losses += 1;
+      if (m.competition === 'LIGA') h.points += 3;
+    } else if (awayWon) {
+      a.wins += 1;
+      h.losses += 1;
+      if (m.competition === 'LIGA') a.points += 3;
+    } else {
+      h.draws += 1;
+      a.draws += 1;
+      if (m.competition === 'LIGA') {
+        h.points += 1;
+        a.points += 1;
+      }
+    }
+
+    if (
+      m.competition === 'PLAYOFFS' ||
+      m.competition === 'FINAL_FOUR' ||
+      m.competition === 'COPA_FACULTAD' ||
+      m.competition === 'INTERFACULTAD'
+    ) {
+      const round = (m.roundLabel || '').toLowerCase();
+      if (round.includes('final') && !round.includes('semi')) {
+        h.stageRank = Math.max(h.stageRank, homeWon ? 5 : 4);
+        a.stageRank = Math.max(a.stageRank, awayWon ? 5 : 4);
+      } else if (round.includes('tercer')) {
+        h.stageRank = Math.max(h.stageRank, homeWon ? 3 : 2);
+        a.stageRank = Math.max(a.stageRank, awayWon ? 3 : 2);
+      } else if (round.includes('semi')) {
+        h.stageRank = Math.max(h.stageRank, 2);
+        a.stageRank = Math.max(a.stageRank, 2);
+      } else if (round.includes('cuarto')) {
+        h.stageRank = Math.max(h.stageRank, 1);
+        a.stageRank = Math.max(a.stageRank, 1);
+      }
+    }
+  }
+
+  // Rank clubs within each division
+  const byDiv = new Map<number, DtClub[]>();
+  for (const club of state.clubs) {
+    const arr = byDiv.get(club.divisionLevel) ?? [];
+    arr.push(club);
+    byDiv.set(club.divisionLevel, arr);
+  }
+  for (const [divLevel, clubsInDiv] of byDiv.entries()) {
+    const ordered = [...clubsInDiv].sort((c1, c2) => {
+      const a = byClub.get(c1.id)!;
+      const b = byClub.get(c2.id)!;
+      return b.points - a.points || (b.gf - b.gc) - (a.gf - a.gc) || b.gf - a.gf;
+    });
+    ordered.forEach((club, idx) => {
+      const ctx = byClub.get(club.id)!;
+      ctx.rank = idx + 1;
+      const winRate = ctx.played > 0 ? ctx.wins / ctx.played : 0.45;
+      const divWeight = divLevel === 1 ? 14 : divLevel === 2 ? 6 : 0;
+      const stageWeight =
+        ctx.stageRank >= 5
+          ? 20
+          : ctx.stageRank === 4
+            ? 14
+            : ctx.stageRank === 3
+              ? 10
+              : ctx.stageRank === 2
+                ? 7
+                : ctx.stageRank === 1
+                  ? 4
+                  : 0;
+      ctx.seasonBonus = divWeight + stageWeight + winRate * 18 + Math.max(0, 6 - ctx.rank) * 2.2;
+
+      if (ctx.stageRank >= 5) {
+        ctx.highlight = `Campeón ${state.seasonYear}`;
+      } else if (ctx.stageRank === 4) {
+        ctx.highlight = `Subcampeón ${state.seasonYear}`;
+      } else if (ctx.stageRank === 3) {
+        ctx.highlight = `3er Lugar ${state.seasonYear}`;
+      } else if (ctx.stageRank === 2) {
+        ctx.highlight = `Semifinalista ${state.seasonYear}`;
+      } else if (ctx.rank <= 3 && ctx.played > 0) {
+        ctx.highlight = `${ctx.rank}° en ${divLevel === 1 ? 'Primera' : divLevel === 2 ? 'Segunda' : 'Tercera'}`;
+      } else {
+        ctx.highlight = ctx.played > 0 ? `${ctx.rank}° lugar (${ctx.wins}G-${ctx.draws}E-${ctx.losses}P)` : `Plantel ${state.seasonYear}`;
+      }
+    });
+  }
+
+  return byClub;
+}
+
 function toTotyEntry(
   player: DtPlayer,
   slotLabel: string,
   clubMap: Map<string, DtClub>,
+  clubContexts: Map<string, ClubCampaignContext>,
   userClubId: string
 ): DtTotyEntry {
   const club = clubMap.get(player.teamId);
+  const ctx = clubContexts.get(player.teamId);
   const avgRating =
     player.stats.pj > 0
       ? Number((player.stats.ratingSum / player.stats.pj).toFixed(2))
@@ -47,50 +209,71 @@ function toTotyEntry(
     playerId: player.id,
     playerName: player.name,
     position: player.position,
+    dorsal: player.dorsal,
     clubId: club?.id ?? player.teamId,
     clubName: club?.nombre ?? 'Club UFRO',
     clubSigla: club?.sigla ?? 'UFRO',
     clubEscudo: club?.escudo,
+    clubColor: club?.primaryColor,
     ovr: player.ovr,
+    pj: player.stats.pj,
     goalsOrPoints: player.stats.goalsOrPoints,
     assistsOrRebounds: player.stats.assistsOrRebounds,
+    cleanSheets: player.stats.cleanSheets,
     avgRating,
     isUserClub: player.teamId === userClubId,
+    teamHighlight: ctx?.highlight ?? (club?.stage2026Label || 'Intercarreras UFRO'),
   };
 }
 
-function playerSeasonScore(p: DtPlayer): number {
+function playerSeasonScore(
+  p: DtPlayer,
+  clubContexts: Map<string, ClubCampaignContext>
+): number {
   const avgRating = p.stats.pj > 0 ? p.stats.ratingSum / p.stats.pj : 6.0;
+  const ctx = clubContexts.get(p.teamId);
+  const posKey = normalizePosKey(p.position);
+  const isDefRole =
+    posKey === 'POR' || posKey === 'DEF' || posKey === 'LIBERO' || posKey === 'CENTRAL';
+  const defensiveBonus = isDefRole
+    ? p.stats.cleanSheets * 7.5 +
+      (ctx && ctx.played > 0 ? Math.max(0, 2.2 - ctx.gc / ctx.played) * 6.5 : 0)
+    : p.stats.cleanSheets * 2.0;
+
   return (
-    avgRating * 18 +
-    p.stats.goalsOrPoints * 4.5 +
-    p.stats.assistsOrRebounds * 2.5 +
-    p.stats.blocksOrAces * 2.2 +
-    p.stats.cleanSheets * 4.0 +
+    avgRating * 19 +
+    p.stats.goalsOrPoints * (isDefRole ? 5.2 : 4.6) +
+    p.stats.assistsOrRebounds * 2.8 +
+    p.stats.blocksOrAces * 2.4 +
+    defensiveBonus +
     p.ovr * 0.65 +
-    Math.min(p.stats.pj, 12) * 1.2
+    Math.min(p.stats.pj, 16) * 1.45 +
+    (ctx?.seasonBonus ?? 0)
   );
 }
 
 /**
  * Computes annual Awards Gala & TOTY (Team of the Year) for the current discipline.
- * Can be called live mid-season for a projected TOTY or at season end for final awards.
+ * Can be called live mid-season for a projected TOTY or at the annual TOTY Gala.
  */
 export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const clubMap = new Map(state.clubs.map((c) => [c.id, c]));
+  const clubContexts = buildClubCampaignContexts(state);
   const activePlayers = state.players.filter(
     (p) => p.teamId !== 'FREE_AGENT' && clubMap.has(p.teamId)
   );
 
-  const ranked = [...activePlayers].sort((a, b) => playerSeasonScore(b) - playerSeasonScore(a));
+  const ranked = [...activePlayers].sort(
+    (a, b) => playerSeasonScore(b, clubContexts) - playerSeasonScore(a, clubContexts)
+  );
   const mvpPlayer = ranked[0] ?? null;
 
   const scorerRanked = [...activePlayers].sort((a, b) => {
     if (b.stats.goalsOrPoints !== a.stats.goalsOrPoints) {
       return b.stats.goalsOrPoints - a.stats.goalsOrPoints;
     }
-    return playerSeasonScore(b) - playerSeasonScore(a);
+    return playerSeasonScore(b, clubContexts) - playerSeasonScore(a, clubContexts);
   });
   const topScorerPlayer = scorerRanked[0] ?? null;
 
@@ -99,21 +282,23 @@ export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
       ? new Set(['POR', 'DEF'])
       : meta.sportType === 'voleibol'
         ? new Set(['LIBERO', 'CENTRAL'])
-        : new Set(['PIVOT', 'ALA-PIV']);
-  const defPool = ranked.filter((p) => defPositions.has(p.position));
+        : new Set(['PIVOT', 'ALA-PIVOT', 'ALA-PIV']);
+  const defPool = ranked.filter((p) => defPositions.has(normalizePosKey(p.position)));
   const bestDefPlayer =
     [...(defPool.length > 0 ? defPool : ranked)].sort(
       (a, b) =>
-        b.stats.cleanSheets * 6 +
+        b.stats.cleanSheets * 7 +
         b.stats.blocksOrAces * 3.5 +
-        playerSeasonScore(b) -
-        (a.stats.cleanSheets * 6 + a.stats.blocksOrAces * 3.5 + playerSeasonScore(a))
+        playerSeasonScore(b, clubContexts) -
+        (a.stats.cleanSheets * 7 +
+          a.stats.blocksOrAces * 3.5 +
+          playerSeasonScore(a, clubContexts))
     )[0] ?? null;
 
   const youthPool = ranked.filter((p) => p.age <= 20);
   const bestYoungPlayer = (youthPool.length > 0 ? youthPool : ranked)[0] ?? null;
 
-  // Build authentic sport-specific TOTY lineup
+  // Build authentic sport-specific TOTY lineup (accent-insensitive matching)
   const totySlots: Array<{ label: string; preferredPositions: string[] }> =
     meta.sportType === 'futbol7'
       ? [
@@ -132,20 +317,20 @@ export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
             { label: 'PUNTA', preferredPositions: ['PUNTA'] },
             { label: 'PUNTA', preferredPositions: ['PUNTA'] },
             { label: 'CENTRAL', preferredPositions: ['CENTRAL'] },
-            { label: 'LIBERO', preferredPositions: ['LIBERO'] },
+            { label: 'LÍBERO', preferredPositions: ['LIBERO'] },
           ]
         : meta.sportType === 'basquetbol'
           ? [
               { label: 'BASE', preferredPositions: ['BASE'] },
               { label: 'ESCOLTA', preferredPositions: ['ESCOLTA'] },
               { label: 'ALERO', preferredPositions: ['ALERO'] },
-              { label: 'ALA-PIV', preferredPositions: ['ALA-PIV'] },
-              { label: 'PIVOT', preferredPositions: ['PIVOT'] },
+              { label: 'ALA-PÍVOT', preferredPositions: ['ALA-PIVOT', 'ALA-PIV'] },
+              { label: 'PÍVOT', preferredPositions: ['PIVOT'] },
             ]
           : [
               { label: 'BASE', preferredPositions: ['BASE'] },
               { label: 'ALERO', preferredPositions: ['ALERO'] },
-              { label: 'PIVOT', preferredPositions: ['PIVOT'] },
+              { label: 'PÍVOT', preferredPositions: ['PIVOT'] },
             ];
 
   const pickedIds = new Set<string>();
@@ -153,11 +338,13 @@ export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
   for (const slot of totySlots) {
     const match =
       ranked.find(
-        (p) => !pickedIds.has(p.id) && slot.preferredPositions.includes(p.position)
+        (p) =>
+          !pickedIds.has(p.id) &&
+          slot.preferredPositions.includes(normalizePosKey(p.position))
       ) ?? ranked.find((p) => !pickedIds.has(p.id));
     if (match) {
       pickedIds.add(match.id);
-      toty.push(toTotyEntry(match, slot.label, clubMap, state.userClubId));
+      toty.push(toTotyEntry(match, slot.label, clubMap, clubContexts, state.userClubId));
     }
   }
 
@@ -165,13 +352,19 @@ export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
   const userClub = clubMap.get(state.userClubId);
   const topDivClub = [...state.clubs]
     .filter((c) => c.divisionLevel === 1)
-    .sort((a, b) => b.strengthOvr - a.strengthOvr)[0];
+    .sort((a, b) => {
+      const ca = clubContexts.get(a.id);
+      const cb = clubContexts.get(b.id);
+      return (cb?.seasonBonus ?? 0) - (ca?.seasonBonus ?? 0) || b.strengthOvr - a.strengthOvr;
+    })[0];
   const userWonTitleThisYear = state.manager.titles.some(
     (t) => t.seasonYear === state.seasonYear
   );
+  const userCtx = userClub ? clubContexts.get(userClub.id) : undefined;
   const userIsBestManager =
     userWonTitleThisYear ||
-    (userClub ? userClub.boardSatisfaction >= 78 : false);
+    (userCtx ? userCtx.rank === 1 && userCtx.played >= 3 : false) ||
+    (userClub ? userClub.boardSatisfaction >= 80 : false);
 
   const bestManagerName = userIsBestManager
     ? state.manager.name
@@ -191,15 +384,15 @@ export function computeSeasonAwards(state: DtCareerState): DtSeasonAwards {
 
   return {
     seasonYear: state.seasonYear,
-    mvp: mvpPlayer ? toTotyEntry(mvpPlayer, 'MVP', clubMap, state.userClubId) : null,
+    mvp: mvpPlayer ? toTotyEntry(mvpPlayer, 'MVP', clubMap, clubContexts, state.userClubId) : null,
     topScorer: topScorerPlayer
-      ? toTotyEntry(topScorerPlayer, 'GOLEADOR', clubMap, state.userClubId)
+      ? toTotyEntry(topScorerPlayer, 'GOLEADOR', clubMap, clubContexts, state.userClubId)
       : null,
     bestDefender: bestDefPlayer
-      ? toTotyEntry(bestDefPlayer, 'DEFENSA', clubMap, state.userClubId)
+      ? toTotyEntry(bestDefPlayer, 'DEFENSA', clubMap, clubContexts, state.userClubId)
       : null,
     bestYoungster: bestYoungPlayer
-      ? toTotyEntry(bestYoungPlayer, 'REVELACIÓN', clubMap, state.userClubId)
+      ? toTotyEntry(bestYoungPlayer, 'REVELACIÓN', clubMap, clubContexts, state.userClubId)
       : null,
     bestManagerName,
     bestManagerClub,
@@ -514,8 +707,13 @@ export function runClubFundraiser(
     },
     comments: [
       {
+        handle: makeFanHandle(userClub.fanClubName, userClub.sigla),
+        text: `¡Presentes desde el minuto uno! ${userClub.fanClubName} siempre respaldando a ${userClub.sigla}. ${userClub.fanChant}`,
+        likes: 34,
+      },
+      {
         handle: '@campus.andresbello',
-        text: 'Así se sostiene el deporte universitario, tremendo esfuerzo de todo el equipo 🙌',
+        text: `Tremenda organización de ${userClub.fanClubName} y el plantel, así se sostiene el deporte UFRO 🙌`,
         likes: 21,
       },
     ],
@@ -640,14 +838,22 @@ export function applyPostMatchPressReply(
     },
     comments: [
       {
+        handle: makeFanHandle(userClub.fanClubName, userClub.sigla),
+        text:
+          tone === 'confident'
+            ? `${userClub.fanClubName} banca a muerte al profe 🔥 ${userClub.fanChant}`
+            : tone === 'praise-fans'
+              ? `¡A muerte con el equipo! ${userClub.fanClubName} jamás abandona en ${userClub.stadiumName} 🙌`
+              : `Con cabeza fría y trabajo, ${userClub.fanClubName} va a copar ${userClub.stadiumName} la próxima fecha.`,
+        likes: 36,
+      },
+      {
         handle: '@notintercarreras.fans',
         text:
           tone === 'confident'
-            ? 'Jajaja le puso picante el profe, se va a encender la próxima fecha 🔥'
-            : tone === 'praise-fans'
-              ? `Aguante la ${userClub.fanClubName} siempre presente 🙌`
-              : 'Muy correctas las palabras del DT, enfoque total en el campeonato.',
-        likes: 27,
+            ? `Se calentó la previa entre ${userClub.fanClubName} y la barra de ${rival?.sigla ?? 'la visita'} 👀`
+            : `Gran sintonía entre ${state.manager.name} y ${userClub.fanClubName}.`,
+        likes: 24,
       },
     ],
   };
