@@ -94,6 +94,7 @@ import { PressGalleryPanel } from './PressGalleryPanel';
 import { RefereeAssignmentPanel } from './RefereeAssignmentPanel';
 
 export type PanelSubTab =
+  | 'resumen'
   | 'arbitro'
   | 'designaciones'
   | 'galeria'
@@ -188,6 +189,7 @@ interface AdminRefereeViewProps {
   }>;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
   onSaveHomeBlocks: (config: HomeBlocksConfig) => Promise<void>;
+  onPreviewHome?: () => void;
   onRefreshUsers?: () => Promise<void> | void;
   syncHealth: SyncHealthSummary;
   onRetryCloudSync: () => void;
@@ -195,6 +197,7 @@ interface AdminRefereeViewProps {
 }
 
 const GENERAL_SUB_TABS: PanelSubTab[] = [
+  'resumen',
   'partidos',
   'equipos',
   'jugadores',
@@ -219,7 +222,7 @@ function getDefaultSubTabForPanel(
   panel: OfficialPanelId,
   user: AppUserProfile | null
 ): PanelSubTab {
-  if (panel === 'general') return 'partidos';
+  if (panel === 'general') return 'resumen';
   if (panel === 'prensa') {
     if (user?.role === 'fotografo') return 'galeria';
     if (canManageNews(user)) return 'noticias';
@@ -362,6 +365,7 @@ export function AdminRefereeView({
   onImportLocalTotyBackup,
   onSaveHomeFeatured,
   onSaveHomeBlocks,
+  onPreviewHome,
   onRefreshUsers,
   syncHealth,
   onRetryCloudSync,
@@ -871,6 +875,13 @@ export function AdminRefereeView({
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.06]">
             {effectivePanel === 'general' && canGeneral && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('resumen')}
+                  className={subTabClass(effectiveSubTab === 'resumen')}
+                >
+                  Resumen Operativo
+                </button>
                 <button
                   type="button"
                   onClick={() => setSubTab('partidos')}
@@ -1646,6 +1657,196 @@ export function AdminRefereeView({
           )}
 
         {/* ================= ADMINISTRACIÓN GENERAL ================= */}
+        {effectivePanel === 'general' && effectiveSubTab === 'resumen' && canGeneral && (() => {
+          const finishedWithoutSheet = state.matches.filter(
+            (m) => m.status === 'FINALIZADO' && !m.scoresheetValidation
+          );
+          const liveMatches = state.matches.filter((m) => m.status === 'EN_VIVO');
+          const pendingTransfers = (state.transfers ?? []).filter(
+            (t) => t.estado === 'PENDIENTE'
+          );
+          const totyPublic = Boolean(state.totyRevealConfig?.isPublic);
+          const votingCfg = state.votingSections;
+          const activeVotingsCount = [
+            votingCfg?.potm !== false,
+            votingCfg?.mvp !== false,
+            votingCfg?.posiciones !== false,
+            votingCfg?.toty !== false,
+          ].filter(Boolean).length;
+
+          return (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Resumen Operativo del Torneo</h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Pendientes críticos de planillas, mercado, votaciones y sincronización en un solo lugar.
+                  </p>
+                </div>
+                {onPreviewHome && (
+                  <button
+                    type="button"
+                    onClick={onPreviewHome}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#050507] hover:bg-[#c8ceff] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Ver portada en vivo
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">Sin planilla validada</span>
+                    <AlertCircle className={`w-4 h-4 ${finishedWithoutSheet.length > 0 ? 'text-amber-400' : 'text-emerald-400'}`} />
+                  </div>
+                  <p className="text-2xl font-semibold text-white tabular-nums">{finishedWithoutSheet.length}</p>
+                  <p className="text-[11px] text-zinc-500">
+                    {liveMatches.length > 0 ? `${liveMatches.length} partido(s) en vivo ahora` : 'Partidos finalizados pendientes de validación'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('partidos')}
+                    className="text-xs text-[#9ba5ff] hover:text-white font-medium cursor-pointer"
+                  >
+                    Revisar partidos →
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">Traspasos pendientes</span>
+                    <Users className={`w-4 h-4 ${pendingTransfers.length > 0 ? 'text-amber-400' : 'text-emerald-400'}`} />
+                  </div>
+                  <p className="text-2xl font-semibold text-white tabular-nums">{pendingTransfers.length}</p>
+                  <p className="text-[11px] text-zinc-500">
+                    Solicitudes esperando aprobación de destino o coordinación
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('jugadores')}
+                    className="text-xs text-[#9ba5ff] hover:text-white font-medium cursor-pointer"
+                  >
+                    Ver jugadores y planteles →
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">Votaciones &amp; TOTY</span>
+                    <Sparkles className="w-4 h-4 text-[#9ba5ff]" />
+                  </div>
+                  <p className="text-2xl font-semibold text-white tabular-nums">{activeVotingsCount}/4</p>
+                  <p className="text-[11px] text-zinc-500">
+                    Revelación TOTY: <span className={totyPublic ? 'text-emerald-400 font-medium' : 'text-zinc-300'}>{totyPublic ? 'Pública' : 'Oculta'}</span>
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('votaciones')}
+                      className="text-xs text-[#9ba5ff] hover:text-white font-medium cursor-pointer"
+                    >
+                      Votaciones →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('toty')}
+                      className="text-xs text-[#9ba5ff] hover:text-white font-medium cursor-pointer"
+                    >
+                      TOTY →
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">Sincronización Sheets</span>
+                    <RefreshCw className={`w-4 h-4 ${pendingSyncKeys.length > 0 ? 'text-amber-400' : 'text-emerald-400'}`} />
+                  </div>
+                  <p className="text-2xl font-semibold text-white tabular-nums">{pendingSyncKeys.length}</p>
+                  <p className="text-[11px] text-zinc-500">
+                    {pendingSyncKeys.length > 0 ? 'Planillas con cambios locales sin exportar' : 'Todas las hojas al día'}
+                  </p>
+                  {canManageAdminTabs && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('sheets')}
+                      className="text-xs text-[#9ba5ff] hover:text-white font-medium cursor-pointer"
+                    >
+                      Abrir Google Sheets →
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {finishedWithoutSheet.length > 0 && (
+                <div className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-200">
+                      Partidos finalizados sin planilla validada ({finishedWithoutSheet.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('partidos')}
+                      className="text-xs text-amber-300 hover:text-white font-medium cursor-pointer"
+                    >
+                      Gestionar todos →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {finishedWithoutSheet.slice(0, 6).map((m) => {
+                      const home = state.teams.find((t) => t.id === m.homeTeamId);
+                      const away = state.teams.find((t) => t.id === m.awayTeamId);
+                      return (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-[#0c0c10] border border-white/[0.06] px-3 py-2 text-xs"
+                        >
+                          <span className="truncate text-zinc-200">
+                            {home?.sigla ?? m.homeTeamId} {m.homeScore}–{m.awayScore} {away?.sigla ?? m.awayTeamId}
+                          </span>
+                          <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">{m.fecha}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-zinc-400">
+                  Accesos rápidos de configuración general:
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('portada')}
+                    className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+                  >
+                    Editar Portada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('equipos')}
+                    className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+                  >
+                    Equipos ({state.teams.length})
+                  </button>
+                  {canEditRoles && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('usuarios')}
+                      className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+                    >
+                      Roles y Usuarios ({state.users.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {effectivePanel === 'general' && effectiveSubTab === 'partidos' && canGeneral && (
           <AdminMatchEditor
             state={state}
@@ -1744,6 +1945,7 @@ export function AdminRefereeView({
             state={state}
             onSaveHomeBlocks={onSaveHomeBlocks}
             onSaveHomeFeatured={onSaveHomeFeatured}
+            onPreviewHome={onPreviewHome}
           />
         )}
       </div>

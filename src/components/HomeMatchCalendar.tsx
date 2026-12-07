@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Calendar as CalendarIcon,
+  CalendarPlus,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -54,6 +55,57 @@ interface HomeMatchCalendarProps {
 
 const WEEKDAY_HEADERS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
+function toLocalIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function downloadMatchIcs(match: Match, homeName: string, awayName: string, discLabel: string) {
+  const iso = normalizeMatchDateToIso(match.fecha);
+  if (!iso) return;
+  const [y, m, d] = iso.split('-');
+  const timeMatch = /(\d{1,2}):(\d{2})/.exec(match.hora || '');
+  const hh = timeMatch ? Number(timeMatch[1]) : 18;
+  const mm = timeMatch ? Number(timeMatch[2]) : 0;
+  const start = new Date(Number(y), Number(m) - 1, Number(d), hh, mm, 0);
+  const end = new Date(start.getTime() + 90 * 60 * 1000);
+  const fmt = (dt: Date) =>
+    `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}T${String(dt.getHours()).padStart(2, '0')}${String(dt.getMinutes()).padStart(2, '0')}00`;
+
+  const escapeIcs = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const summary = `${homeName} vs ${awayName} (${discLabel})`;
+  const location = match.cancha || 'Campus Andrés Bello UFRO, Temuco';
+  const desc = `Campeonato Intercarreras UFRO · ${discLabel} · ${match.fase === 'Grupos' ? match.groupName : match.fase}`;
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Intercarreras UFRO//Calendario Oficial//ES',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${match.id}@intercarreras-ufro`,
+    `DTSTAMP:${fmt(new Date())}`,
+    `DTSTART:${fmt(start)}`,
+    `DTEND:${fmt(end)}`,
+    `SUMMARY:${escapeIcs(summary)}`,
+    `LOCATION:${escapeIcs(location)}`,
+    `DESCRIPTION:${escapeIcs(desc)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `intercarreras-${iso}-${match.id.slice(0, 8)}.ics`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function HomeMatchCalendar({
   matches,
   teams,
@@ -77,6 +129,14 @@ export function HomeMatchCalendar({
   const [statusMode, setStatusMode] = useState<'PROGRAMADO' | 'ALL'>('PROGRAMADO');
   const [userToggledStatus, setUserToggledStatus] = useState(false);
   const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
+  const [quickRange, setQuickRange] = useState<'none' | 'today' | 'week'>('none');
+
+  const todayIso = useMemo(() => toLocalIsoDate(new Date()), []);
+  const weekEndIso = useMemo(() => {
+    const end = new Date();
+    end.setDate(end.getDate() + 7);
+    return toLocalIsoDate(end);
+  }, []);
 
   const initialMonth = useMemo(() => pickInitialCalendarMonth(matches), [matches]);
   const [viewYear, setViewYear] = useState(initialMonth.year);
@@ -160,6 +220,19 @@ export function HomeMatchCalendar({
   );
 
   const visibleDateGroups = useMemo(() => {
+    if (quickRange === 'today') {
+      const todayMatches = filteredMatches.filter(
+        (m) => normalizeMatchDateToIso(m.fecha) === todayIso
+      );
+      return groupMatchesByDate(todayMatches, sortOrder);
+    }
+    if (quickRange === 'week') {
+      const weekMatches = filteredMatches.filter((m) => {
+        const iso = normalizeMatchDateToIso(m.fecha);
+        return Boolean(iso && iso >= todayIso && iso <= weekEndIso);
+      });
+      return groupMatchesByDate(weekMatches, sortOrder);
+    }
     if (selectedDateIso) {
       const dayMatches = filteredMatches.filter(
         (m) => normalizeMatchDateToIso(m.fecha) === selectedDateIso
@@ -170,10 +243,33 @@ export function HomeMatchCalendar({
       return groupMatchesByDate(monthMatches, sortOrder);
     }
     return groupMatchesByDate(filteredMatches, sortOrder);
-  }, [selectedDateIso, filteredMatches, monthMatches, sortOrder]);
+  }, [quickRange, todayIso, weekEndIso, selectedDateIso, filteredMatches, monthMatches, sortOrder]);
+
+  const handleQuickToday = () => {
+    const now = new Date();
+    setQuickRange((prev) => (prev === 'today' ? 'none' : 'today'));
+    setSelectedDateIso(null);
+    setUserNavigatedMonth(true);
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth());
+    setUserToggledStatus(true);
+    setStatusMode('ALL');
+  };
+
+  const handleQuickWeek = () => {
+    const now = new Date();
+    setQuickRange((prev) => (prev === 'week' ? 'none' : 'week'));
+    setSelectedDateIso(null);
+    setUserNavigatedMonth(true);
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth());
+    setUserToggledStatus(true);
+    setStatusMode('ALL');
+  };
 
   const handlePrevMonth = () => {
     setUserNavigatedMonth(true);
+    setQuickRange('none');
     setSelectedDateIso(null);
     if (viewMonth === 0) {
       setViewYear((y) => y - 1);
@@ -185,6 +281,7 @@ export function HomeMatchCalendar({
 
   const handleNextMonth = () => {
     setUserNavigatedMonth(true);
+    setQuickRange('none');
     setSelectedDateIso(null);
     if (viewMonth === 11) {
       setViewYear((y) => y + 1);
@@ -200,6 +297,7 @@ export function HomeMatchCalendar({
     setStageFilter('ALL');
     setVenueFilter('ALL');
     setSortOrder('newest');
+    setQuickRange('none');
     setSelectedDateIso(null);
     setUserToggledStatus(false);
     setStatusMode(hasAnyScheduled ? 'PROGRAMADO' : 'ALL');
@@ -244,37 +342,66 @@ export function HomeMatchCalendar({
             )}
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] border border-white/[0.08] p-1 self-start lg:self-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setUserToggledStatus(true);
-                setStatusMode('PROGRAMADO');
-                setSelectedDateIso(null);
-              }}
-              className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                statusMode === 'PROGRAMADO'
-                  ? 'bg-white text-[#050507]'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Programados ({matches.filter((m) => m.status === 'PROGRAMADO').length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setUserToggledStatus(true);
-                setStatusMode('ALL');
-                setSelectedDateIso(null);
-              }}
-              className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                statusMode === 'ALL'
-                  ? 'bg-[#707ef9] text-white'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Todos ({matches.length})
-            </button>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <div className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] border border-white/[0.08] p-1">
+              <button
+                type="button"
+                onClick={handleQuickToday}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  quickRange === 'today'
+                    ? 'bg-[#707ef9] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Hoy
+              </button>
+              <button
+                type="button"
+                onClick={handleQuickWeek}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  quickRange === 'week'
+                    ? 'bg-[#707ef9] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Esta semana
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] border border-white/[0.08] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setUserToggledStatus(true);
+                  setStatusMode('PROGRAMADO');
+                  setQuickRange('none');
+                  setSelectedDateIso(null);
+                }}
+                className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusMode === 'PROGRAMADO' && quickRange === 'none'
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Programados ({matches.filter((m) => m.status === 'PROGRAMADO').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserToggledStatus(true);
+                  setStatusMode('ALL');
+                  setQuickRange('none');
+                  setSelectedDateIso(null);
+                }}
+                className={`px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusMode === 'ALL' && quickRange === 'none'
+                    ? 'bg-[#707ef9] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Todos ({matches.length})
+              </button>
+            </div>
           </div>
         </div>
 
@@ -384,7 +511,10 @@ export function HomeMatchCalendar({
                   <button
                     key={cell.dateIso}
                     type="button"
-                    onClick={() => setSelectedDateIso(isSelected ? null : cell.dateIso)}
+                    onClick={() => {
+                      setQuickRange('none');
+                      setSelectedDateIso(isSelected ? null : cell.dateIso);
+                    }}
                     aria-label={`${cell.dateIso}, ${cell.matchCount} partidos`}
                     aria-pressed={isSelected}
                     className={`min-h-[56px] p-1.5 flex flex-col items-center justify-between transition-colors cursor-pointer ${
@@ -458,7 +588,11 @@ export function HomeMatchCalendar({
               <div className="flex items-center gap-2 text-xs text-zinc-300">
                 <CalendarIcon className="w-4 h-4 text-[#9aa5ff] shrink-0" />
                 <span className="font-medium">
-                  {selectedDateLabel
+                  {quickRange === 'today'
+                    ? `Hoy · ${formatCalendarDateEs(todayIso).fullDateLabel}`
+                    : quickRange === 'week'
+                    ? 'Próximos 7 días'
+                    : selectedDateLabel
                     ? selectedDateLabel
                     : monthMatches.length > 0
                     ? `${MONTHS_LONG_ES[viewMonth]} ${viewYear}`
@@ -604,7 +738,25 @@ export function HomeMatchCalendar({
                                 </span>
                               )}
 
-                              <div className="flex items-center gap-3 text-xs">
+                              <div className="flex flex-wrap items-center gap-3 text-xs">
+                                {normalizeMatchDateToIso(match.fecha) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      downloadMatchIcs(
+                                        match,
+                                        home?.nombre ?? match.homeTeamId,
+                                        away?.nombre ?? match.awayTeamId,
+                                        disc.nombreCorto
+                                      )
+                                    }
+                                    title="Descargar recordatorio (.ics) para Google / Apple Calendar"
+                                    className="inline-flex items-center gap-1 text-zinc-400 hover:text-[#c8ceff] transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <CalendarPlus className="w-3.5 h-3.5" />
+                                    <span>Agendar</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => onOpenMatchModal(match)}

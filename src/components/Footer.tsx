@@ -38,6 +38,30 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
             <p className="text-sm text-zinc-500 max-w-sm leading-relaxed">
               Universidad de La Frontera, Temuco. Fútbol 7, Básquetbol y Voleibol oficial.
             </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <a
+                href="https://www.instagram.com/notintercarreras/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.09] text-xs text-zinc-300 hover:text-white transition-colors"
+              >
+                <span>Instagram</span>
+              </a>
+              <a
+                href="https://www.youtube.com/@notintercarreras"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.09] text-xs text-zinc-300 hover:text-white transition-colors"
+              >
+                <span>YouTube</span>
+              </a>
+              <a
+                href="mailto:deportes.intercarreras@ufrontera.cl"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.09] text-xs text-zinc-300 hover:text-white transition-colors"
+              >
+                <span>Contacto organización</span>
+              </a>
+            </div>
             <div className="pt-1">
               <PWAInstallButton variant="footer" />
             </div>
@@ -113,7 +137,7 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
           </div>
 
           <div className="md:col-span-4 space-y-3">
-            <h3 className="text-xs font-medium text-zinc-500">Gestión</h3>
+            <h3 className="text-xs font-medium text-zinc-500">Gestión y Contacto</h3>
             <ul className="space-y-2.5 text-sm text-zinc-400">
               <li>
                 <a
@@ -163,6 +187,9 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
                 </a>
               </li>
             </ul>
+            <p className="text-xs text-zinc-500 pt-2">
+              Campus Andrés Bello · Av. Francisco Salazar 01145, Temuco
+            </p>
           </div>
         </div>
 

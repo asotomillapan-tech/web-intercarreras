@@ -5,10 +5,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   RotateCcw,
   Save,
+  Trash2,
 } from 'lucide-react';
 import {
   DEFAULT_HOME_BLOCKS_CONFIG,
@@ -34,12 +37,14 @@ interface AdminHomeBlocksEditorProps {
   state: TournamentState;
   onSaveHomeBlocks: (config: HomeBlocksConfig) => Promise<void>;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
+  onPreviewHome?: () => void;
 }
 
 export function AdminHomeBlocksEditor({
   state,
   onSaveHomeBlocks,
   onSaveHomeFeatured,
+  onPreviewHome,
 }: AdminHomeBlocksEditorProps) {
   const persistedConfig = useMemo(
     () => normalizeHomeBlocksConfig(state.homeBlocks),
@@ -181,6 +186,16 @@ export function AdminHomeBlocksEditor({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {isDirty && (
             <span className="text-xs font-medium text-amber-300 mr-1">Cambios sin guardar</span>
+          )}
+          {onPreviewHome && (
+            <button
+              type="button"
+              onClick={onPreviewHome}
+              className="inline-flex items-center justify-center gap-2 px-4 min-h-[40px] rounded-full border border-white/[0.14] text-xs font-medium text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Ver portada en vivo</span>
+            </button>
           )}
           <button
             type="button"
@@ -608,13 +623,92 @@ export function AdminHomeBlocksEditor({
               </div>
             )}
 
+            {selectedMeta.hasHeroBackground && (
+              <div className="rounded-xl border border-white/[0.08] bg-[#050507] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-white flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-[#a5b0ff]" />
+                      <span>Imagen de fondo destacada del Hero</span>
+                    </p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Fija una foto oficial propia para el Hero (URL HTTPS o archivo local). Si se deja vacía, rota automáticamente desde Drive 2025.
+                    </p>
+                  </div>
+                  {selectedBlock.heroBackgroundUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateBlock(selectedBlock.id, { heroBackgroundUrl: '' })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.12] text-xs text-zinc-300 hover:text-red-300 hover:border-red-400/35 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Quitar</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="block-hero-bg-url"
+                    type="url"
+                    value={selectedBlock.heroBackgroundUrl ?? ''}
+                    onChange={(e) =>
+                      updateBlock(selectedBlock.id, { heroBackgroundUrl: e.target.value })
+                    }
+                    placeholder="https://... o sube una imagen"
+                    className={inputCls}
+                  />
+                  <label className="inline-flex items-center justify-center px-4 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-xs font-medium text-zinc-100 cursor-pointer whitespace-nowrap shrink-0">
+                    <span>Subir foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            updateBlock(selectedBlock.id, { heroBackgroundUrl: reader.result });
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {selectedBlock.heroBackgroundUrl && (
+                  <div className="relative h-28 rounded-xl overflow-hidden border border-white/[0.1]">
+                    <img
+                      src={selectedBlock.heroBackgroundUrl}
+                      alt="Vista previa fondo Hero"
+                      className="w-full h-full object-cover opacity-75"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-transparent to-black/30" />
+                    <span className="absolute bottom-2 left-3 text-[11px] text-zinc-200">
+                      Fondo personalizado activo
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedBlock.id === 'toty' && (
+              <div className="rounded-xl border border-[#707ef9]/30 bg-[#707ef9]/10 px-4 py-3 text-xs text-zinc-200 leading-relaxed">
+                <strong>Fuente de verdad del titular:</strong> el título configurado en este bloque de Portada prevalece en la página principal sobre el titular por defecto de la pestaña TOTY. Déjalo vacío si prefieres mostrar automáticamente el titular de la experiencia <span className="font-mono">/toty</span>.
+              </div>
+            )}
+
             {selectedMeta.hasMetricsToggle && (
               <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#050507] px-4 py-3.5">
                 <div>
                   <p className="text-sm font-medium text-white">Franja de métricas en portada</p>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Muestra contadores en vivo de equipos, partidos, jugadores y disciplinas debajo
-                    del Hero.
+                    Muestra indicadores dinámicos del torneo (partidos jugados, próximos, equipos y anotaciones) debajo del Hero.
                   </p>
                 </div>
                 <button

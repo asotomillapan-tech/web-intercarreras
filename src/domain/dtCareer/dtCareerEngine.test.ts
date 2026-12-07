@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import type { Match, Player, Team } from '../../types/tournament';
 import {
   applyDivisionSwap,
+  buildDefaultTacticalPresets,
   buildDisciplineUniverse,
   CLUB_COLOR_SWATCHES,
   colorDistance,
   CURRENT_OVR_CALIBRATION_VERSION,
+  ensurePlayerAttributes,
   estimateClubExpectations,
+  getPlayerFormInfo,
+  getPositionAffinity,
   recalibrateCareerSaveOvrs,
   resolveNonClashingKitColors,
   validateSquadAddition,
@@ -44,6 +48,8 @@ import {
   applyLiveFormationChange,
   applyLiveInstructionChange,
   applyLivePositionSwap,
+  applyLiveTacticalPreset,
+  applyLiveTouchlineShout,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
@@ -51,15 +57,22 @@ import {
   isShootoutMathematicallyOver,
   quickSimMatch,
   resumeNextPeriod,
+  rollMatchWeather,
   stepLiveMatchSim,
   takePenaltyKick,
 } from './matchSimEngine';
 import {
   applyPostMatchPressReply,
+  buildRivalScoutingReport,
+  computeDivisionLeaders,
   computeSeasonAwards,
+  evaluateSponsorProgress,
+  loanPlayerToLowerDivision,
   maybeGenerateExamEventThread,
   runClubFundraiser,
+  selectSeasonSponsor,
   signMechonCandidate,
+  SPONSOR_CATALOG,
 } from './careerExtras';
 
 function makeMockTeams(): Team[] {
@@ -1282,4 +1295,185 @@ describe('DT Career Domain Engine', () => {
       'No outfield live entity may carry a gk_* instruction'
     );
   });
+
+  it('supports v4 NOT F.C upgrades: 6 attributes, affinity, form streaks, live Box Score, shouts, quick plans, weather, scouting, leaders, sponsors, swaps and loans', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let state = createNewCareerState({
+      managerName: 'DT Prueba v4',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // 1. 6 attributes & tactical presets & captain initialized on creation
+    const userClub = state.clubs.find((c) => c.id === state.userClubId)!;
+    const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+    assert.ok(userSquad.length >= 10);
+    for (const p of userSquad) {
+      const attrs = ensurePlayerAttributes(p, 'futbol7');
+      assert.ok(attrs.pace >= 35 && attrs.pace <= 99);
+      assert.ok(attrs.shooting >= 35 && attrs.shooting <= 99);
+      assert.ok(attrs.passing >= 35 && attrs.passing <= 99);
+      assert.ok(attrs.dribbling >= 35 && attrs.dribbling <= 99);
+      assert.ok(attrs.defending >= 35 && attrs.defending <= 99);
+      assert.ok(attrs.physical >= 35 && attrs.physical <= 99);
+    }
+    assert.ok((userClub.tactics.presets?.length ?? 0) === 3, 'Should initialize 3 quick tactical presets');
+    assert.ok(Boolean(userClub.tactics.captainId), 'Should assign an initial captain');
+
+    // 2. Position affinity & form streaks
+    const natAff = getPositionAffinity('futbol7', 'DEL', 'FWD', 6);
+    const outAff = getPositionAffinity('futbol7', 'POR', 'FWD', 6);
+    assert.equal(natAff.level, 'NATURAL');
+    assert.equal(outAff.level, 'OUT_OF_POSITION');
+    assert.ok(natAff.multiplier > outAff.multiplier);
+
+    const hotForm = getPlayerFormInfo([8.1, 7.9, 8.3]);
+    const coldForm = getPlayerFormInfo([5.4, 5.7, 5.6]);
+    assert.equal(hotForm.state, 'EN_RACHA');
+    assert.equal(hotForm.ovrDelta, 2);
+    assert.equal(coldForm.state, 'BAJO');
+    assert.equal(coldForm.ovrDelta, -2);
+
+    // 3. Weather, rival scouting, quick tactical preset, touchline shout & Box Score
+    const firstMatch = state.matches.find((m) => m.isUserMatch)!;
+    const weather = rollMatchWeather(firstMatch, 'futbol7');
+    assert.ok(['DESPEJADO', 'LLUVIA', 'VIENTO_SUR', 'CANCHA_RAPIDA'].includes(weather));
+
+    const scouting = buildRivalScoutingReport(state, firstMatch);
+    assert.ok(scouting !== null);
+    assert.ok(Boolean(scouting.probableFormation));
+    assert.ok(Boolean(scouting.keyTip));
+
+    const homeClub = state.clubs.find((c) => c.id === firstMatch.homeClubId)!;
+    const awayClub = state.clubs.find((c) => c.id === firstMatch.awayClubId)!;
+    const homeStarters = state.players.filter((p) => p.teamId === homeClub.id).slice(0, 7);
+    const awayStarters = state.players.filter((p) => p.teamId === awayClub.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: firstMatch,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 20,
+      allowDraw: true,
+    });
+    const presets = userClub.tactics.presets ?? buildDefaultTacticalPresets('futbol7', '1-2-3-1', userClub.tactics.specialTasks);
+    sim = applyLiveTacticalPreset(sim, 'home', presets[1]);
+    sim = applyLiveTouchlineShout(sim, 'home', 'PRESS_HIGH');
+    assert.equal(sim.activeShout.home?.type, 'PRESS_HIGH');
+
+    sim = finishLiveMatchInstantly(sim, homeClub, awayClub, () => 0.48, false);
+    assert.equal(sim.status, 'FINISHED');
+    assert.equal(sim.stats.home.possessionPct + sim.stats.away.possessionPct, 100);
+    assert.ok(
+      sim.stats.home.passesCompleted + sim.stats.away.passesCompleted > 0,
+      'Box score must accumulate completed passes'
+    );
+
+    // Apply result and check Hall of Fame records, division leaders & sponsor evaluation
+    const sponsorRes = selectSeasonSponsor(state, SPONSOR_CATALOG[2].id); // GOALS_SCORED
+    assert.ok(!sponsorRes.error && sponsorRes.state.activeSponsor);
+    state = applyMatchResultToState(sponsorRes.state, firstMatch.id, sim);
+    assert.ok(state.careerRecords, 'Career records must be updated after match');
+    assert.equal(
+      (state.careerRecords?.totalWins ?? 0) +
+        (state.careerRecords?.totalDraws ?? 0) +
+        (state.careerRecords?.totalLosses ?? 0),
+      1
+    );
+
+    const leaders = computeDivisionLeaders(state, 1);
+    assert.ok(leaders.topRated.length > 0, 'Division leaders must populate after matches');
+
+    const sponsorAfter = evaluateSponsorProgress(state);
+    assert.ok(sponsorAfter.activeSponsor!.progress >= 0);
+
+    // 4. Player swap in transfer deal during transfer window
+    const rivalClub = state.clubs.find((c) => c.id === 't-d1-1')!;
+    const targetPlayer = state.players.find((p) => p.teamId === rivalClub.id)!;
+    const swapOutPlayer = state.players.find((p) => p.teamId === userClub.id)!;
+    const swapEval = evaluateClubTransferOffer({
+      player: targetPlayer,
+      sellingClub: rivalClub,
+      buyingClub: userClub,
+      offeredFee: targetPlayer.marketValue,
+      round: 1,
+      swapPlayer: swapOutPlayer,
+    });
+    assert.equal(swapEval.accepted, true, 'Adding a swap player at full value should satisfy selling club');
+
+    state = {
+      ...state,
+      currentDateISO: state.transferWindowStartISO,
+      seasonStage: 'VENTANA_TRASPASOS',
+      clubs: state.clubs.map((c) =>
+        c.id === userClub.id ? { ...c, budget: c.budget + 500_000 } : c
+      ),
+    };
+    const swapDeal = registerTransferDeal({
+      state,
+      playerId: targetPlayer.id,
+      fee: 10_000,
+      salary: 15_000,
+      contractYears: 2,
+      role: 'Titular',
+      swapPlayerId: swapOutPlayer.id,
+    });
+    assert.equal(swapDeal.error, undefined, `Swap transfer failed: ${swapDeal.error}`);
+    assert.equal(swapDeal.immediate, true);
+    const afterSwap = swapDeal.state;
+    assert.equal(
+      afterSwap.players.find((p) => p.id === targetPlayer.id)?.teamId,
+      userClub.id,
+      'Target player must move to user club'
+    );
+    assert.equal(
+      afterSwap.players.find((p) => p.id === swapOutPlayer.id)?.teamId,
+      rivalClub.id,
+      'Swap player must move to selling club'
+    );
+
+    // 5. Loan to lower division & automatic return with OVR growth next season
+    const loanCandidate = afterSwap.players.find(
+      (p) => p.teamId === userClub.id && !p.loanOriginClubId
+    )!;
+    const preLoanOvr = loanCandidate.ovr;
+    const loanRes = loanPlayerToLowerDivision(afterSwap, loanCandidate.id);
+    assert.ok(!loanRes.error && loanRes.destinationClubName, `Loan failed: ${loanRes.error}`);
+    const loanedP = loanRes.state.players.find((p) => p.id === loanCandidate.id)!;
+    assert.equal(loanedP.loanOriginClubId, userClub.id);
+    assert.notEqual(loanedP.teamId, userClub.id);
+
+    const nextSeasonState = startNextSeason(loanRes.state, userClub.id, false);
+    const returnedP = nextSeasonState.players.find((p) => p.id === loanCandidate.id)!;
+    assert.equal(returnedP.teamId, userClub.id, 'Loaned player must return automatically next season');
+    assert.equal(returnedP.loanOriginClubId, undefined);
+    assert.ok(returnedP.ovr >= preLoanOvr, 'Returning loanee should maintain or grow OVR');
+
+    // 6. v3 -> v4 save migration hydrates attributes, presets, captainId, and careerRecords
+    const v3Save = {
+      ...state,
+      ovrCalibrationVersion: 3,
+      careerRecords: undefined,
+      players: state.players.map((p) => ({ ...p, attributes: undefined })),
+      clubs: state.clubs.map((c) => ({
+        ...c,
+        tactics: { ...c.tactics, presets: undefined, captainId: undefined },
+      })),
+    };
+    const migrated = recalibrateCareerSaveOvrs(v3Save, teams, [] as Player[], [] as Match[]);
+    assert.equal(migrated.ovrCalibrationVersion, CURRENT_OVR_CALIBRATION_VERSION);
+    assert.ok(migrated.players.every((p) => Boolean(p.attributes)));
+    assert.ok(migrated.clubs.every((c) => (c.tactics.presets?.length ?? 0) === 3 && Boolean(c.tactics.captainId)));
+    assert.ok(Boolean(migrated.careerRecords));
+  });
 });
+

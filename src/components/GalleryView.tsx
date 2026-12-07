@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
+  Download,
   ExternalLink,
   Folder,
   FolderPlus,
@@ -67,14 +69,39 @@ export function GalleryView({
   const [driveLoading, setDriveLoading] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
 
-  // Web Photo Index Filter & Lightbox
+  // Web Photo Index Filter & Navigable Lightbox
   const [discFilter, setDiscFilter] = useState<string>('ALL');
-  const [lightboxPhoto, setLightboxPhoto] = useState<{
-    title: string;
-    subtitle: string;
-    imageUrl: string;
-    externalUrl?: string;
+  const [lightboxState, setLightboxState] = useState<{
+    items: Array<{
+      title: string;
+      subtitle: string;
+      imageUrl: string;
+      externalUrl?: string;
+    }>;
+    index: number;
   } | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+
+  const lightboxPhoto = lightboxState ? lightboxState.items[lightboxState.index] ?? null : null;
+
+  const stepLightbox = (delta: number) => {
+    setLightboxState((prev) => {
+      if (!prev || prev.items.length <= 1) return prev;
+      const nextIdx = (prev.index + delta + prev.items.length) % prev.items.length;
+      return { ...prev, index: nextIdx };
+    });
+  };
+
+  useEffect(() => {
+    if (!lightboxState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxState(null);
+      else if (e.key === 'ArrowRight') stepLightbox(1);
+      else if (e.key === 'ArrowLeft') stepLightbox(-1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxState]);
 
   // Delete Confirmation Dialog State
   const [pendingDeletePhoto, setPendingDeletePhoto] = useState<PhotoEntry | null>(null);
@@ -609,16 +636,19 @@ export function GalleryView({
                   <div className="space-y-3">
                     <p className="text-xs text-zinc-500">Fotografías ({driveFiles.length})</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                      {driveFiles.map((file) => (
+                      {driveFiles.map((file, fileIdx) => (
                         <button
                           key={file.id}
                           type="button"
                           onClick={() =>
-                            setLightboxPhoto({
-                              title: file.name,
-                              subtitle: breadcrumbs.map((b) => b.name).join(' / '),
-                              imageUrl: file.imageUrl || file.thumbnailUrl || '',
-                              externalUrl: file.webViewLink,
+                            setLightboxState({
+                              index: fileIdx,
+                              items: driveFiles.map((f) => ({
+                                title: f.name,
+                                subtitle: breadcrumbs.map((b) => b.name).join(' / '),
+                                imageUrl: f.imageUrl || f.thumbnailUrl || '',
+                                externalUrl: f.webViewLink,
+                              })),
                             })
                           }
                           className="group relative text-left rounded-3xl overflow-hidden border border-white/[0.08] hover:border-white/[0.22] bg-[#0c0c10] aspect-[4/5] transition-all cursor-pointer"
@@ -726,7 +756,7 @@ export function GalleryView({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredWebPhotos.map((photo) => {
+                {filteredWebPhotos.map((photo, photoIdx) => {
                   const discName =
                     DISCIPLINE_MAP[photo.disciplineId as keyof typeof DISCIPLINE_MAP]?.nombreCorto ??
                     DRIVE_DISCIPLINE_FOLDER_MAP[photo.disciplineId] ??
@@ -740,11 +770,21 @@ export function GalleryView({
                       <button
                         type="button"
                         onClick={() =>
-                          setLightboxPhoto({
-                            title: photo.title,
-                            subtitle: `${photo.driveFolderPath || `${discName} · ${photo.matchLabel}`} · ${photo.photographerName}`,
-                            imageUrl: photo.imageUrl,
-                            externalUrl: photo.driveWebViewLink,
+                          setLightboxState({
+                            index: photoIdx,
+                            items: filteredWebPhotos.map((ph) => {
+                              const dn =
+                                DISCIPLINE_MAP[ph.disciplineId as keyof typeof DISCIPLINE_MAP]
+                                  ?.nombreCorto ??
+                                DRIVE_DISCIPLINE_FOLDER_MAP[ph.disciplineId] ??
+                                ph.disciplineId;
+                              return {
+                                title: ph.title,
+                                subtitle: `${ph.driveFolderPath || `${dn} · ${ph.matchLabel}`} · ${ph.photographerName}`,
+                                imageUrl: ph.imageUrl,
+                                externalUrl: ph.driveWebViewLink,
+                              };
+                            }),
                           })
                         }
                         className="relative h-64 w-full bg-[#08080c] overflow-hidden cursor-pointer block"
@@ -1117,8 +1157,8 @@ export function GalleryView({
         )}
       </RevealSection>
 
-      {/* Lightbox Modal */}
-      {lightboxPhoto && (
+      {/* Lightbox Modal with Prev/Next, Keyboard, Swipe & Download */}
+      {lightboxState && lightboxPhoto && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1126,36 +1166,63 @@ export function GalleryView({
           role="dialog"
           aria-modal="true"
           aria-label="Vista ampliada de fotografía"
-          onClick={() => setLightboxPhoto(null)}
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setLightboxState(null)}
+          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex items-center justify-center p-4"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
             onClick={(e) => e.stopPropagation()}
-            className="max-w-4xl w-full rounded-3xl bg-[#0a0a0e] border border-white/[0.12] overflow-hidden shadow-2xl"
+            onTouchStart={(e) => {
+              touchStartXRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              if (touchStartXRef.current === null) return;
+              const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+              const diff = endX - touchStartXRef.current;
+              touchStartXRef.current = null;
+              if (Math.abs(diff) > 45) {
+                stepLightbox(diff < 0 ? 1 : -1);
+              }
+            }}
+            className="max-w-5xl w-full rounded-3xl bg-[#0a0a0e] border border-white/[0.12] overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-white/[0.08] text-white">
+            <div className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 border-b border-white/[0.08] text-white">
               <div className="min-w-0">
-                <p className="text-base font-medium truncate">{lightboxPhoto.title}</p>
-                <p className="text-xs text-zinc-500 truncate">{lightboxPhoto.subtitle}</p>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[11px] font-mono text-[#a5b0ff] tabular-nums shrink-0">
+                    {lightboxState.index + 1} / {lightboxState.items.length}
+                  </span>
+                  <p className="text-sm sm:text-base font-medium truncate">{lightboxPhoto.title}</p>
+                </div>
+                <p className="text-xs text-zinc-500 truncate mt-0.5">{lightboxPhoto.subtitle}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={lightboxPhoto.imageUrl}
+                  download={`${lightboxPhoto.title.replace(/[^a-z0-9-_]+/gi, '_')}.jpg`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-xs font-medium text-white transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Descargar HD</span>
+                </a>
                 {lightboxPhoto.externalUrl && (
                   <a
                     href={lightboxPhoto.externalUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] text-xs text-white transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] text-xs text-white transition-colors whitespace-nowrap"
                   >
-                    <span>Original</span>
+                    <span className="hidden sm:inline">Drive</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
                 <button
                   type="button"
-                  onClick={() => setLightboxPhoto(null)}
+                  onClick={() => setLightboxState(null)}
                   aria-label="Cerrar vista ampliada"
                   className="w-8 h-8 rounded-full bg-white/[0.05] hover:bg-white/[0.12] flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
                 >
@@ -1163,13 +1230,33 @@ export function GalleryView({
                 </button>
               </div>
             </div>
-            <div className="bg-black flex items-center justify-center max-h-[75vh]">
+            <div className="relative bg-black flex items-center justify-center min-h-[260px] max-h-[75vh]">
+              {lightboxState.items.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => stepLightbox(-1)}
+                  aria-label="Fotografía anterior"
+                  className="absolute left-3 z-10 w-10 h-10 rounded-full bg-black/65 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
               <img
                 src={lightboxPhoto.imageUrl}
                 alt={lightboxPhoto.title}
-                className="max-h-[75vh] w-auto object-contain"
+                className="max-h-[75vh] w-auto object-contain select-none"
                 referrerPolicy="no-referrer"
               />
+              {lightboxState.items.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => stepLightbox(1)}
+                  aria-label="Fotografía siguiente"
+                  className="absolute right-3 z-10 w-10 h-10 rounded-full bg-black/65 hover:bg-black/85 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
             </div>
           </motion.div>
         </motion.div>

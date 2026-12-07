@@ -31,6 +31,7 @@ export interface MatchFilterBarProps {
   onReset?: () => void;
   idPrefix: string;
   compact?: boolean;
+  hideDisciplineSelect?: boolean;
 }
 
 export function MatchFilterBar({
@@ -55,6 +56,7 @@ export function MatchFilterBar({
   onReset,
   idPrefix,
   compact = false,
+  hideDisciplineSelect = false,
 }: MatchFilterBarProps) {
   const facets = computeMatchFilterFacets(matches, {
     disciplineId: disciplineFilter,
@@ -120,34 +122,36 @@ export function MatchFilterBar({
       }`}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-[185px] flex-1">
-          <label
-            htmlFor={`${idPrefix}-discipline`}
-            className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 mb-1.5"
-          >
-            <Filter className="w-3 h-3 text-[#9aa5ff]" />
-            <span>Disciplina</span>
-          </label>
-          <select
-            id={`${idPrefix}-discipline`}
-            value={disciplineFilter}
-            disabled={disciplineLocked || !onDisciplineChange}
-            onChange={(e) => handleDisciplineSelect(e.target.value as 'ALL' | DisciplineId)}
-            className={selectClass}
-          >
-            {allowAllDisciplines && (
-              <option value="ALL">Todas ({disciplineOptions.length})</option>
-            )}
-            {disciplineOptions.map((d) => {
-              const count = facets.disciplineCounts[d.id] ?? 0;
-              return (
-                <option key={d.id} value={d.id}>
-                  {d.nombre} ({count})
-                </option>
-              );
-            })}
-          </select>
-        </div>
+        {!hideDisciplineSelect && (
+          <div className="min-w-[185px] flex-1">
+            <label
+              htmlFor={`${idPrefix}-discipline`}
+              className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 mb-1.5"
+            >
+              <Filter className="w-3 h-3 text-[#9aa5ff]" />
+              <span>Disciplina</span>
+            </label>
+            <select
+              id={`${idPrefix}-discipline`}
+              value={disciplineFilter}
+              disabled={disciplineLocked || !onDisciplineChange}
+              onChange={(e) => handleDisciplineSelect(e.target.value as 'ALL' | DisciplineId)}
+              className={selectClass}
+            >
+              {allowAllDisciplines && (
+                <option value="ALL">Todas ({disciplineOptions.length})</option>
+              )}
+              {disciplineOptions.map((d) => {
+                const count = facets.disciplineCounts[d.id] ?? 0;
+                return (
+                  <option key={d.id} value={d.id}>
+                    {d.nombre} ({count})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
 
         <div className="min-w-[155px] flex-1">
           <label

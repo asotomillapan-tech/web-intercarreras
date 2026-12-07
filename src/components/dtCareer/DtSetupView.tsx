@@ -5,7 +5,9 @@ import {
   ArrowRight,
   Award,
   Briefcase,
+  HardDrive,
   Play,
+  Plus,
   RotateCcw,
   Trophy,
   User,
@@ -17,21 +19,31 @@ import { getCareerYearsTotal } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
+export type DtSaveSlotIndex = 1 | 2 | 3;
+
+export interface DtSaveSlotSummary {
+  slot: DtSaveSlotIndex;
+  managerName: string;
+  clubName: string;
+  clubSigla: string;
+  clubEscudo?: string;
+  disciplineLabel: string;
+  seasonYear: number;
+  dateLabel: string;
+  recordLabel: string;
+}
+
 interface DtSetupViewProps {
   initialName: string;
   initialCareer: string;
-  hasSavedCareer: boolean;
-  savedCareerSummary?: {
-    managerName: string;
-    clubName: string;
-    seasonYear: number;
-    dateLabel: string;
-  } | null;
+  selectedNewSlot: DtSaveSlotIndex;
+  onSelectNewSlot: (slot: DtSaveSlotIndex) => void;
+  slotSummaries: Record<DtSaveSlotIndex, DtSaveSlotSummary | null>;
   leaderboard: DtCareerLeaderboardRecord[];
   leaderboardLoading: boolean;
   weekKey: string;
-  onResumeSaved: () => void;
-  onDeleteSaved: () => void;
+  onResumeSlot: (slot: DtSaveSlotIndex) => void;
+  onDeleteSlot: (slot: DtSaveSlotIndex) => void;
   onContinueToTeamSelect: (data: {
     name: string;
     gender: ManagerGender;
@@ -44,13 +56,14 @@ interface DtSetupViewProps {
 export function DtSetupView({
   initialName,
   initialCareer,
-  hasSavedCareer,
-  savedCareerSummary,
+  selectedNewSlot,
+  onSelectNewSlot,
+  slotSummaries,
   leaderboard,
   leaderboardLoading,
   weekKey,
-  onResumeSaved,
-  onDeleteSaved,
+  onResumeSlot,
+  onDeleteSlot,
   onContinueToTeamSelect,
   onBackToHub,
 }: DtSetupViewProps) {
@@ -82,6 +95,9 @@ export function DtSetupView({
       facultad: selectedCareerObj.facultad,
     });
   };
+
+  const slotList: DtSaveSlotIndex[] = [1, 2, 3];
+  const anySaved = slotList.some((s) => Boolean(slotSummaries[s]));
 
   return (
     <motion.div
@@ -123,50 +139,141 @@ export function DtSetupView({
       {/* Main Split: Left Manager Data | Right Global Weekly Rankings */}
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT: Manager creation form + Resume card */}
+          {/* LEFT: 3-Slot Save Manager + Manager creation form */}
           <div className="lg:col-span-5 space-y-5">
-            {hasSavedCareer && savedCareerSummary && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
-                className="obsidian-card rounded-2xl border-[#707ef9]/45 p-5 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <SectionKicker index="01" label="Carrera guardada" />
-                  <span className="text-xs font-mono text-zinc-400 tabular-nums">
-                    {savedCareerSummary.seasonYear}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-base font-medium text-white">
-                    {savedCareerSummary.managerName} · {savedCareerSummary.clubName}
-                  </p>
-                  <p className="text-xs text-zinc-400 mt-0.5">{savedCareerSummary.dateLabel}</p>
-                </div>
-                <div className="flex flex-wrap gap-2.5 pt-1">
-                  <motion.button
-                    type="button"
-                    id="btn-dt-resume"
-                    whileTap={{ scale: 0.985 }}
-                    onClick={onResumeSaved}
-                    className="flex-1 min-h-[44px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-sm font-medium px-5 py-2.5 flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>Continuar carrera</span>
-                  </motion.button>
-                  <button
-                    type="button"
-                    onClick={onDeleteSaved}
-                    className="min-h-[44px] rounded-full border border-white/[0.12] hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-medium px-4 py-2.5 flex items-center gap-1.5 transition-colors cursor-pointer"
-                    title="Borrar partida local"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Borrar</span>
-                  </button>
-                </div>
-              </motion.div>
-            )}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
+              className="obsidian-card rounded-2xl border-[#707ef9]/35 p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <SectionKicker
+                  index="01"
+                  label={anySaved ? 'Ranuras de Carrera (3 Slots)' : '3 Ranuras de Guardado'}
+                />
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-400 tabular-nums">
+                  <HardDrive className="w-3 h-3 text-[#a5b0ff]" />
+                  <span>Destino: Slot {selectedNewSlot}</span>
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {slotList.map((slotNum) => {
+                  const summary = slotSummaries[slotNum];
+                  const isTarget = selectedNewSlot === slotNum;
+                  if (summary) {
+                    return (
+                      <div
+                        key={slotNum}
+                        className={`rounded-xl border p-3.5 transition-colors ${
+                          isTarget
+                            ? 'bg-[#121320] border-[#707ef9]/55'
+                            : 'bg-[#0e0e14] border-white/[0.08]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <TeamCrest
+                              escudo={summary.clubEscudo}
+                              sigla={summary.clubSigla}
+                              nombre={summary.clubName}
+                              size="xs"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                                  Ranura {slotNum}
+                                </span>
+                                <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                                  · {summary.seasonYear} · {summary.recordLabel}
+                                </span>
+                              </div>
+                              <p className="text-sm font-medium text-white truncate">
+                                {summary.managerName} · {summary.clubName}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {summary.disciplineLabel} · {summary.dateLabel}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 mt-3">
+                          <motion.button
+                            type="button"
+                            id={`btn-dt-resume-slot-${slotNum}`}
+                            whileTap={{ scale: 0.985 }}
+                            onClick={() => onResumeSlot(slotNum)}
+                            className="flex-1 min-h-[38px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium px-4 py-1.5 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>Continuar</span>
+                          </motion.button>
+                          <button
+                            type="button"
+                            onClick={() => onSelectNewSlot(slotNum)}
+                            className={`min-h-[38px] rounded-full border text-[11px] font-medium px-3 py-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                              isTarget
+                                ? 'border-[#707ef9] bg-[#707ef9]/20 text-[#dbe0ff]'
+                                : 'border-white/[0.1] text-zinc-400 hover:text-white'
+                            }`}
+                            title="Usar esta ranura para la nueva carrera"
+                          >
+                            {isTarget ? 'Sobrescribir aquí' : 'Usar slot'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSlot(slotNum)}
+                            className="min-h-[38px] rounded-full border border-white/[0.1] hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-medium px-3 py-1.5 flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+                            title={`Borrar ranura ${slotNum}`}
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Borrar</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={slotNum}
+                      type="button"
+                      onClick={() => onSelectNewSlot(slotNum)}
+                      className={`w-full rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        isTarget
+                          ? 'bg-[#707ef9]/15 border-[#707ef9] text-white'
+                          : 'bg-[#0e0e14] border-dashed border-white/[0.12] text-zinc-400 hover:border-white/25 hover:text-zinc-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isTarget
+                              ? 'bg-[#707ef9] text-white'
+                              : 'bg-white/[0.05] text-zinc-500'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium">Ranura {slotNum} · Disponible</p>
+                          <p className="text-[11px] text-zinc-500">
+                            {isTarget
+                              ? 'Seleccionada para tu nueva carrera'
+                              : 'Toca para guardar una nueva carrera aquí'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono uppercase tracking-[0.08em] shrink-0 text-[#a5b0ff]">
+                        {isTarget ? 'Activa' : 'Elegir'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
 
             <form
               onSubmit={handleSubmit}

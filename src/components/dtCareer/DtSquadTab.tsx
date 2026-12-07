@@ -11,6 +11,7 @@ import {
   Hash,
   Minus,
   Plus,
+  Send,
   Sparkles,
   Tag,
   X,
@@ -23,8 +24,10 @@ import {
   type DtTrainingFocus,
 } from '../../domain/dtCareer/types';
 import {
+  ensurePlayerAttributes,
   formatClp,
   getClubAverageOvr,
+  getPlayerFormInfo,
   getSportPositions,
 } from '../../domain/dtCareer/clubValuation';
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
@@ -49,6 +52,7 @@ interface DtSquadTabProps {
     }
   ) => void;
   onReleasePlayer: (playerId: string) => void;
+  onLoanPlayer?: (playerId: string) => { message: string; error?: string };
   onSignMechon: (candidateId: string) => { error?: string };
 }
 
@@ -86,6 +90,7 @@ export function DtSquadTab({
   onChangeDorsal,
   onRenewContract,
   onReleasePlayer,
+  onLoanPlayer,
   onSignMechon,
 }: DtSquadTabProps) {
   const [viewMode, setViewMode] = useState<SquadViewMode>('estado');
@@ -95,6 +100,9 @@ export function DtSquadTab({
   const [activeAction, setActiveAction] = useState<
     'menu' | 'training' | 'dorsal' | 'renew'
   >('menu');
+  const [loanFeedback, setLoanFeedback] = useState<{ text: string; isError?: boolean } | null>(
+    null
+  );
 
   // Mechones trial modal state
   const [showMechonesModal, setShowMechonesModal] = useState(false);
@@ -200,6 +208,17 @@ export function DtSquadTab({
     ? squad.filter((p) => p.career !== userClub.carrera).length
     : 0;
   const ufroCount = squad.filter((p) => p.isSeleccionadoUfro).length;
+  const loanedOutPlayers = useMemo(
+    () =>
+      state.players.filter(
+        (p) => p.loanOriginClubId === state.userClubId && p.teamId !== state.userClubId
+      ),
+    [state.players, state.userClubId]
+  );
+  const clubNameMap = useMemo(
+    () => new Map(state.clubs.map((c) => [c.id, c.nombre])),
+    [state.clubs]
+  );
   const selectedPlayer = squad.find((p) => p.id === selectedPlayerId) ?? null;
   const trial = state.mechonesTrial;
 
@@ -567,10 +586,26 @@ export function DtSquadTab({
                       )}
                     </td>
 
-                    {viewMode === 'estado' && (
+                    {viewMode === 'estado' && (() => {
+                      const form = getPlayerFormInfo(p);
+                      return (
                       <>
                         <td className="py-3.5 px-2 text-right font-mono font-semibold text-white tabular-nums">
-                          {p.ovr}
+                          <span className="inline-flex items-center justify-end gap-1">
+                            {p.ovr}
+                            {form.state === 'EN_RACHA' && (
+                              <ArrowUp
+                                className="w-3 h-3 text-emerald-400"
+                                aria-label="En racha (+2 OVR)"
+                              />
+                            )}
+                            {form.state === 'BAJO' && (
+                              <ArrowDown
+                                className="w-3 h-3 text-rose-400"
+                                aria-label="Bajo nivel (-2 OVR)"
+                              />
+                            )}
+                          </span>
                         </td>
                         <td className="py-3.5 px-2 text-right font-mono text-[#a5b0ff] tabular-nums">
                           {p.potential}
@@ -579,18 +614,21 @@ export function DtSquadTab({
                           {p.age}
                         </td>
                         <td className="py-3.5 px-2 text-zinc-300">{p.role}</td>
-                        <td
-                          className={`py-3.5 pl-2 pr-5 text-right font-medium ${
-                            p.morale >= 65
-                              ? 'text-emerald-400'
-                              : p.morale >= 45
-                                ? 'text-amber-300'
-                                : 'text-rose-400'
-                          }`}
-                        >
-                          {moraleLabel(p.morale)}
-                        </td>
                       </>
+                      );
+                    })()}
+                    {viewMode === 'estado' && (
+                      <td
+                        className={`py-3.5 pl-2 pr-5 text-right font-medium ${
+                          p.morale >= 65
+                            ? 'text-emerald-400'
+                            : p.morale >= 45
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
+                        }`}
+                      >
+                        {moraleLabel(p.morale)}
+                      </td>
                     )}
 
                     {viewMode === 'estadisticas' && (
@@ -646,9 +684,62 @@ export function DtSquadTab({
           </table>
         </div>
         <div className="px-5 py-3 border-t border-white/[0.08] text-[11px] text-zinc-500">
-          Haz clic sobre cualquier jugador para asignar entrenamiento, renovar contrato, cambiar dorsal o poner en venta.
+          Haz clic sobre cualquier jugador para revisar sus 6 atributos, asignar entrenamiento, enviar a préstamo, renovar contrato o cambiar dorsal.
         </div>
       </div>
+
+      {loanFeedback && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2 ${
+            loanFeedback.isError
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              : 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+          }`}
+        >
+          <span>{loanFeedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setLoanFeedback(null)}
+            className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {loanedOutPlayers.length > 0 && (
+        <div className="rounded-2xl bg-[#0c0c10] border border-[#707ef9]/30 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#c8ceff] flex items-center gap-1.5">
+              <Send className="w-3.5 h-3.5" />
+              <span>Jugadores cedidos a préstamo (vuelven la próxima temporada con +2 a +4 OVR)</span>
+            </p>
+            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+              {loanedOutPlayers.length} cedido(s)
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {loanedOutPlayers.map((lp) => (
+              <div
+                key={lp.id}
+                className="rounded-xl bg-[#111117] border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="text-white font-medium truncate">
+                    {lp.position} · {lp.name}
+                  </p>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    En {clubNameMap.get(lp.teamId) ?? 'Club UFRO'} · {lp.age} años
+                  </p>
+                </div>
+                <span className="font-mono font-semibold text-[#c8ceff] shrink-0 tabular-nums">
+                  OVR {lp.ovr}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Pruebas de Mechones Modal */}
       <AnimatePresence>
@@ -787,6 +878,68 @@ export function DtSquadTab({
               </div>
 
               <div className="p-6 space-y-4">
+                {/* 6-Attribute Breakdown & Current Form / Fitness */}
+                {(() => {
+                  const attrs = ensurePlayerAttributes(selectedPlayer);
+                  const form = getPlayerFormInfo(selectedPlayer);
+                  const attrItems = [
+                    { code: 'RIT', label: 'Ritmo', val: attrs.pace },
+                    { code: 'TIR', label: 'Tiro', val: attrs.shooting },
+                    { code: 'PAS', label: 'Pase', val: attrs.passing },
+                    { code: 'REG', label: 'Regate', val: attrs.dribbling },
+                    { code: 'DEF', label: 'Defensa', val: attrs.defending },
+                    { code: 'FIS', label: 'Físico', val: attrs.physical },
+                  ];
+                  return (
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border font-medium ${
+                            form.state === 'EN_RACHA'
+                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                              : form.state === 'BAJO'
+                                ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                                : 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
+                          }`}
+                        >
+                          {form.label}
+                        </span>
+                        <span className="font-mono text-zinc-400 tabular-nums">
+                          Energía: <strong className="text-white">{selectedPlayer.fitness}%</strong> · Moral:{' '}
+                          <strong className="text-white">{selectedPlayer.morale}%</strong>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        {attrItems.map((it) => (
+                          <div
+                            key={it.code}
+                            className="rounded-lg bg-[#08080c] border border-white/[0.06] px-2 py-1.5 text-center"
+                          >
+                            <p className="text-[9px] font-mono text-zinc-500">{it.code}</p>
+                            <p
+                              className={`text-sm font-mono font-bold tabular-nums ${
+                                it.val >= 78
+                                  ? 'text-emerald-400'
+                                  : it.val >= 66
+                                    ? 'text-[#c8ceff]'
+                                    : 'text-zinc-300'
+                              }`}
+                            >
+                              {it.val}
+                            </p>
+                            <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden mt-1">
+                              <div
+                                className="h-full bg-[#707ef9]"
+                                style={{ width: `${Math.min(100, it.val)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {activeAction === 'menu' && (
                   <div className="grid grid-cols-1 gap-2.5">
                     <button
@@ -833,6 +986,29 @@ export function DtSquadTab({
                       </span>
                     </button>
 
+                    {onLoanPlayer && squad.length > meta.startersCount + 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onLoanPlayer(selectedPlayer.id);
+                          setLoanFeedback({
+                            text: res.error ?? res.message,
+                            isError: Boolean(res.error),
+                          });
+                          setSelectedPlayerId(null);
+                        }}
+                        className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-[#707ef9]/35 px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5 text-sm text-white">
+                          <Send className="w-4 h-4 text-[#a5b0ff]" />
+                          <span>Enviar a préstamo (1 temporada)</span>
+                        </span>
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          +2 a +4 OVR
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -869,29 +1045,30 @@ export function DtSquadTab({
                 {activeAction === 'training' && (
                   <div className="space-y-4">
                     <p className="text-xs text-zinc-400">
-                      Elige el foco de entrenamiento. Al completar las semanas, el jugador ganará +1 OVR o cambiará de posición.
+                      Elige el foco de entrenamiento. Al completar las semanas, mejoran visiblemente sus atributos específicos y su OVR.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {(
                         [
-                          ['DEFINICION', 'Definición / Tiro (4 sem.)'],
-                          ['PASE_VISION', 'Pase y Visión (4 sem.)'],
-                          ['DEFENSA', 'Marca y Defensa (4 sem.)'],
-                          ['FISICO', 'Resistencia Física (3 sem.)'],
-                          ['CAMBIO_POSICION', 'Cambio de Posición (6 sem.)'],
-                        ] as Array<[DtTrainingFocus, string]>
-                      ).map(([key, label]) => (
+                          ['DEFINICION', 'Definición / Tiro (4 sem.)', '+3 TIR · +1 REG · +1 OVR'],
+                          ['PASE_VISION', 'Pase y Visión (4 sem.)', '+3 PAS · +1 REG · +1 OVR'],
+                          ['DEFENSA', 'Marca y Defensa (4 sem.)', '+3 DEF · +1 FIS · +1 OVR'],
+                          ['FISICO', 'Resistencia Física (3 sem.)', '+3 FIS · +2 RIT · +1 OVR'],
+                          ['CAMBIO_POSICION', 'Cambio de Posición (6 sem.)', 'Nueva posición natural'],
+                        ] as Array<[DtTrainingFocus, string, string]>
+                      ).map(([key, label, boostHint]) => (
                         <button
                           key={key}
                           type="button"
                           onClick={() => setTrainingFocus(key)}
-                          className={`min-h-[42px] rounded-xl px-3.5 py-2 text-xs font-medium border text-left cursor-pointer ${
+                          className={`min-h-[48px] rounded-xl px-3.5 py-2 text-xs font-medium border text-left cursor-pointer ${
                             trainingFocus === key
                               ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
                               : 'bg-[#111117] border-white/[0.08] text-zinc-300'
                           }`}
                         >
-                          {label}
+                          <p>{label}</p>
+                          <p className="text-[10px] font-mono text-emerald-400 mt-0.5">{boostHint}</p>
                         </button>
                       ))}
                     </div>

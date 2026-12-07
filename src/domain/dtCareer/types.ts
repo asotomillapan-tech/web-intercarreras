@@ -53,6 +53,15 @@ export interface DtPlayerSeasonStats {
   minutesPlayed: number;
 }
 
+export interface DtPlayerAttributes {
+  pace: number; // Ritmo / Velocidad (35..95)
+  shooting: number; // Definición / Remate (35..95)
+  passing: number; // Pase / Visión (35..95)
+  dribbling: number; // Regate / Control (35..95)
+  defending: number; // Defensa / Marca / Reflejos (35..95)
+  physical: number; // Físico / Resistencia (35..95)
+}
+
 export interface DtPlayer {
   id: string;
   name: string;
@@ -65,6 +74,13 @@ export interface DtPlayer {
   facultad: string;
   ovr: number;
   potential: number;
+  attributes?: DtPlayerAttributes;
+  /** Last up to 5 match ratings used to compute En racha / Bajo nivel form arrows. */
+  recentRatings?: number[];
+  /** Loan tracking: when loaned out, player temporarily plays for loanedToClubId and returns next season. */
+  loanedToClubId?: string;
+  loanOriginClubId?: string;
+  loanSeasonsLeft?: number;
   marketValue: number; // CLP
   salary: number; // CLP per semester
   releaseClause?: number;
@@ -92,12 +108,30 @@ export interface DtSpecialTask {
   task?: string;
 }
 
+export type DtWeatherType = 'DESPEJADO' | 'LLUVIA' | 'VIENTO_SUR' | 'CANCHA_RAPIDA';
+
+export type DtTouchlineShout = 'PRESS_HIGH' | 'SLOW_TEMPO' | 'PLAY_WIDE';
+
+export interface DtTacticalPreset {
+  id: string;
+  name: string;
+  formation: string;
+  mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
+  specialTasks: DtSpecialTask[];
+}
+
 export interface DtTactics {
   formation: string;
   mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
   starterIds: string[];
   benchIds: string[];
   specialTasks: DtSpecialTask[];
+  captainId?: string;
+  penaltyTakerId?: string;
+  freeKickTakerId?: string;
+  cornerTakerId?: string;
+  presets?: DtTacticalPreset[];
+  activePresetId?: string;
 }
 
 export type DtKitPattern = 'solid' | 'stripes' | 'sash' | 'hoops';
@@ -177,6 +211,23 @@ export interface DtPenaltyShootoutSummary {
   suddenDeath: boolean;
 }
 
+export interface DtTeamBoxScore {
+  possessionPct: number;
+  shots: number;
+  shotsOnTarget: number;
+  saves: number;
+  passesCompleted: number;
+  interceptions: number;
+  corners: number;
+  yellowCards: number;
+  redCards: number;
+}
+
+export interface DtMatchBoxScore {
+  home: DtTeamBoxScore;
+  away: DtTeamBoxScore;
+}
+
 export interface DtMatch {
   id: string;
   seasonYear: number;
@@ -198,6 +249,8 @@ export interface DtMatch {
   attendance: number;
   highlights: DtMatchHighlight[];
   mvpPlayerName?: string;
+  weather?: DtWeatherType;
+  boxScore?: DtMatchBoxScore;
   isUserMatch: boolean;
   isClassic?: boolean;
 }
@@ -314,6 +367,8 @@ export interface DtPendingTransfer {
   signingBonus?: number;
   releaseClause?: number;
   sellOnPct?: number;
+  swapPlayerId?: string;
+  swapPlayerName?: string;
   joinsOnDateISO: string;
   completed: boolean;
 }
@@ -518,8 +573,52 @@ export interface DtCareerState {
   totyGalaPendingYear?: number | null;
   /** Seasons where the TOTY Gala has already been triggered so it runs once per year. */
   totyGalaCompletedYears?: number[];
-  /** Calibration version so legacy localStorage saves auto-upgrade to dynamic v2 OVRs. */
+  /** Calibration version so legacy localStorage saves auto-upgrade to dynamic v4 OVRs & attributes. */
   ovrCalibrationVersion?: number;
+  /** Active student sponsor deal with objective bonus for the current season. */
+  activeSponsor?: DtSponsorDeal | null;
+  /** Lifetime Hall of Fame career records across seasons. */
+  careerRecords?: DtCareerRecords;
+}
+
+export type DtSponsorGoalType =
+  | 'CLEAN_SHEETS'
+  | 'PLAYOFFS'
+  | 'MECHON_DEBUTS'
+  | 'GOALS_SCORED';
+
+export interface DtSponsorDeal {
+  id: string;
+  name: string;
+  tagline: string;
+  goalLabel: string;
+  goalType: DtSponsorGoalType;
+  targetValue: number;
+  progress: number;
+  bonusClp: number;
+  paid: boolean;
+  seasonYear: number;
+}
+
+export interface DtCareerScorerRecord {
+  playerId: string;
+  name: string;
+  clubId: string;
+  goalsOrPoints: number;
+  assistsOrRebounds: number;
+  matches: number;
+}
+
+export interface DtCareerRecords {
+  totalWins: number;
+  totalDraws: number;
+  totalLosses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  rivalWins: number;
+  rivalDraws: number;
+  rivalLosses: number;
+  clubAllTimeScorers: Record<string, DtCareerScorerRecord>;
 }
 
 export interface DtDisciplineGroupMeta {

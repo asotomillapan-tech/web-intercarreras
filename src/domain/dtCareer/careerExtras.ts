@@ -4,17 +4,21 @@ import {
   type DtChatThread,
   type DtClub,
   type DtFundraiserType,
+  type DtMatch,
   type DtMechonCandidate,
   type DtMechonesTrial,
   type DtNewsPost,
   type DtPlayer,
   type DtSeasonAwards,
+  type DtSponsorDeal,
+  type DtSponsorGoalType,
   type DtTotyEntry,
 } from './types';
 import {
   formatClp,
   generateFreshmanPlayer,
   getClubAverageOvr,
+  getDivisionLabel,
   getSportPositions,
   validateSquadAddition,
 } from './clubValuation';
@@ -958,3 +962,513 @@ export function maybeGenerateExamEventThread(
     threads: [examThread, ...state.threads].slice(0, 45),
   };
 }
+
+// ---------------------------------------------------------------------------
+// 6. INFORME DE SCOUTING PREVIO AL PARTIDO (RIVAL SCOUTING REPORT)
+// ---------------------------------------------------------------------------
+
+export interface RivalScoutingReport {
+  rivalClub: DtClub;
+  probableFormation: string;
+  mentality: DtClub['tactics']['mentality'];
+  last5Form: Array<'G' | 'E' | 'P'>;
+  starPlayer: DtPlayer | null;
+  isTotyThreat: boolean;
+  h2h: { wins: number; draws: number; losses: number };
+  keyTip: string;
+}
+
+export function buildRivalScoutingReport(
+  state: DtCareerState,
+  match: DtMatch
+): RivalScoutingReport | null {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const rivalId =
+    match.homeClubId === state.userClubId ? match.awayClubId : match.homeClubId;
+  const rivalClub = state.clubs.find((c) => c.id === rivalId);
+  if (!userClub || !rivalClub) return null;
+
+  const rivalMatches = state.matches
+    .filter(
+      (m) => m.played && (m.homeClubId === rivalClub.id || m.awayClubId === rivalClub.id)
+    )
+    .sort((a, b) => a.dateISO.localeCompare(b.dateISO))
+    .slice(-5);
+
+  const last5Form: Array<'G' | 'E' | 'P'> = rivalMatches.map((m) => {
+    const rHome = m.homeClubId === rivalClub.id;
+    const own = rHome ? m.homeScore : m.awayScore;
+    const opp = rHome ? m.awayScore : m.homeScore;
+    if (own > opp) return 'G';
+    if (own < opp) return 'P';
+    return 'E';
+  });
+
+  const h2hMatches = state.matches.filter(
+    (m) =>
+      m.played &&
+      ((m.homeClubId === userClub.id && m.awayClubId === rivalClub.id) ||
+        (m.homeClubId === rivalClub.id && m.awayClubId === userClub.id))
+  );
+  const h2h = { wins: 0, draws: 0, losses: 0 };
+  for (const m of h2hMatches) {
+    const uHome = m.homeClubId === userClub.id;
+    const own = uHome ? m.homeScore : m.awayScore;
+    const opp = uHome ? m.awayScore : m.homeScore;
+    if (own > opp) h2h.wins += 1;
+    else if (own < opp) h2h.losses += 1;
+    else h2h.draws += 1;
+  }
+
+  const rivalSquad = state.players.filter(
+    (p) => p.teamId === rivalClub.id && p.injuredDaysRemaining === 0
+  );
+  const starPlayer =
+    [...rivalSquad].sort(
+      (a, b) =>
+        b.ovr * 2 + b.stats.goalsOrPoints * 3 - (a.ovr * 2 + a.stats.goalsOrPoints * 3)
+    )[0] ?? null;
+
+  const totyIds = new Set(
+    (state.awardsHistory ?? []).flatMap((a) => a.toty.map((t) => t.playerId))
+  );
+  const isTotyThreat = Boolean(
+    starPlayer && (totyIds.has(starPlayer.id) || starPlayer.ovr >= 78)
+  );
+
+  let keyTip = `Mantén el orden defensivo frente a su esquema ${rivalClub.tactics.formation}.`;
+  if (rivalClub.tactics.mentality === 'Ofensiva') {
+    keyTip = `Salen con mentalidad ${rivalClub.tactics.mentality}: deja espacios a su espalda para castigar con transiciones rápidas.`;
+  } else if (rivalClub.tactics.mentality === 'Defensiva') {
+    keyTip = `Plantean bloque bajo (${rivalClub.tactics.mentality}): usa el grito "Buscar bandas" y suma tiros de media distancia.`;
+  } else if (starPlayer) {
+    keyTip = `Vigila de cerca a ${starPlayer.name} (${starPlayer.position} · OVR ${starPlayer.ovr}); marca personal y presión alta sobre su recepción.`;
+  }
+
+  return {
+    rivalClub,
+    probableFormation: rivalClub.tactics.formation,
+    mentality: rivalClub.tactics.mentality,
+    last5Form,
+    starPlayer,
+    isTotyThreat,
+    h2h,
+    keyTip,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. LÍDERES DE LA DIVISIÓN (GOLEADORES, ASISTIDORES, VALLAS INVICTAS, RATING)
+// ---------------------------------------------------------------------------
+
+export interface DivisionLeaderRow {
+  playerId: string;
+  playerName: string;
+  position: string;
+  dorsal: number;
+  clubId: string;
+  clubSigla: string;
+  clubName: string;
+  clubEscudo?: string;
+  ovr: number;
+  pj: number;
+  value: number;
+  avgRating: number;
+  isUserClub: boolean;
+}
+
+export interface DivisionLeadersBoard {
+  topScorers: DivisionLeaderRow[];
+  topAssisters: DivisionLeaderRow[];
+  topCleanSheets: DivisionLeaderRow[];
+  topRated: DivisionLeaderRow[];
+}
+
+export function computeDivisionLeaders(
+  state: DtCareerState,
+  divisionLevel: 1 | 2 | 3 | 'ALL' = 'ALL'
+): DivisionLeadersBoard {
+  const clubMap = new Map(state.clubs.map((c) => [c.id, c]));
+  const eligible = state.players.filter((p) => {
+    const club = clubMap.get(p.teamId);
+    if (!club) return false;
+    if (divisionLevel !== 'ALL' && club.divisionLevel !== divisionLevel) return false;
+    return p.stats.pj > 0;
+  });
+
+  const toRow = (p: DtPlayer, value: number): DivisionLeaderRow => {
+    const club = clubMap.get(p.teamId)!;
+    const avgRating =
+      p.stats.pj > 0 ? Number((p.stats.ratingSum / p.stats.pj).toFixed(2)) : 6.0;
+    return {
+      playerId: p.id,
+      playerName: p.name,
+      position: p.position,
+      dorsal: p.dorsal,
+      clubId: club.id,
+      clubSigla: club.sigla,
+      clubName: club.nombre,
+      clubEscudo: club.escudo,
+      ovr: p.ovr,
+      pj: p.stats.pj,
+      value,
+      avgRating,
+      isUserClub: club.id === state.userClubId,
+    };
+  };
+
+  const topScorers = [...eligible]
+    .sort((a, b) => b.stats.goalsOrPoints - a.stats.goalsOrPoints || b.ovr - a.ovr)
+    .slice(0, 6)
+    .map((p) => toRow(p, p.stats.goalsOrPoints));
+
+  const topAssisters = [...eligible]
+    .sort((a, b) => b.stats.assistsOrRebounds - a.stats.assistsOrRebounds || b.ovr - a.ovr)
+    .slice(0, 6)
+    .map((p) => toRow(p, p.stats.assistsOrRebounds));
+
+  const topCleanSheets = [...eligible]
+    .filter((p) => {
+      const pos = normalizePosKey(p.position);
+      return pos === 'POR' || pos === 'DEF' || pos === 'LIBERO' || pos === 'CENTRAL' || p.stats.cleanSheets > 0;
+    })
+    .sort((a, b) => b.stats.cleanSheets - a.stats.cleanSheets || b.ovr - a.ovr)
+    .slice(0, 6)
+    .map((p) => toRow(p, p.stats.cleanSheets));
+
+  const topRated = [...eligible]
+    .filter((p) => p.stats.pj >= 1)
+    .sort((a, b) => {
+      const ra = a.stats.ratingSum / Math.max(1, a.stats.pj);
+      const rb = b.stats.ratingSum / Math.max(1, b.stats.pj);
+      return rb - ra || b.stats.pj - a.stats.pj;
+    })
+    .slice(0, 6)
+    .map((p) => toRow(p, Number((p.stats.ratingSum / Math.max(1, p.stats.pj)).toFixed(2))));
+
+  return { topScorers, topAssisters, topCleanSheets, topRated };
+}
+
+// ---------------------------------------------------------------------------
+// 8. AUSPICIADORES ESTUDIANTILES CON BONOS POR OBJETIVOS EN CLP
+// ---------------------------------------------------------------------------
+
+export interface SponsorCatalogItem {
+  id: string;
+  name: string;
+  tagline: string;
+  goalType: DtSponsorGoalType;
+  goalLabel: string;
+  targetValue: number;
+  bonusClp: number;
+}
+
+export const SPONSOR_CATALOG: SponsorCatalogItem[] = [
+  {
+    id: 'sp-cafeteria',
+    name: 'Cafetería Campus Andrés Bello',
+    tagline: 'Café recién pasado para la barra y el camarín',
+    goalType: 'CLEAN_SHEETS',
+    goalLabel: 'Mantener 3 vallas invictas en la temporada',
+    targetValue: 3,
+    bonusClp: 110_000,
+  },
+  {
+    id: 'sp-ce',
+    name: 'Centro de Estudiantes UFRO',
+    tagline: 'Respaldo estudiantil a campañas competitivas',
+    goalType: 'PLAYOFFS',
+    goalLabel: 'Clasificar y disputar Playoffs / Final Four',
+    targetValue: 1,
+    bonusClp: 145_000,
+  },
+  {
+    id: 'sp-deportes',
+    name: 'Deportes Temuco Store',
+    tagline: 'Indumentaria y balones oficiales para clubes protagonistas',
+    goalType: 'GOALS_SCORED',
+    goalLabel: 'Anotar 14 o más goles/puntos a favor en partidos oficiales',
+    targetValue: 14,
+    bonusClp: 125_000,
+  },
+  {
+    id: 'sp-copisteria',
+    name: 'Copistería Universitaria Salazar',
+    tagline: 'Impulsando a los mechones y promesas Sub-20',
+    goalType: 'MECHON_DEBUTS',
+    goalLabel: 'Sumar 3 apariciones en cancha de jugadores Sub-20 / Promesa',
+    targetValue: 3,
+    bonusClp: 95_000,
+  },
+];
+
+export function selectSeasonSponsor(
+  state: DtCareerState,
+  sponsorId: string
+): { state: DtCareerState; error?: string } {
+  if (state.activeSponsor && state.activeSponsor.seasonYear === state.seasonYear) {
+    return { state, error: 'Ya tienes un auspiciador oficial activo esta temporada.' };
+  }
+  const tpl = SPONSOR_CATALOG.find((s) => s.id === sponsorId);
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!tpl || !userClub) {
+    return { state, error: 'Auspiciador no encontrado.' };
+  }
+
+  const deal: DtSponsorDeal = {
+    id: tpl.id,
+    name: tpl.name,
+    tagline: tpl.tagline,
+    goalType: tpl.goalType,
+    goalLabel: tpl.goalLabel,
+    targetValue: tpl.targetValue,
+    progress: 0,
+    bonusClp: tpl.bonusClp,
+    paid: false,
+    seasonYear: state.seasonYear,
+  };
+
+  const newsPost: DtNewsPost = {
+    id: `news-sponsor-${tpl.id}-${state.seasonYear}`,
+    type: 'INSTAGRAM',
+    handle: `@${userClub.sigla.toLowerCase()}.ufro`,
+    authorLabel: `${userClub.nombre} · Alianza Oficial`,
+    title: `¡Nuevo auspiciador! ${tpl.name} se suma a ${userClub.sigla}`,
+    body: `${userClub.nombre} firmó convenio con ${tpl.name} para la temporada ${state.seasonYear}. Objetivo pactado: "${tpl.goalLabel}" por un bono de ${formatClp(tpl.bonusClp)}.`,
+    dateISO: state.currentDateISO,
+    likes: 168,
+    commentsCount: 23,
+    tag: 'AUSPICIO',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `BONO ${formatClp(tpl.bonusClp)}`,
+    },
+  };
+
+  return {
+    state: evaluateSponsorProgress({
+      ...state,
+      activeSponsor: deal,
+      newsFeed: [newsPost, ...state.newsFeed].slice(0, 42),
+    }),
+  };
+}
+
+export function evaluateSponsorProgress(state: DtCareerState): DtCareerState {
+  const sponsor = state.activeSponsor;
+  if (!sponsor || sponsor.seasonYear !== state.seasonYear) return state;
+
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  const userPlayed = state.matches.filter(
+    (m) => m.played && m.isUserMatch && m.competition !== 'DESPEDIDA'
+  );
+
+  let currentValue = 0;
+  if (sponsor.goalType === 'CLEAN_SHEETS') {
+    currentValue = userPlayed.filter((m) => {
+      const oppScore = m.homeClubId === userClub.id ? m.awayScore : m.homeScore;
+      return oppScore === 0;
+    }).length;
+  } else if (sponsor.goalType === 'PLAYOFFS') {
+    currentValue = state.matches.some(
+      (m) =>
+        m.isUserMatch &&
+        (m.competition === 'PLAYOFFS' || m.competition === 'FINAL_FOUR')
+    )
+      ? 1
+      : 0;
+  } else if (sponsor.goalType === 'GOALS_SCORED') {
+    currentValue = userPlayed.reduce(
+      (acc, m) => acc + (m.homeClubId === userClub.id ? m.homeScore : m.awayScore),
+      0
+    );
+  } else if (sponsor.goalType === 'MECHON_DEBUTS') {
+    currentValue = state.players
+      .filter((p) => p.teamId === userClub.id && (p.age <= 20 || p.role === 'Promesa'))
+      .reduce((acc, p) => acc + p.stats.pj, 0);
+  }
+
+  const justCompleted = !sponsor.paid && currentValue >= sponsor.targetValue;
+  const nextSponsor: DtSponsorDeal = {
+    ...sponsor,
+    progress: currentValue,
+    paid: sponsor.paid || justCompleted,
+  };
+
+  if (!justCompleted) {
+    return {
+      ...state,
+      activeSponsor: nextSponsor,
+    };
+  }
+
+  const payoutNews: DtNewsPost = {
+    id: `news-sponsor-paid-${sponsor.id}-${state.seasonYear}`,
+    type: 'NOTICIA',
+    handle: '@notintercarreras',
+    authorLabel: 'Finanzas Intercarreras · Bono Cumplido',
+    title: `¡Bono desbloqueado! ${sponsor.name} paga ${formatClp(sponsor.bonusClp)} a ${userClub.sigla}`,
+    body: `${userClub.nombre} cumplió el objetivo "${sponsor.goalLabel}" y recibió inmediatamente ${formatClp(sponsor.bonusClp)} en caja para reforzar el proyecto deportivo.`,
+    dateISO: state.currentDateISO,
+    likes: 210,
+    commentsCount: 29,
+    tag: 'BONO CLP',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: `+${formatClp(sponsor.bonusClp)} ACREDITADOS`,
+    },
+  };
+
+  return {
+    ...state,
+    activeSponsor: nextSponsor,
+    clubs: state.clubs.map((c) =>
+      c.id === userClub.id
+        ? {
+            ...c,
+            budget: c.budget + sponsor.bonusClp,
+            boardSatisfaction: Math.min(100, c.boardSatisfaction + 4),
+          }
+        : c
+    ),
+    newsFeed: [payoutNews, ...state.newsFeed].slice(0, 42),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 9. PRÉSTAMOS DE JUVENILES A DIVISIONES INFERIORES
+// ---------------------------------------------------------------------------
+
+export function loanPlayerToLowerDivision(
+  state: DtCareerState,
+  playerId: string
+): { state: DtCareerState; destinationClubName?: string; error?: string } {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const player = state.players.find(
+    (p) => p.id === playerId && p.teamId === state.userClubId
+  );
+  if (!userClub || !player) {
+    return { state, error: 'Jugador no disponible en tu plantel.' };
+  }
+  if (player.loanOriginClubId) {
+    return { state, error: 'Este jugador ya se encuentra en condición de préstamo.' };
+  }
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+  if (userSquad.length <= meta.startersCount + 1) {
+    return {
+      state,
+      error: `Necesitas al menos ${meta.startersCount + 2} jugadores en plantel para enviar a alguien a préstamo.`,
+    };
+  }
+
+  // Pick a lower-division club (or lower-OVR club in single-division sports) with room
+  const lowerDivClubs = state.clubs
+    .filter(
+      (c) =>
+        c.id !== userClub.id &&
+        c.divisionLevel > userClub.divisionLevel &&
+        state.players.filter((p) => p.teamId === c.id).length < meta.maxSquadSize
+    )
+    .sort((a, b) => a.strengthOvr - b.strengthOvr);
+
+  const fallbackClubs = state.clubs
+    .filter(
+      (c) =>
+        c.id !== userClub.id &&
+        state.players.filter((p) => p.teamId === c.id).length < meta.maxSquadSize
+    )
+    .sort((a, b) => a.strengthOvr - b.strengthOvr);
+
+  const destClub = lowerDivClubs[0] ?? fallbackClubs[0];
+  if (!destClub) {
+    return { state, error: 'No hay clubes con cupo disponible para recibir el préstamo.' };
+  }
+
+  const destDorsals = new Set(
+    state.players.filter((p) => p.teamId === destClub.id).map((p) => p.dorsal)
+  );
+  let nextDorsal = player.dorsal;
+  while (destDorsals.has(nextDorsal)) nextDorsal = (nextDorsal % 99) + 1;
+
+  const nextPlayers = state.players.map((p) =>
+    p.id === player.id
+      ? {
+          ...p,
+          teamId: destClub.id,
+          dorsal: nextDorsal,
+          loanOriginClubId: userClub.id,
+          loanedToClubId: destClub.id,
+          loanSeasonsLeft: 1,
+          transferListed: false,
+          morale: Math.min(96, p.morale + 8),
+        }
+      : p
+  );
+
+  const nextClubs = state.clubs.map((c) => {
+    if (c.id === userClub.id) {
+      return {
+        ...c,
+        strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+        tactics: {
+          ...c.tactics,
+          starterIds: c.tactics.starterIds.filter((id) => id !== player.id),
+          benchIds: c.tactics.benchIds.filter((id) => id !== player.id),
+        },
+      };
+    }
+    if (c.id === destClub.id) {
+      return {
+        ...c,
+        strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+        tactics: {
+          ...c.tactics,
+          benchIds: c.tactics.benchIds.includes(player.id)
+            ? c.tactics.benchIds
+            : [...c.tactics.benchIds, player.id],
+        },
+      };
+    }
+    return c;
+  });
+
+  const loanNews: DtNewsPost = {
+    id: `news-loan-${player.id}-${state.seasonYear}`,
+    type: 'NOTICIA',
+    handle: '@mercado.intercarreras',
+    authorLabel: 'Mercado UFRO · Préstamos',
+    title: `${player.name} parte a préstamo a ${destClub.sigla} para sumar rodaje`,
+    body: `${userClub.nombre} cedió por 1 temporada a ${player.name} (${player.position}, OVR ${player.ovr}) hacia ${destClub.nombre} (${getDivisionLabel(destClub.divisionLevel, meta.hasDivisions)}). Volverá el próximo año con progreso asegurado.`,
+    dateISO: state.currentDateISO,
+    likes: 112,
+    commentsCount: 16,
+    tag: 'PRÉSTAMO',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: destClub.primaryColor,
+      rivalSigla: destClub.sigla,
+      rivalEscudo: destClub.escudo,
+      statHighlight: `PRÉSTAMO 1 TEMP · REGRESA EN ${state.seasonYear + 1}`,
+    },
+  };
+
+  return {
+    destinationClubName: destClub.nombre,
+    state: {
+      ...state,
+      players: nextPlayers,
+      clubs: nextClubs,
+      newsFeed: [loanNews, ...state.newsFeed].slice(0, 42),
+    },
+  };
+}
+

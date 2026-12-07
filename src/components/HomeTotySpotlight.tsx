@@ -6,9 +6,11 @@ import {
   formatTotyDeadlineDisplay,
 } from '../domain/totyCountdown';
 import {
+  buildTotyRevealLineupForDiscipline,
   canViewTotyReveal,
   isTotyRevealPublic,
   normalizeTotyRevealConfig,
+  type TotyRevealCardItem,
 } from '../domain/totyRevealEngine';
 import { resolveHomeBlockText } from '../domain/homeBlocksEngine';
 import type {
@@ -19,7 +21,7 @@ import type {
 } from '../types/tournament';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
-import { TotyBlankCardArtwork } from './TotyRevealCard';
+import { TotyBlankCardArtwork, TotyWinnerCollectorCard } from './TotyRevealCard';
 import {
   TotyCoBrandLockup,
   TotyCrestBadge,
@@ -102,6 +104,74 @@ export function HomeTotySpotlight({
     if (cards.length === 2) return { left: cards[1], center: cards[0], right: null };
     return { left: cards[1], center: cards[0], right: cards[2] };
   }, [revealConfig.blankCards]);
+
+  // Real TOTY winner preview cards when the reveal is public (prioritizes custom artwork & top vote-getters)
+  const featuredWinnerCards = useMemo(() => {
+    if (!revealIsPublic) return { left: null, center: null, right: null } as {
+      left: TotyRevealCardItem | null;
+      center: TotyRevealCardItem | null;
+      right: TotyRevealCardItem | null;
+    };
+    const pool: Array<{ item: TotyRevealCardItem; disciplineId: DisciplineId; score: number }> = [];
+    for (const disc of DISCIPLINES) {
+      const lineup = buildTotyRevealLineupForDiscipline({
+        disciplineId: disc.id,
+        sportType: disc.sportType,
+        ballots: state.totyBallots,
+        players: state.players,
+        teams: state.teams,
+        matches: state.matches,
+        totyConfig: state.totyConfigs[disc.id],
+        playerCardImages: state.totyPlayerCards,
+      });
+      for (const card of lineup.cards) {
+        if (!card.player) continue;
+        const hasArt = card.customCardUrl ? 10_000 : 0;
+        pool.push({
+          item: card,
+          disciplineId: disc.id,
+          score: hasArt + card.votes * 10 + card.voteSharePct,
+        });
+      }
+    }
+    pool.sort((a, b) => b.score - a.score);
+
+    const chosen: TotyRevealCardItem[] = [];
+    const usedPlayerIds = new Set<string>();
+    const usedDisciplines = new Set<DisciplineId>();
+    // First pass: prefer distinct disciplines
+    for (const entry of pool) {
+      if (chosen.length >= 3) break;
+      const pid = entry.item.player?.id;
+      if (!pid || usedPlayerIds.has(pid) || usedDisciplines.has(entry.disciplineId)) continue;
+      usedPlayerIds.add(pid);
+      usedDisciplines.add(entry.disciplineId);
+      chosen.push(entry.item);
+    }
+    // Second pass: fill up to 3 if fewer than 3 disciplines had winners
+    for (const entry of pool) {
+      if (chosen.length >= 3) break;
+      const pid = entry.item.player?.id;
+      if (!pid || usedPlayerIds.has(pid)) continue;
+      usedPlayerIds.add(pid);
+      chosen.push(entry.item);
+    }
+
+    if (chosen.length === 0) return { left: null, center: null, right: null };
+    if (chosen.length === 1) return { left: null, center: chosen[0], right: null };
+    if (chosen.length === 2) return { left: chosen[1], center: chosen[0], right: null };
+    return { left: chosen[1], center: chosen[0], right: chosen[2] };
+  }, [
+    revealIsPublic,
+    state.totyBallots,
+    state.players,
+    state.teams,
+    state.matches,
+    state.totyConfigs,
+    state.totyPlayerCards,
+  ]);
+
+  const hasRealWinnerPreview = Boolean(revealIsPublic && featuredWinnerCards.center);
 
   const customKicker = resolveHomeBlockText(blockConfig?.kicker, state.temporada);
   const customTitle = resolveHomeBlockText(blockConfig?.title, state.temporada);
@@ -288,6 +358,26 @@ export function HomeTotySpotlight({
                     </div>
                   )}
                 </div>
+
+                {/* Quick sport access shortcuts when reveal is public */}
+                {canLaunchReveal && revealIsPublic && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] text-[#9ec8ff]/75 mr-1">Acceso rápido:</span>
+                    {SPORT_FORMATIONS.map((item) => (
+                      <button
+                        key={item.disciplineId}
+                        type="button"
+                        onClick={() => {
+                          onSelectDiscipline(item.disciplineId);
+                          onNavigate('toty');
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-[#b8dcff]/22 text-xs text-[#e2f0ff] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Right column: Fanned floating TOTY Reveal Cards showcase */}
@@ -297,33 +387,72 @@ export function HomeTotySpotlight({
                     type="button"
                     onClick={() => onNavigate('toty')}
                     aria-label="Abrir experiencia interactiva de revelación TOTY"
-                    className="group relative w-full max-w-[360px] flex flex-col items-center justify-center py-4 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#b8dcff]"
+                    className="group relative w-full max-w-[380px] flex flex-col items-center justify-center py-4 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#b8dcff]"
                   >
-                    <div className="relative w-full h-[270px] sm:h-[305px] flex items-center justify-center">
+                    <div className="relative w-full h-[275px] sm:h-[310px] flex items-center justify-center">
                       <div
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-4 rounded-full bg-[radial-gradient(circle,rgba(59,130,246,0.34),transparent_68%)] blur-2xl transition-opacity duration-300 group-hover:opacity-100 opacity-80"
                       />
-                      {previewCards.left && (
-                        <div className="absolute -translate-x-[74px] sm:-translate-x-[92px] translate-y-3 -rotate-12 scale-[0.82] opacity-80 transition-transform duration-300 group-hover:-translate-x-[86px] group-hover:-rotate-[15deg]">
-                          <TotyBlankCardArtwork card={previewCards.left} size="sm" />
-                        </div>
-                      )}
-                      {previewCards.right && (
-                        <div className="absolute translate-x-[74px] sm:translate-x-[92px] translate-y-3 rotate-12 scale-[0.82] opacity-80 transition-transform duration-300 group-hover:translate-x-[86px] group-hover:rotate-[15deg]">
-                          <TotyBlankCardArtwork card={previewCards.right} size="sm" />
-                        </div>
-                      )}
-                      {previewCards.center && (
-                        <div className="relative z-10 transition-transform duration-300 group-hover:-translate-y-2 group-hover:scale-[1.04]">
-                          <TotyBlankCardArtwork card={previewCards.center} size="md" />
-                        </div>
+                      {hasRealWinnerPreview ? (
+                        <>
+                          {featuredWinnerCards.left && (
+                            <div className="pointer-events-none absolute w-[138px] sm:w-[154px] -translate-x-[76px] sm:-translate-x-[96px] translate-y-3 -rotate-12 scale-[0.86] opacity-85 transition-transform duration-300 group-hover:-translate-x-[88px] group-hover:-rotate-[15deg]">
+                              <TotyWinnerCollectorCard
+                                item={featuredWinnerCards.left}
+                                temporada={state.temporada}
+                                revealed
+                                variant="grid"
+                              />
+                            </div>
+                          )}
+                          {featuredWinnerCards.right && (
+                            <div className="pointer-events-none absolute w-[138px] sm:w-[154px] translate-x-[76px] sm:translate-x-[96px] translate-y-3 rotate-12 scale-[0.86] opacity-85 transition-transform duration-300 group-hover:translate-x-[88px] group-hover:rotate-[15deg]">
+                              <TotyWinnerCollectorCard
+                                item={featuredWinnerCards.right}
+                                temporada={state.temporada}
+                                revealed
+                                variant="grid"
+                              />
+                            </div>
+                          )}
+                          {featuredWinnerCards.center && (
+                            <div className="pointer-events-none relative z-10 w-[166px] sm:w-[188px] transition-transform duration-300 group-hover:-translate-y-2 group-hover:scale-[1.04]">
+                              <TotyWinnerCollectorCard
+                                item={featuredWinnerCards.center}
+                                temporada={state.temporada}
+                                revealed
+                                variant="grid"
+                              />
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {previewCards.left && (
+                            <div className="absolute -translate-x-[74px] sm:-translate-x-[92px] translate-y-3 -rotate-12 scale-[0.82] opacity-80 transition-transform duration-300 group-hover:-translate-x-[86px] group-hover:-rotate-[15deg]">
+                              <TotyBlankCardArtwork card={previewCards.left} size="sm" />
+                            </div>
+                          )}
+                          {previewCards.right && (
+                            <div className="absolute translate-x-[74px] sm:translate-x-[92px] translate-y-3 rotate-12 scale-[0.82] opacity-80 transition-transform duration-300 group-hover:translate-x-[86px] group-hover:rotate-[15deg]">
+                              <TotyBlankCardArtwork card={previewCards.right} size="sm" />
+                            </div>
+                          )}
+                          {previewCards.center && (
+                            <div className="relative z-10 transition-transform duration-300 group-hover:-translate-y-2 group-hover:scale-[1.04]">
+                              <TotyBlankCardArtwork card={previewCards.center} size="md" />
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                     <p className="mt-2 text-xs text-[#dbeeff]/85 group-hover:text-white transition-colors inline-flex items-center gap-1.5">
                       <span>
                         {revealIsPublic
-                          ? 'Toca para revelar división por división'
+                          ? hasRealWinnerPreview
+                            ? 'Ganadores oficiales · Toca para abrir todas las cartas'
+                            : 'Toca para revelar división por división'
                           : 'Toca para abrir la vista previa (/toty)'}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-[#8bbaff] transition-transform duration-200 group-hover:translate-x-0.5" />

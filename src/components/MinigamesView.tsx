@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
@@ -9,11 +9,13 @@ import {
   GraduationCap,
   Image as ImageIcon,
   Layers,
+  Medal,
   Play,
   Sparkles,
   Trophy,
   Users,
 } from 'lucide-react';
+import { getChileWeekInfo } from '../domain/leyendasEngine';
 import type {
   AppUserProfile,
   LeyendasLeaderboardEntry,
@@ -37,6 +39,17 @@ export function MinigamesView({
   onSaveLeyendasEntry,
 }: MinigamesViewProps) {
   const [activeGame, setActiveGame] = useState<'hub' | 'leyendas' | 'dt-career'>('hub');
+
+  const weeklyTop3 = useMemo(() => {
+    const weekInfo = getChileWeekInfo(new Date());
+    const thisWeek = state.leyendasLeaderboard.filter((e) => e.weekKey === weekInfo.weekKey);
+    const pool = thisWeek.length > 0 ? thisWeek : state.leyendasLeaderboard;
+    return {
+      isCurrentWeek: thisWeek.length > 0,
+      label: weekInfo.label,
+      entries: [...pool].sort((a, b) => b.score - a.score).slice(0, 3),
+    };
+  }, [state.leyendasLeaderboard]);
 
   if (activeGame === 'leyendas') {
     return (
@@ -80,6 +93,66 @@ export function MinigamesView({
 
       {/* Featured Games Grid */}
       <RevealSection className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 space-y-6">
+        {weeklyTop3.entries.length > 0 && (
+          <div className="rounded-3xl border border-white/[0.08] bg-[#0c0c10] p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <Medal className="w-4 h-4 text-[#a5b0ff]" />
+                <h2 className="text-sm font-medium text-white">
+                  {weeklyTop3.isCurrentWeek
+                    ? `Top 3 Ranking Semanal · ${weeklyTop3.label}`
+                    : 'Top 3 Histórico · Leyendas UFRO'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveGame('leyendas')}
+                className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer"
+              >
+                Superar el podio →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {weeklyTop3.entries.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  className={`rounded-2xl border p-4 flex items-center justify-between gap-3 ${
+                    idx === 0
+                      ? 'bg-[#707ef9]/12 border-[#707ef9]/40'
+                      : 'bg-[#101016] border-white/[0.07]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-full text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 ${
+                        idx === 0
+                          ? 'bg-[#707ef9] text-white'
+                          : idx === 1
+                          ? 'bg-zinc-200 text-[#050507]'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white truncate">{entry.playerName}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {entry.finalTeam} · OVR {entry.maxOvr}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-base font-semibold text-[#c8ceff] tabular-nums">
+                      {entry.score}
+                    </p>
+                    <p className="text-[10px] text-zinc-500">pts</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
           {/* Card 1: NOT F.C — Modo Carrera (Playable Now) */}
           <article className="rounded-3xl bg-[#0c0c10] border border-[#707ef9]/45 overflow-hidden flex flex-col justify-between transition-colors hover:border-[#707ef9]/75">

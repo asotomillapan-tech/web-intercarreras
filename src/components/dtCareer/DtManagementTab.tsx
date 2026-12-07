@@ -4,15 +4,20 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Award,
+  BarChart3,
   Briefcase,
   Building2,
+  Check,
   Coins,
   Crown,
+  Flame,
   GitBranch,
   GraduationCap,
+  Handshake,
   Heart,
   Layers,
   ListOrdered,
+  Medal,
   Sparkles,
   Trophy,
 } from 'lucide-react';
@@ -37,9 +42,11 @@ import {
   getMatchWinnerId,
 } from '../../domain/dtCareer/seasonEngine';
 import {
+  computeDivisionLeaders,
   computeSeasonAwards,
   FUNDRAISER_CATALOG,
   getFundraiserDaysRemaining,
+  SPONSOR_CATALOG,
 } from '../../domain/dtCareer/careerExtras';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
@@ -50,6 +57,7 @@ interface DtManagementTabProps {
   onStartNextSeason: (targetClubId: string, enrollPostgrado: boolean) => void;
   onTriggerFarewell: () => void;
   onOpenTotyGala?: (seasonYear?: number) => void;
+  onSelectSponsor?: (sponsorId: string) => { message: string; error?: string };
   onRunFundraiser: (type: DtFundraiserType) => {
     amountRaised: number;
     message: string;
@@ -57,7 +65,7 @@ interface DtManagementTabProps {
   };
 }
 
-type CompetitionViewMode = 'standings' | 'playoffs' | 'cups' | 'toty';
+type CompetitionViewMode = 'standings' | 'playoffs' | 'cups' | 'leaders' | 'toty' | 'hof';
 
 export function DtManagementTab({
   state,
@@ -65,10 +73,12 @@ export function DtManagementTab({
   onStartNextSeason,
   onTriggerFarewell,
   onOpenTotyGala,
+  onSelectSponsor,
   onRunFundraiser,
 }: DtManagementTabProps) {
   const [jobMessage, setJobMessage] = useState<string | null>(null);
   const [fundraiserFeedback, setFundraiserFeedback] = useState<string | null>(null);
+  const [sponsorFeedback, setSponsorFeedback] = useState<string | null>(null);
   const [selectedAwardsYear, setSelectedAwardsYear] = useState<number | 'current'>('current');
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -157,6 +167,31 @@ export function DtManagementTab({
       ? currentLiveAwards
       : state.awardsHistory?.find((a) => a.seasonYear === selectedAwardsYear) ??
         currentLiveAwards;
+
+  const divisionLeaders = useMemo(
+    () => computeDivisionLeaders(state, meta.hasDivisions ? activeDiv : 'ALL'),
+    [state, meta.hasDivisions, activeDiv]
+  );
+
+  const rivalClub = userClub.rivalClubId ? clubMap.get(userClub.rivalClubId) ?? null : null;
+  const records = state.careerRecords ?? {
+    totalWins: state.manager.totalWins,
+    totalDraws: state.manager.totalDraws,
+    totalLosses: state.manager.totalLosses,
+    goalsFor: 0,
+    goalsAgainst: 0,
+    rivalWins: 0,
+    rivalDraws: 0,
+    rivalLosses: 0,
+    clubAllTimeScorers: {},
+  };
+  const allTimeScorers = useMemo(
+    () =>
+      Object.values(records.clubAllTimeScorers ?? {})
+        .sort((a, b) => b.goalsOrPoints - a.goalsOrPoints || b.assistsOrRebounds - a.assistsOrRebounds)
+        .slice(0, 8),
+    [records.clubAllTimeScorers]
+  );
 
   const renderBracketMatchCard = (m: DtMatch, labelFallback: string) => {
     const home = clubMap.get(m.homeClubId);
@@ -673,8 +708,10 @@ export function DtManagementTab({
                   [
                     { id: 'standings', label: 'Tabla', icon: ListOrdered },
                     { id: 'playoffs', label: 'Playoffs', icon: GitBranch },
-                    { id: 'cups', label: 'Liguilla y Copas', icon: Layers },
+                    { id: 'cups', label: 'Copas', icon: Layers },
+                    { id: 'leaders', label: 'Líderes', icon: BarChart3 },
                     { id: 'toty', label: 'Gala & TOTY', icon: Crown },
+                    { id: 'hof', label: 'Salón de la Fama', icon: Medal },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -685,7 +722,7 @@ export function DtManagementTab({
                       id={`dt-mgmt-view-${tab.id}`}
                       type="button"
                       onClick={() => setViewMode(tab.id)}
-                      className={`px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                         active
                           ? 'bg-white text-[#050507]'
                           : 'text-zinc-400 hover:text-white'
@@ -1356,10 +1393,398 @@ export function DtManagementTab({
                 </div>
               </motion.div>
             )}
+            {viewMode === 'leaders' && (
+              <motion.div
+                key={`leaders-${activeDiv}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                className="p-5 space-y-5"
+              >
+                <div>
+                  <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#a5b0ff] flex items-center gap-1.5">
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>
+                      Tabla de Líderes · {getDivisionLabel(activeDiv, meta.hasDivisions)} ({state.seasonYear})
+                    </span>
+                  </p>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Ranking individual en tiempo real de toda la división.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {(
+                    [
+                      {
+                        title: meta.sportType === 'futbol7' ? 'Goleadores' : 'Máximos Anotadores',
+                        rows: divisionLeaders.topScorers,
+                        accent: 'text-emerald-400',
+                      },
+                      {
+                        title:
+                          meta.sportType === 'futbol7'
+                            ? 'Asistidores'
+                            : meta.sportType === 'voleibol'
+                              ? 'Bloqueos'
+                              : 'Rebotes',
+                        rows: divisionLeaders.topAssisters,
+                        accent: 'text-[#c8ceff]',
+                      },
+                      {
+                        title:
+                          meta.sportType === 'futbol7'
+                            ? 'Vallas Invictas (Arqueros)'
+                            : meta.sportType === 'voleibol'
+                              ? 'Aces de Saque'
+                              : 'Tapones',
+                        rows: divisionLeaders.topCleanSheets,
+                        accent: 'text-sky-300',
+                      },
+                      {
+                        title: 'Mejor Nota Media (mín. 2 PJ)',
+                        rows: divisionLeaders.topRated,
+                        accent: 'text-amber-300',
+                      },
+                    ] as const
+                  ).map((cat) => (
+                    <div
+                      key={cat.title}
+                      className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden"
+                    >
+                      <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0c0c10]">
+                        <p className={`text-xs font-medium ${cat.accent}`}>{cat.title}</p>
+                      </div>
+                      {cat.rows.length === 0 ? (
+                        <p className="p-4 text-xs text-zinc-500">
+                          Aún no hay partidos suficientes esta temporada.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-white/[0.05]">
+                          {cat.rows.map((row, idx) => (
+                            <div
+                              key={`${cat.title}-${row.playerId}`}
+                              className={`px-4 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                                row.isUserClub ? 'bg-[#707ef9]/14' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="font-mono text-zinc-500 w-4 tabular-nums">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-white font-medium truncate">
+                                    {row.playerName}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-500 truncate">
+                                    {row.clubSigla} · {row.position} · {row.pj} PJ
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="font-mono font-semibold text-white shrink-0 tabular-nums">
+                                {row.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {viewMode === 'hof' && (
+              <motion.div
+                key="hof"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                className="p-5 space-y-5"
+              >
+                <div>
+                  <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-amber-300 flex items-center gap-1.5">
+                    <Medal className="w-3.5 h-3.5" />
+                    <span>Salón de la Fama · DT {state.manager.name}</span>
+                  </p>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Historial acumulado de tu carrera, clásicos disputados, goleadores históricos y vitrina de trofeos.
+                  </p>
+                </div>
+
+                {/* Overall Record + Clásico H2H */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 space-y-3">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                      Balance Histórico General
+                    </p>
+                    {(() => {
+                      const totalM =
+                        records.totalWins + records.totalDraws + records.totalLosses;
+                      const winRate =
+                        totalM > 0 ? Math.round((records.totalWins / totalM) * 100) : 0;
+                      return (
+                        <>
+                          <div className="grid grid-cols-3 gap-2 text-center">
+                            <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                              <p className="text-lg font-mono font-bold text-emerald-400 tabular-nums">
+                                {records.totalWins}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">Ganados</p>
+                            </div>
+                            <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                              <p className="text-lg font-mono font-bold text-zinc-300 tabular-nums">
+                                {records.totalDraws}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">Empates</p>
+                            </div>
+                            <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                              <p className="text-lg font-mono font-bold text-rose-400 tabular-nums">
+                                {records.totalLosses}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">Derrotas</p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 font-mono tabular-nums pt-1 border-t border-white/[0.06]">
+                            <span>Efectividad: {winRate}%</span>
+                            <span>
+                              {meta.sportType === 'futbol7' ? 'Goles' : 'Puntos'}:{' '}
+                              <strong className="text-white">
+                                {records.goalsFor}–{records.goalsAgainst}
+                              </strong>
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="rounded-2xl bg-[#111117] border border-amber-400/25 p-4 space-y-3">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-amber-300 flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5" />
+                      <span>Historial en Clásicos</span>
+                    </p>
+                    <p className="text-xs text-zinc-300">
+                      Rival directo:{' '}
+                      <strong className="text-white">
+                        {rivalClub?.nombre ?? 'Rival de Facultad'}
+                      </strong>
+                    </p>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                        <p className="text-lg font-mono font-bold text-emerald-400 tabular-nums">
+                          {records.rivalWins}
+                        </p>
+                        <p className="text-[10px] text-zinc-500">Victorias</p>
+                      </div>
+                      <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                        <p className="text-lg font-mono font-bold text-zinc-300 tabular-nums">
+                          {records.rivalDraws}
+                        </p>
+                        <p className="text-[10px] text-zinc-500">Empates</p>
+                      </div>
+                      <div className="rounded-xl bg-[#0c0c10] p-2.5">
+                        <p className="text-lg font-mono font-bold text-rose-400 tabular-nums">
+                          {records.rivalLosses}
+                        </p>
+                        <p className="text-[10px] text-zinc-500">Derrotas</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Club All-Time Scorers & Trophy Cabinet */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0c0c10]">
+                      <p className="text-xs font-medium text-white">
+                        {meta.sportType === 'futbol7'
+                          ? 'Goleadores Históricos de tu Gestión'
+                          : 'Anotadores Históricos de tu Gestión'}
+                      </p>
+                    </div>
+                    {allTimeScorers.length === 0 ? (
+                      <p className="p-4 text-xs text-zinc-500">
+                        Se registran automáticamente al disputar partidos oficiales.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-white/[0.05]">
+                        {allTimeScorers.map((sc, idx) => (
+                          <div
+                            key={sc.playerId}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono text-zinc-500 w-4 tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-white font-medium truncate">{sc.name}</p>
+                                <p className="text-[10px] text-zinc-500 font-mono tabular-nums">
+                                  {sc.matches} PJ · {sc.assistsOrRebounds} asist/reb
+                                </p>
+                              </div>
+                            </div>
+                            <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                              {sc.goalsOrPoints}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0c0c10] flex items-center justify-between">
+                      <p className="text-xs font-medium text-amber-300">Vitrina de Trofeos</p>
+                      <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                        {state.manager.titles.length} título(s)
+                      </span>
+                    </div>
+                    {state.manager.titles.length === 0 ? (
+                      <p className="p-4 text-xs text-zinc-500">
+                        Aún no levantas copas. Conquista la Copa de Facultad o los Playoffs para sumar trofeos aquí.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-white/[0.05]">
+                        {state.manager.titles.map((tr) => (
+                          <div
+                            key={tr.id}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-white font-medium truncate">{tr.title}</p>
+                                <p className="text-[10px] text-zinc-500 truncate">
+                                  {tr.clubName} · {tr.competition}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="font-mono text-zinc-400 tabular-nums shrink-0">
+                              {tr.seasonYear}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )}
         </div>
 
-        {/* Right: Autogestión UFRO, Expectations & Career Job Market */}
+        {/* Right: Student Sponsor, Autogestión UFRO, Expectations & Career Job Market */}
         <div className="lg:col-span-4 space-y-4">
+          {/* Student Sponsor Card */}
+          <div className="obsidian-card rounded-2xl p-5 space-y-3.5 border-[#707ef9]/30">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-white">
+                <Handshake className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                <span>Auspiciador Estudiantil {state.seasonYear}</span>
+              </div>
+              {state.activeSponsor && (
+                <span
+                  className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full ${
+                    state.activeSponsor.paid
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-[#707ef9]/20 text-[#c8ceff]'
+                  }`}
+                >
+                  {state.activeSponsor.paid ? 'Cobrado' : 'Activo'}
+                </span>
+              )}
+            </div>
+
+            {sponsorFeedback && (
+              <div className="rounded-xl bg-[#707ef9]/15 border border-[#707ef9]/35 px-3 py-2 text-xs text-[#dbe0ff]">
+                {sponsorFeedback}
+              </div>
+            )}
+
+            {state.activeSponsor ? (
+              <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">{state.activeSponsor.name}</p>
+                    <p className="text-[11px] text-zinc-400">{state.activeSponsor.tagline}</p>
+                  </div>
+                  <span className="text-xs font-mono font-semibold text-emerald-400 shrink-0 tabular-nums">
+                    +{formatClp(state.activeSponsor.bonusClp)}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-300">{state.activeSponsor.goalLabel}</span>
+                    <span className="font-mono text-white tabular-nums">
+                      {Math.min(state.activeSponsor.progress, state.activeSponsor.targetValue)}/
+                      {state.activeSponsor.targetValue}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-500 ${
+                        state.activeSponsor.paid ? 'bg-emerald-400' : 'bg-[#707ef9]'
+                      }`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (state.activeSponsor.progress /
+                              Math.max(1, state.activeSponsor.targetValue)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                {state.activeSponsor.paid && (
+                  <p className="text-[11px] text-emerald-400 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" /> Objetivo cumplido y bono depositado en caja.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-[11px] text-zinc-500">
+                  Elige 1 auspiciador para toda la temporada y cumple su meta deportiva para cobrar el bono CLP.
+                </p>
+                {SPONSOR_CATALOG.map((sp) => (
+                  <div
+                    key={sp.id}
+                    className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-white">{sp.name}</p>
+                        <p className="text-[11px] text-zinc-400">{sp.goalLabel}</p>
+                      </div>
+                      <span className="text-[11px] font-mono text-emerald-400 shrink-0 tabular-nums">
+                        +{formatClp(sp.bonusClp)}
+                      </span>
+                    </div>
+                    {onSelectSponsor && (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[10px] text-zinc-500 truncate">{sp.tagline}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = onSelectSponsor(sp.id);
+                            setSponsorFeedback(res.error ?? res.message);
+                          }}
+                          className="shrink-0 min-h-[28px] px-3 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                        >
+                          Firmar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Campus Fundraisers Panel */}
           <div className="obsidian-card rounded-2xl p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">

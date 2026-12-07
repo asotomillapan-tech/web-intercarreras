@@ -1227,6 +1227,7 @@ export function evaluateClubTransferOffer(params: {
   offeredFee: number;
   sellOnPct?: number;
   bonusFee?: number;
+  swapPlayer?: DtPlayer | null;
   round: number;
 }): ClubNegotiationResponse {
   const {
@@ -1236,6 +1237,7 @@ export function evaluateClubTransferOffer(params: {
     offeredFee,
     sellOnPct = 0,
     bonusFee = 0,
+    swapPlayer = null,
     round,
   } = params;
 
@@ -1261,17 +1263,19 @@ export function evaluateClubTransferOffer(params: {
   const fairAsking =
     Math.round((player.marketValue * importanceMult * divisionPremium) / 5_000) * 5_000;
 
-  // Dynamic deal sweeteners: sell-on clause & performance bonus add perceived value for seller
+  // Dynamic deal sweeteners: swap player, sell-on clause & performance bonus add perceived value for seller
+  const swapValue = swapPlayer ? Math.round((swapPlayer.marketValue * 0.92) / 5_000) * 5_000 : 0;
   const sellOnValue = Math.round(fairAsking * (Math.min(25, Math.max(0, sellOnPct)) * 0.0065));
   const bonusValue = Math.round(Math.max(0, bonusFee) * 0.55);
-  const effectiveOffer = offeredFee + sellOnValue + bonusValue;
+  const effectiveOffer = offeredFee + swapValue + sellOnValue + bonusValue;
   const patienceLeft = Math.max(0, 4 - round);
 
   if (effectiveOffer >= fairAsking * 0.93) {
-    const extrasText =
-      sellOnPct > 0 || bonusFee > 0
-        ? ` junto a las variables pactadas (${sellOnPct > 0 ? `${sellOnPct}% futura venta` : ''}${sellOnPct > 0 && bonusFee > 0 ? ' + ' : ''}${bonusFee > 0 ? `bono ${formatClp(bonusFee)}` : ''})`
-        : '';
+    const parts: string[] = [];
+    if (swapPlayer) parts.push(`trueque por ${swapPlayer.name} (OVR ${swapPlayer.ovr})`);
+    if (sellOnPct > 0) parts.push(`${sellOnPct}% futura venta`);
+    if (bonusFee > 0) parts.push(`bono ${formatClp(bonusFee)}`);
+    const extrasText = parts.length > 0 ? ` junto a ${parts.join(' + ')}` : '';
     return {
       accepted: true,
       rejectedForever: false,
@@ -1291,7 +1295,7 @@ export function evaluateClubTransferOffer(params: {
     };
   }
 
-  const remainingCashGap = Math.max(0, fairAsking - sellOnValue - bonusValue);
+  const remainingCashGap = Math.max(0, fairAsking - swapValue - sellOnValue - bonusValue);
   const counterFee = Math.max(
     offeredFee + 5_000,
     Math.round((((remainingCashGap + offeredFee) / 2) + fairAsking * 0.06) / 5_000) * 5_000
@@ -1303,10 +1307,10 @@ export function evaluateClubTransferOffer(params: {
     fairAsking,
     patienceLeft,
     message: `${player.name} es pieza clave en ${sellingClub.nombre}. ${
-      sellOnPct > 0 || bonusFee > 0
-        ? 'Valoramos los incentivos, pero necesitamos'
+      swapPlayer || sellOnPct > 0 || bonusFee > 0
+        ? 'Valoramos el paquete incluido, pero necesitamos'
         : 'No lo soltaremos por esa cifra; podríamos cerrar en'
-    } ${formatClp(counterFee)} en efectivo (o sumar un % de futura venta / bono por objetivos).`,
+    } ${formatClp(counterFee)} en efectivo (o incluir un jugador en trueque / % de futura venta).`,
   };
 }
 

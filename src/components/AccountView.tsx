@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from '
 import {
   Award,
   Bell,
+  BellRing,
+  Calendar,
   Camera,
   CheckCircle2,
   ClipboardList,
   Layers,
+  MapPin,
   Newspaper,
   Shield,
   Star,
@@ -18,8 +21,11 @@ import { findPlayerParticipations } from '../domain/identityCrossRefEngine';
 import { formatDorsalLabel } from '../domain/attendanceEngine';
 import {
   buildFavoriteNotifications,
+  canVoteMatchMvp,
   ROLE_META,
 } from '../domain/rbacEngine';
+import { sortMatchesChronologically } from '../domain/matchFilterEngine';
+import { TeamCrest } from './TeamCrest';
 import { formatRut, validateRut, validateUfroEmail } from '../domain/tournamentEngine';
 import type {
   AcademicLevel,
@@ -141,6 +147,58 @@ export function AccountView({
     draftPlayer && activeLinkedPlayer && draftPlayer.id === activeLinkedPlayer.id
       ? draftPlayer
       : activeLinkedPlayer;
+
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+
+  const nextFavoriteMatch = useMemo(() => {
+    if (!currentUser || currentUser.favoriteTeamIds.length === 0) return null;
+    const favSet = new Set(currentUser.favoriteTeamIds);
+    const favMatches = state.matches.filter(
+      (m) =>
+        (favSet.has(m.homeTeamId) || favSet.has(m.awayTeamId)) &&
+        (m.status === 'EN_VIVO' || m.status === 'PROGRAMADO')
+    );
+    const live = favMatches.find((m) => m.status === 'EN_VIVO');
+    if (live) return live;
+    const sorted = sortMatchesChronologically(favMatches, 'oldest');
+    return sorted[0] ?? null;
+  }, [currentUser, state.matches]);
+
+  const handleRequestBrowserAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setPushFeedback('Tu navegador no admite notificaciones locales PWA.');
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      setBrowserNotifPermission(permission);
+      if (permission === 'granted') {
+        onToggleNotifications(true);
+        setPushFeedback('Alertas PWA activadas en este dispositivo.');
+        new Notification('Intercarreras UFRO', {
+          body: 'Recibirás alertas cuando jueguen tus equipos favoritos o se abra la votación MVP.',
+        });
+      } else {
+        setPushFeedback('Permiso de notificaciones denegado en el navegador.');
+      }
+    } catch {
+      setPushFeedback('No se pudo solicitar el permiso de notificaciones.');
+    }
+  };
+
+  const handleTestBrowserAlert = () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+      return;
+    }
+    const body = nextFavoriteMatch
+      ? `${teamMap.get(nextFavoriteMatch.homeTeamId)?.nombre ?? 'Local'} vs ${teamMap.get(nextFavoriteMatch.awayTeamId)?.nombre ?? 'Visita'} · ${nextFavoriteMatch.fecha} ${nextFavoriteMatch.hora}`
+      : 'Tus alertas PWA de partidos y votación MVP están activas.';
+    new Notification('Próximo partido · Intercarreras UFRO', { body });
+    setPushFeedback('Alerta de prueba enviada al navegador.');
+  };
 
   const notifications = useMemo(
     () => buildFavoriteNotifications(currentUser, state.matches, state.teams, state.mvpVotes),
@@ -390,6 +448,86 @@ export function AccountView({
       </section>
 
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
+        {/* Featured Next Favorite Match Card */}
+        {nextFavoriteMatch && (() => {
+          const home = teamMap.get(nextFavoriteMatch.homeTeamId);
+          const away = teamMap.get(nextFavoriteMatch.awayTeamId);
+          const disc = DISCIPLINE_MAP[nextFavoriteMatch.disciplineId];
+          const isLive = canVoteMatchMvp(nextFavoriteMatch);
+          return (
+            <RevealSection className="rounded-3xl border border-[#707ef9]/40 bg-gradient-to-br from-[#707ef9]/[0.14] via-[#0e0f1c] to-[#0c0c10] p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+              <div className="space-y-3 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#c8ceff]">
+                    <Star className="w-3.5 h-3.5 fill-[#707ef9] text-[#707ef9]" />
+                    <span>
+                      {isLive ? 'Tu equipo favorito está jugando ahora' : 'Próximo partido de tus favoritos'}
+                    </span>
+                  </span>
+                  <span className="text-zinc-500">·</span>
+                  <span className="text-zinc-300">{disc.nombreCorto}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="inline-flex items-center gap-2">
+                    <TeamCrest
+                      escudo={home?.escudo}
+                      sigla={home?.sigla ?? 'LOC'}
+                      nombre={home?.nombre ?? nextFavoriteMatch.homeTeamId}
+                      size="sm"
+                      surface="dark"
+                    />
+                    <span className="text-lg sm:text-xl font-medium text-white">
+                      {home?.nombre ?? nextFavoriteMatch.homeTeamId}
+                    </span>
+                  </div>
+                  <span className="font-editorial text-lg text-zinc-400">vs</span>
+                  <div className="inline-flex items-center gap-2">
+                    <TeamCrest
+                      escudo={away?.escudo}
+                      sigla={away?.sigla ?? 'VIS'}
+                      nombre={away?.nombre ?? nextFavoriteMatch.awayTeamId}
+                      size="sm"
+                      surface="dark"
+                    />
+                    <span className="text-lg sm:text-xl font-medium text-white">
+                      {away?.nombre ?? nextFavoriteMatch.awayTeamId}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400 tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>{nextFavoriteMatch.fecha} · {nextFavoriteMatch.hora}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>{nextFavoriteMatch.cancha}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenMatchModal(nextFavoriteMatch)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isLive ? (
+                    <>
+                      <Award className="w-3.5 h-3.5" />
+                      <span>Votar MVP ahora</span>
+                    </>
+                  ) : (
+                    <span>Ver ficha del partido →</span>
+                  )}
+                </button>
+              </div>
+            </RevealSection>
+          );
+        })()}
+
         {/* Role-specific shortcut banners */}
         {currentUser.role === 'delegado' && delegatedTeam && (
           <RevealSection className="rounded-3xl border border-[#707ef9]/25 bg-[#0c0d18] p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1072,6 +1210,41 @@ export function AccountView({
                   />
                   <span>Activas</span>
                 </label>
+              </div>
+
+              {/* PWA Push / Browser Notification Control */}
+              <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <BellRing className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white">Alertas PWA del dispositivo</p>
+                      <p className="text-[11px] text-zinc-500">
+                        Avisos de inicio de partido y apertura de votación MVP.
+                      </p>
+                    </div>
+                  </div>
+                  {browserNotifPermission === 'granted' ? (
+                    <button
+                      type="button"
+                      onClick={handleTestBrowserAlert}
+                      className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Probar alerta
+                    </button>
+                  ) : browserNotifPermission !== 'unsupported' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestBrowserAlerts()}
+                      className="px-3 py-1.5 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-[11px] font-medium text-white cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Activar push
+                    </button>
+                  ) : null}
+                </div>
+                {pushFeedback && (
+                  <p className="text-[11px] text-[#c8ceff]">{pushFeedback}</p>
+                )}
               </div>
 
               {notifications.length === 0 ? (

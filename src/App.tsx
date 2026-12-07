@@ -331,6 +331,8 @@ function AppContent() {
           onNavigate={handleNavigate}
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenMatchModal={(match) => openMatchModal(match.id)}
+          onInspectTeam={(teamId) => openTeamModal(teamId)}
+          onInspectPlayer={handleInspectPlayerFromHome}
         />
       )}
 
@@ -439,8 +441,11 @@ function AppContent() {
                   <TeamsView
                     state={state}
                     selectedDiscipline={selectedDiscipline}
+                    currentUser={currentUser}
                     onSelectDiscipline={setSelectedDiscipline}
                     onOpenTeamProfile={(team) => openTeamModal(team.id)}
+                    onToggleFavoriteTeam={handleToggleFavoriteTeam}
+                    onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}
 
@@ -597,6 +602,7 @@ function AppContent() {
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}
                     onSaveHomeFeatured={handleSaveHomeFeatured}
                     onSaveHomeBlocks={handleSaveHomeBlocks}
+                    onPreviewHome={() => handleNavigate('inicio')}
                     onRefreshUsers={handleRefreshUsers}
                     syncHealth={syncHealth}
                     onRetryCloudSync={handleRetryInitialSync}

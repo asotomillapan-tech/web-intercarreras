@@ -4,9 +4,12 @@ import {
   AlertTriangle,
   Check,
   Gauge,
+  HardDrive,
   MapPin,
   Megaphone,
   Palette,
+  Play,
+  Plus,
   RotateCcw,
   Shirt,
   Timer,
@@ -28,10 +31,15 @@ import {
 } from '../../domain/dtCareer/clubValuation';
 import { slugifyFanClubHandle } from '../../domain/dtCareer/narrativeEngine';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
+import type { DtSaveSlotIndex, DtSaveSlotSummary } from './DtSetupView';
 
 interface DtSettingsTabProps {
   state: DtCareerState;
+  activeSlot: DtSaveSlotIndex;
+  slotSummaries: Record<DtSaveSlotIndex, DtSaveSlotSummary | null>;
   onUpdateSettings: (next: DtSettings) => void;
+  onSwitchSlot: (slot: DtSaveSlotIndex) => void;
+  onCreateInSlot: (slot: DtSaveSlotIndex) => void;
   onResetCareer: () => void;
 }
 
@@ -131,7 +139,11 @@ function MiniJerseyPreview({
 
 export function DtSettingsTab({
   state,
+  activeSlot,
+  slotSummaries,
   onUpdateSettings,
+  onSwitchSlot,
+  onCreateInSlot,
   onResetCareer,
 }: DtSettingsTabProps) {
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -525,20 +537,101 @@ export function DtSettingsTab({
         </div>
       </form>
 
+      {/* 3-Slot Save Manager */}
+      <div className="obsidian-card rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <SectionKicker index="02" label="Ranuras de Guardado Local" />
+            <h3 className="text-base font-medium text-white mt-1 flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-[#a5b0ff]" />
+              <span>3 Carreras Simultáneas (Ranura {activeSlot} activa)</span>
+            </h3>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {([1, 2, 3] as DtSaveSlotIndex[]).map((slotNum) => {
+            const summary = slotSummaries[slotNum];
+            const isCurrent = activeSlot === slotNum;
+            return (
+              <div
+                key={slotNum}
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+                  isCurrent
+                    ? 'bg-[#121322] border-[#707ef9]/60'
+                    : 'bg-[#0e0e14] border-white/[0.08]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
+                      Ranura {slotNum}
+                    </span>
+                    {isCurrent && (
+                      <span className="text-[10px] font-mono text-emerald-300">En uso</span>
+                    )}
+                  </div>
+                  {summary ? (
+                    <>
+                      <p className="text-xs font-medium text-white truncate">
+                        {summary.clubName}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        DT {summary.managerName} · {summary.seasonYear}
+                      </p>
+                      <p className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                        {summary.disciplineLabel} · {summary.recordLabel}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-zinc-500">Ranura vacía disponible</p>
+                  )}
+                </div>
+
+                {isCurrent ? (
+                  <span className="text-[11px] text-zinc-400 font-medium">
+                    Guardado automático activo
+                  </span>
+                ) : summary ? (
+                  <button
+                    type="button"
+                    onClick={() => onSwitchSlot(slotNum)}
+                    className="min-h-[34px] px-3 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>Cambiar a esta</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onCreateInSlot(slotNum)}
+                    className="min-h-[34px] px-3 rounded-full border border-white/[0.14] hover:border-[#707ef9] text-zinc-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Crear carrera aquí</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="obsidian-card rounded-2xl border-rose-500/25 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-white">Reiniciar carrera en NOT F.C</p>
+          <p className="text-sm font-medium text-white">
+            Reiniciar Ranura {activeSlot} en NOT F.C
+          </p>
           <p className="text-xs text-zinc-400">
-            Vuelve a la pantalla inicial de NOT F.C para crear un nuevo entrenador desde cero.
+            Borra la partida actual de la Ranura {activeSlot} y vuelve a la portada para elegir otra ranura o entrenador.
           </p>
         </div>
         <button
           type="button"
           onClick={onResetCareer}
-          className="min-h-[40px] px-5 rounded-full border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[40px] px-5 rounded-full border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>Nueva carrera</span>
+          <span>Borrar ranura {activeSlot}</span>
         </button>
       </div>
     </motion.div>

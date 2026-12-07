@@ -614,6 +614,8 @@ export interface HomeBlockConfig {
   secondaryCtaLabel?: string;
   secondaryCtaSection?: HomeBlockCtaSection;
   showMetricsStrip?: boolean;
+  /** Optional custom Hero background image URL (HTTPS, /assets/, or data:image). */
+  heroBackgroundUrl?: string;
 }
 
 export interface HomeBlocksConfig {

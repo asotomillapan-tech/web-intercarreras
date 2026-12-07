@@ -1,19 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  BarChart3,
+  CloudRain,
+  Eye,
   FastForward,
   Flame,
   Gauge,
+  Megaphone,
   Mic,
   Play,
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -24,7 +31,11 @@ import {
   type DtClub,
   type DtKitPattern,
   type DtMatch,
+  type DtMatchBoxScore,
   type DtPlayer,
+  type DtTacticalPreset,
+  type DtTouchlineShout,
+  type DtWeatherType,
   type PenaltyDirection,
 } from '../../domain/dtCareer/types';
 import {
@@ -33,19 +44,25 @@ import {
   applyLiveInstructionChange,
   applyLivePositionSwap,
   applyLiveSubstitution,
+  applyLiveTacticalPreset,
+  applyLiveTouchlineShout,
   createLiveMatchSim,
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
   getTacticalPitchLayout,
   isKnockoutMatch,
   resumeNextPeriod,
+  rollMatchWeather,
   stepLiveMatchSim,
   takePenaltyKick,
+  TOUCHLINE_SHOUT_META,
+  WEATHER_META,
   type HalftimeTalkType,
   type LiveMatchSimState,
   type SimEntity,
 } from '../../domain/dtCareer/matchSimEngine';
 import {
+  buildDefaultTacticalPresets,
   getContrastTextColor,
   getSportFormations,
   resolveNonClashingKitColors,
@@ -64,7 +81,10 @@ import {
   playMatchWhistle,
   playSaveThud,
 } from '../../domain/dtCareer/matchAudio';
-import type { PressTone } from '../../domain/dtCareer/careerExtras';
+import {
+  buildRivalScoutingReport,
+  type PressTone,
+} from '../../domain/dtCareer/careerExtras';
 import { formatCareerDateSpanish } from '../../domain/dtCareer/seasonEngine';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, ModalBackdrop, SectionKicker } from '../MotionPrimitives';
@@ -185,6 +205,31 @@ export function DtMatchdayView({
   const userFullSquad = useMemo(
     () => state.players.filter((p) => p.teamId === userClub.id),
     [state.players, userClub.id]
+  );
+
+  const preWeather = useMemo<DtWeatherType>(
+    () => rollMatchWeather(match, meta.sportType),
+    [match, meta.sportType]
+  );
+
+  const scouting = useMemo(
+    () => buildRivalScoutingReport(state, match),
+    [state, match]
+  );
+
+  const quickPresets = useMemo<DtTacticalPreset[]>(() => {
+    if (userClub.tactics.presets && userClub.tactics.presets.length > 0) {
+      return userClub.tactics.presets;
+    }
+    return buildDefaultTacticalPresets(
+      meta.sportType,
+      userClub.tactics.formation,
+      userClub.tactics.specialTasks
+    );
+  }, [userClub.tactics, meta.sportType]);
+
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    () => userClub.tactics.activePresetId ?? null
   );
 
   useEffect(() => {
@@ -466,6 +511,83 @@ export function DtMatchdayView({
     }
   };
 
+  const handleQuickPreset = (preset: DtTacticalPreset) => {
+    setActivePresetId(preset.id);
+    setMatchOnlyFormation(preset.formation);
+    setMatchOnlyMentality(preset.mentality);
+    if (preset.specialTasks && preset.specialTasks.length > 0) {
+      const nextTasks: Record<string, string> = { ...matchOnlyTasks };
+      for (const t of preset.specialTasks) {
+        nextTasks[t.playerId] = t.instruction ?? t.task ?? '';
+      }
+      setMatchOnlyTasks(nextTasks);
+    }
+    if (stage === 'live' && sim) {
+      setSim((prev) => (prev ? applyLiveTacticalPreset(prev, userSide, preset) : prev));
+    }
+  };
+
+  const handleTouchlineShout = (shout: DtTouchlineShout) => {
+    if (!sim || sim.status !== 'PLAYING') return;
+    setSim((prev) => (prev ? applyLiveTouchlineShout(prev, userSide, shout) : prev));
+  };
+
+  const renderWeatherIcon = (weather: DtWeatherType, className = 'w-3.5 h-3.5') => {
+    if (weather === 'LLUVIA') return <CloudRain className={`${className} text-sky-400`} />;
+    if (weather === 'VIENTO_SUR') return <Wind className={`${className} text-cyan-300`} />;
+    if (weather === 'CANCHA_RAPIDA') return <Zap className={`${className} text-amber-300`} />;
+    return <Sun className={`${className} text-amber-300`} />;
+  };
+
+  const renderBoxScore = (stats: DtMatchBoxScore, compact = false) => {
+    const rows = [
+      { label: 'Posesión', h: `${stats.home.possessionPct}%`, a: `${stats.away.possessionPct}%`, hVal: stats.home.possessionPct, aVal: stats.away.possessionPct },
+      { label: 'Remates (al arco)', h: `${stats.home.shots} (${stats.home.shotsOnTarget})`, a: `${stats.away.shots} (${stats.away.shotsOnTarget})`, hVal: stats.home.shots, aVal: stats.away.shots },
+      { label: 'Atajadas', h: String(stats.home.saves), a: String(stats.away.saves), hVal: stats.home.saves, aVal: stats.away.saves },
+      { label: 'Pases completados', h: String(stats.home.passesCompleted), a: String(stats.away.passesCompleted), hVal: stats.home.passesCompleted, aVal: stats.away.passesCompleted },
+      { label: 'Intercepciones', h: String(stats.home.interceptions), a: String(stats.away.interceptions), hVal: stats.home.interceptions, aVal: stats.away.interceptions },
+      { label: 'Córners', h: String(stats.home.corners), a: String(stats.away.corners), hVal: stats.home.corners, aVal: stats.away.corners },
+      { label: 'Tarjetas (A / R)', h: `${stats.home.yellowCards} / ${stats.home.redCards}`, a: `${stats.away.yellowCards} / ${stats.away.redCards}`, hVal: stats.home.yellowCards + stats.home.redCards * 3, aVal: stats.away.yellowCards + stats.away.redCards * 3 },
+    ];
+    return (
+      <div className={`rounded-2xl bg-[#111117] border border-white/[0.08] ${compact ? 'p-3.5' : 'p-4 sm:p-5'} space-y-2.5`}>
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2">
+          <span className="text-[11px] font-mono font-semibold text-white">{homeClub.sigla}</span>
+          <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-400 inline-flex items-center gap-1.5">
+            <BarChart3 className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>{compact ? 'Box Score en vivo' : 'Estadísticas del partido'}</span>
+          </span>
+          <span className="text-[11px] font-mono font-semibold text-white">{awayClub.sigla}</span>
+        </div>
+        <div className="space-y-2">
+          {rows.map((r) => {
+            const total = Math.max(1, r.hVal + r.aVal);
+            const hPct = Math.round((r.hVal / total) * 100);
+            return (
+              <div key={r.label} className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                  <span className="text-zinc-200 w-16 text-left">{r.h}</span>
+                  <span className="text-zinc-500 font-sans text-[11px] text-center">{r.label}</span>
+                  <span className="text-zinc-200 w-16 text-right">{r.a}</span>
+                </div>
+                <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden flex">
+                  <div
+                    className="h-full transition-all"
+                    style={{ width: `${hPct}%`, backgroundColor: resolvedKits.homeColor }}
+                  />
+                  <div
+                    className="h-full transition-all flex-1"
+                    style={{ backgroundColor: resolvedKits.awayColor, opacity: 0.85 }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const pitchBg =
     meta.sportType === 'futbol7'
       ? '#0d442b'
@@ -505,16 +627,38 @@ export function DtMatchdayView({
             <div
               key={e.playerId}
               className={`px-3.5 py-2.5 space-y-1.5 transition-colors ${
-                hasBall ? 'bg-[#707ef9]/14' : ''
+                e.sentOff ? 'opacity-45 bg-rose-500/8' : hasBall ? 'bg-[#707ef9]/14' : ''
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-zinc-200 truncate">
-                  <span className="font-mono text-zinc-500 mr-1.5">#{e.dorsal}</span>
-                  {e.name.split(' ')[0]}
+                <span className="text-zinc-200 truncate flex items-center gap-1 min-w-0">
+                  <span className="font-mono text-zinc-500 shrink-0">#{e.dorsal}</span>
+                  <span className="truncate">{e.name.split(' ')[0]}</span>
                   {e.goalsOrPoints > 0 && (
-                    <span className="ml-1.5 text-[10px] font-mono text-amber-300 tabular-nums">
+                    <span className="text-[10px] font-mono text-amber-300 tabular-nums shrink-0">
                       ({e.goalsOrPoints})
+                    </span>
+                  )}
+                  {(e.yellowCards ?? 0) === 1 && !e.sentOff && (
+                    <span
+                      className="inline-block w-2 h-2.5 rounded-[2px] bg-amber-400 shrink-0"
+                      title="Tarjeta amarilla"
+                    />
+                  )}
+                  {e.sentOff && (
+                    <span
+                      className="text-[9px] font-mono font-bold px-1 rounded bg-rose-500/25 text-rose-300 border border-rose-500/40 shrink-0"
+                      title="Expulsado"
+                    >
+                      EXP
+                    </span>
+                  )}
+                  {e.injuredOut && !e.sentOff && (
+                    <span
+                      className="text-[9px] font-mono font-bold px-1 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 shrink-0"
+                      title="Molestia física en cancha"
+                    >
+                      LES
                     </span>
                   )}
                 </span>
@@ -885,24 +1029,41 @@ export function DtMatchdayView({
               </div>
             )}
 
-            {/* Match Metadata + Non-Clashing Kit Preview */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {/* Match Metadata + Temuco Weather + Non-Clashing Kit Preview */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center gap-3">
                 <Users className="w-4 h-4 text-[#a5b0ff] shrink-0" />
-                <div>
-                  <p className="text-zinc-500">{venueName}</p>
+                <div className="min-w-0">
+                  <p className="text-zinc-500 truncate">{venueName}</p>
                   <p className="text-white font-mono tabular-nums">
-                    {match.attendance} personas en galería
+                    {match.attendance} en galería
+                  </p>
+                  {userSide === 'home' && (
+                    <p className="text-[10px] text-emerald-300 mt-0.5">
+                      Localía activa · {state.settings.fanClubName}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center gap-3">
+                {renderWeatherIcon(preWeather, 'w-4 h-4 shrink-0')}
+                <div className="min-w-0">
+                  <p className="text-zinc-500">Clima Temuco</p>
+                  <p className="text-white font-medium truncate">
+                    {WEATHER_META[preWeather].label}
+                  </p>
+                  <p className="text-[10px] text-zinc-400 truncate mt-0.5">
+                    {WEATHER_META[preWeather].detail}
                   </p>
                 </div>
               </div>
               <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-zinc-500">Equipaciones confirmadas</p>
-                  <p className="text-zinc-200 mt-0.5">
+                <div className="min-w-0">
+                  <p className="text-zinc-500">Equipaciones</p>
+                  <p className="text-zinc-200 mt-0.5 truncate">
                     {resolvedKits.awayUsedAlternate
-                      ? `${awayClub.sigla} usa camiseta alternativa para evitar choque`
-                      : 'Contraste óptimo verificado'}
+                      ? `${awayClub.sigla} alternativa`
+                      : 'Contraste óptimo'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -923,6 +1084,75 @@ export function DtMatchdayView({
                 </div>
               </div>
             </div>
+
+            {/* Pre-Match Rival Scouting Report */}
+            {scouting && (
+              <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-white">
+                    <Eye className="w-4 h-4 text-[#a5b0ff]" />
+                    <span>Informe de Scouting · {scouting.rivalClub.nombre}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 tabular-nums">
+                    <span>
+                      H2H: {scouting.h2h.wins}G-{scouting.h2h.draws}E-{scouting.h2h.losses}P
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-[#0c0c10] border border-white/[0.06] p-3">
+                    <p className="text-[10px] font-mono uppercase text-zinc-500">Esquema probable</p>
+                    <p className="text-white font-medium mt-0.5">
+                      {scouting.probableFormation} · {scouting.mentality}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0c0c10] border border-white/[0.06] p-3">
+                    <p className="text-[10px] font-mono uppercase text-zinc-500">Racha reciente</p>
+                    <div className="flex items-center gap-1 mt-1">
+                      {scouting.last5Form.length === 0 ? (
+                        <span className="text-zinc-500 text-[11px]">Debut de temporada</span>
+                      ) : (
+                        scouting.last5Form.map((f, idx) => (
+                          <span
+                            key={idx}
+                            className={`w-5 h-5 rounded-md text-[10px] font-mono font-semibold flex items-center justify-center ${
+                              f === 'G'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                : f === 'E'
+                                  ? 'bg-zinc-500/20 text-zinc-300 border border-white/10'
+                                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                            }`}
+                          >
+                            {f}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0c0c10] border border-white/[0.06] p-3">
+                    <p className="text-[10px] font-mono uppercase text-zinc-500">Jugador a marcar</p>
+                    {scouting.starPlayer ? (
+                      <p className="text-white font-medium mt-0.5 truncate flex items-center gap-1.5">
+                        <span className="truncate">{scouting.starPlayer.name}</span>
+                        <span className="font-mono text-[10px] text-[#c8ceff] shrink-0">
+                          {scouting.starPlayer.ovr}
+                        </span>
+                        {scouting.isTotyThreat && (
+                          <span className="text-[9px] font-mono px-1 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 shrink-0">
+                            TOTY
+                          </span>
+                        )}
+                      </p>
+                    ) : (
+                      <p className="text-zinc-500 mt-0.5">Sin datos</p>
+                    )}
+                  </div>
+                </div>
+                <p className="text-xs text-zinc-300 leading-relaxed border-t border-white/[0.06] pt-2.5">
+                  <span className="text-[#c8ceff] font-medium">Clave táctica:</span> {scouting.keyTip}
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <button
@@ -1057,7 +1287,7 @@ export function DtMatchdayView({
           </div>
 
           {mvp && (
-            <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex items-center justify-between">
+            <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Trophy className="w-4 h-4 text-amber-400" />
                 <div>
@@ -1065,11 +1295,19 @@ export function DtMatchdayView({
                   <p className="text-sm font-medium text-white">{mvp.name}</p>
                 </div>
               </div>
-              <span className="text-lg font-mono font-semibold text-[#c8ceff] tabular-nums">
-                {mvp.rating.toFixed(1)}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-400">
+                  {renderWeatherIcon(sim.weather, 'w-3.5 h-3.5')}
+                  <span>{WEATHER_META[sim.weather].shortLabel}</span>
+                </span>
+                <span className="text-lg font-mono font-semibold text-[#c8ceff] tabular-nums">
+                  {mvp.rating.toFixed(1)}
+                </span>
+              </div>
             </div>
           )}
+
+          {sim.stats && renderBoxScore(sim.stats, false)}
 
           {sim.highlights.length > 0 && (
             <div className="space-y-2">
@@ -1260,13 +1498,24 @@ export function DtMatchdayView({
               </motion.span>
             </div>
             <div className="text-left border-l border-white/[0.12] pl-3">
-              <p className="text-[11px] font-mono text-[#c8ceff] uppercase tabular-nums">
-                {meta.periodLabel} {sim.period}/{sim.totalPeriods}
+              <p className="text-[11px] font-mono text-[#c8ceff] uppercase tabular-nums flex items-center gap-2">
+                <span>
+                  {meta.periodLabel} {sim.period}/{sim.totalPeriods}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] text-zinc-300">
+                  {renderWeatherIcon(sim.weather, 'w-3 h-3')}
+                  <span className="hidden sm:inline">{WEATHER_META[sim.weather].shortLabel}</span>
+                </span>
               </p>
               <p className="text-xs font-mono text-zinc-400 tabular-nums">
                 {meta.sportType === 'voleibol'
                   ? `Set ${sim.currentSetPoints.home}-${sim.currentSetPoints.away}`
                   : `00:${String(remainingSec).padStart(2, '0')}`}
+                {sim.homeFanBoost > 0 && (
+                  <span className="ml-2 text-[10px] text-emerald-300/90 hidden sm:inline">
+                    Local +{sim.homeFanBoost.toFixed(1)}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -1374,7 +1623,9 @@ export function DtMatchdayView({
                     <circle r="2.85" />
                   </clipPath>
                 </defs>
-                {sim.entities.map((e) => {
+                {sim.entities
+                  .filter((e) => !e.sentOff)
+                  .map((e) => {
                   const cx = mapX(e.x);
                   const cy = mapY(e.y);
                   const isHome = e.side === 'home';
@@ -1407,8 +1658,8 @@ export function DtMatchdayView({
                       <circle
                         r="2.85"
                         fill={fill}
-                        stroke={hasBall ? '#fbbf24' : '#ffffff'}
-                        strokeWidth={hasBall ? '0.6' : '0.45'}
+                        stroke={e.injuredOut ? '#f43f5e' : hasBall ? '#fbbf24' : '#ffffff'}
+                        strokeWidth={hasBall || e.injuredOut ? '0.6' : '0.45'}
                       />
                       {pattern !== 'solid' && (
                         <g clipPath="url(#dt-player-dot-clip)">
@@ -1445,9 +1696,72 @@ export function DtMatchdayView({
                       >
                         {e.dorsal}
                       </text>
+                      {(e.yellowCards ?? 0) === 1 && (
+                        <rect
+                          x="2.0"
+                          y="-3.2"
+                          width="1.25"
+                          height="1.65"
+                          rx="0.2"
+                          fill="#facc15"
+                          stroke="#050507"
+                          strokeWidth="0.2"
+                        />
+                      )}
+                      {e.injuredOut && (
+                        <circle
+                          cx="-2.4"
+                          cy="-2.5"
+                          r="0.9"
+                          fill="#f43f5e"
+                          stroke="#ffffff"
+                          strokeWidth="0.22"
+                        />
+                      )}
                     </g>
                   );
                 })}
+
+                {/* Temuco Weather Visual Overlay */}
+                {sim.weather === 'LLUVIA' && (
+                  <g stroke="rgba(186,230,253,0.22)" strokeWidth="0.25" pointerEvents="none">
+                    {[6, 14, 22, 30, 38, 46, 54, 62, 70, 78, 86, 94].map((rx, idx) => (
+                      <line
+                        key={rx}
+                        x1={rx}
+                        y1={(idx % 3) * 14 + 3}
+                        x2={rx - 3.5}
+                        y2={(idx % 3) * 14 + 13}
+                      />
+                    ))}
+                    {[10, 26, 42, 58, 74, 90].map((rx, idx) => (
+                      <line
+                        key={`b-${rx}`}
+                        x1={rx}
+                        y1={36 + (idx % 2) * 10}
+                        x2={rx - 3.5}
+                        y2={46 + (idx % 2) * 10}
+                      />
+                    ))}
+                  </g>
+                )}
+                {sim.weather === 'VIENTO_SUR' && (
+                  <g stroke="rgba(165,243,252,0.18)" strokeWidth="0.3" strokeDasharray="3 2.5" pointerEvents="none">
+                    <line x1="12" y1="14" x2="36" y2="12" />
+                    <line x1="56" y1="26" x2="84" y2="24" />
+                    <line x1="22" y1="48" x2="50" y2="46" />
+                  </g>
+                )}
+                {sim.weather === 'CANCHA_RAPIDA' && (
+                  <rect
+                    x="3"
+                    y="3"
+                    width="94"
+                    height="56"
+                    fill="rgba(255,255,255,0.035)"
+                    pointerEvents="none"
+                  />
+                )}
 
                 {/* Ball with shadow & dynamic flight size */}
                 <g
@@ -1562,6 +1876,86 @@ export function DtMatchdayView({
               </p>
             </div>
 
+            {/* Live Injury Alert Banner */}
+            {sim.injuryAlert && sim.injuryAlert.side === userSide && (
+              <div className="rounded-xl bg-rose-500/12 border border-rose-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-rose-200">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>
+                    <strong>{sim.injuryAlert.playerName}</strong> acusa lesión en cancha y rinde por debajo de su nivel.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTacticModal(true)}
+                  className="px-3 py-1.5 rounded-full bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-[11px] font-medium text-white whitespace-nowrap cursor-pointer"
+                >
+                  Realizar cambio
+                </button>
+              </div>
+            )}
+
+            {/* 1-Click Quick Tactical Plans + Touchline Shouts */}
+            {sim.status === 'PLAYING' && (
+              <div className="obsidian-card rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-zinc-400">
+                    Planes tácticos (1 clic)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {quickPresets.map((preset) => {
+                      const active = activePresetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleQuickPreset(preset)}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                              : 'bg-[#111117] border-white/[0.1] text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {preset.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-zinc-400 inline-flex items-center gap-1.5">
+                    <Megaphone className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>Gritos de banda</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['PRESS_HIGH', 'SLOW_TEMPO', 'PLAY_WIDE'] as DtTouchlineShout[]).map(
+                      (shoutKey) => {
+                        const sMeta = TOUCHLINE_SHOUT_META[shoutKey];
+                        const userShout = sim.activeShout?.[userSide];
+                        const isActive = userShout?.type === shoutKey;
+                        return (
+                          <button
+                            key={shoutKey}
+                            type="button"
+                            onClick={() => handleTouchlineShout(shoutKey)}
+                            title={sMeta.detail}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                                : 'bg-[#111117] border-white/[0.1] text-zinc-300 hover:border-[#707ef9] hover:text-white'
+                            }`}
+                          >
+                            {sMeta.shortLabel}
+                            {isActive && userShout ? ` (${userShout.ticksLeft})` : ''}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Halftime / Period Break Locker-Room Talk */}
             <AnimatePresence>
               {sim.status === 'PERIOD_BREAK' && (
@@ -1664,6 +2058,9 @@ export function DtMatchdayView({
                 </motion.button>
               )}
             </div>
+
+            {/* Live Box Score Panel */}
+            {sim.stats && renderBoxScore(sim.stats, true)}
           </div>
 
           {/* Desktop Right: Away Roster */}

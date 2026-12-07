@@ -439,18 +439,60 @@ export function StandingsView({
                                 {row.puntos}
                               </td>
                               <td className="py-3.5 px-4 text-right hidden sm:table-cell text-xs">
-                                <span className="font-mono tracking-widest text-zinc-500">
-                                  {row.racha.length > 0 ? row.racha.join(' ') : '—'}
-                                </span>
-                                {qualifies && (
-                                  <span className="ml-2 text-[#a5b0ff] font-medium">Q</span>
-                                )}
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  {row.racha.length > 0 ? (
+                                    row.racha.slice(-5).map((res, rIdx) => (
+                                      <span
+                                        key={`${row.teamId}-r-${rIdx}`}
+                                        className={`w-5 h-5 rounded-md inline-flex items-center justify-center text-[10px] font-semibold ${
+                                          res === 'G'
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                                            : res === 'E'
+                                            ? 'bg-zinc-500/20 text-zinc-300 border border-zinc-500/30'
+                                            : 'bg-red-500/20 text-red-300 border border-red-500/35'
+                                        }`}
+                                      >
+                                        {res}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-zinc-600">—</span>
+                                  )}
+                                  {qualifies && (
+                                    <span
+                                      title="En zona de clasificación a Playoffs"
+                                      className="ml-1.5 text-[10px] text-[#a5b0ff] font-semibold"
+                                    >
+                                      Q
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
+                  </div>
+
+                  {/* Explicit Standings Qualification & Form Legend */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-[11px] text-zinc-500">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#707ef9]/35 border border-[#707ef9]/60 inline-block" />
+                        <span>
+                          Zona de clasificación a Playoffs (Top {config.clasificadosPorGrupo})
+                        </span>
+                      </span>
+                    </div>
+                    <div className="hidden sm:flex items-center gap-3">
+                      <span>Racha (últ. 5):</span>
+                      <span className="text-emerald-300 font-medium">G Victoria</span>
+                      {!isVolley && !isBasket && (
+                        <span className="text-zinc-300 font-medium">E Empate</span>
+                      )}
+                      <span className="text-red-300 font-medium">P Derrota</span>
+                    </div>
                   </div>
 
                   {gMatches.length > 0 && (
@@ -753,27 +795,41 @@ export function StandingsView({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto pb-4">
-                <div
-                  className={`grid gap-5 ${
-                    fullBracket.rounds.length === 4
-                      ? fullBracket.isTwoLegged
-                        ? 'grid-cols-4 min-w-[1160px]'
-                        : 'grid-cols-4 min-w-[1040px]'
-                      : fullBracket.rounds.length === 3
-                      ? fullBracket.isTwoLegged
-                        ? 'grid-cols-3 min-w-[900px]'
-                        : 'grid-cols-3 min-w-[780px]'
-                      : fullBracket.isTwoLegged
-                      ? 'grid-cols-2 min-w-[620px]'
-                      : 'grid-cols-2 min-w-[540px]'
-                  }`}
-                >
+              <div className="space-y-2.5">
+                <p className="md:hidden text-[11px] text-zinc-500 flex items-center justify-between">
+                  <span>Desliza horizontalmente para recorrer las llaves →</span>
+                  {(currentUser?.favoriteTeamIds.length ?? 0) > 0 && (
+                    <span className="text-[#a5b0ff]">★ Favoritos destacados</span>
+                  )}
+                </p>
+                <div className="overflow-x-auto pb-4 snap-x snap-mandatory">
+                  <div
+                    className={`grid gap-5 ${
+                      fullBracket.rounds.length === 4
+                        ? fullBracket.isTwoLegged
+                          ? 'grid-cols-4 min-w-[1160px]'
+                          : 'grid-cols-4 min-w-[1040px]'
+                        : fullBracket.rounds.length === 3
+                        ? fullBracket.isTwoLegged
+                          ? 'grid-cols-3 min-w-[900px]'
+                          : 'grid-cols-3 min-w-[780px]'
+                        : fullBracket.isTwoLegged
+                        ? 'grid-cols-2 min-w-[620px]'
+                        : 'grid-cols-2 min-w-[540px]'
+                    }`}
+                  >
                   {fullBracket.rounds.map((col, colIdx) => {
                     const isFinalColumn = col.round === 'Final';
                     const renderSlotCard = (slot: PlayoffBracketSlot, accentThirdPlace = false) => {
                       const isHomeWinner = slot.winnerSide === 'home';
                       const isAwayWinner = slot.winnerSide === 'away';
+                      const isHomeFav = Boolean(
+                        slot.homeTeamId && currentUser?.favoriteTeamIds.includes(slot.homeTeamId)
+                      );
+                      const isAwayFav = Boolean(
+                        slot.awayTeamId && currentUser?.favoriteTeamIds.includes(slot.awayTeamId)
+                      );
+                      const slotHasFav = isHomeFav || isAwayFav;
 
                       if (slot.isTwoLegged) {
                         const firstLeg = slot.firstLegMatch;
@@ -813,7 +869,9 @@ export function StandingsView({
                           <div
                             key={slot.id}
                             className={`rounded-2xl border bg-[#0c0c10] overflow-hidden transition-colors ${
-                              isFinalColumn
+                              slotHasFav
+                                ? 'border-[#707ef9] ring-1 ring-[#707ef9]/45'
+                                : isFinalColumn
                                 ? 'border-[#707ef9]/45'
                                 : accentThirdPlace
                                 ? 'border-white/[0.16]'
@@ -972,7 +1030,9 @@ export function StandingsView({
                       const cardInner = (
                         <div
                           className={`rounded-2xl border bg-[#0c0c10] overflow-hidden transition-colors ${
-                            isFinalColumn
+                            slotHasFav
+                              ? 'border-[#707ef9] ring-1 ring-[#707ef9]/45'
+                              : isFinalColumn
                               ? 'border-[#707ef9]/45'
                               : accentThirdPlace
                               ? 'border-white/[0.16]'
@@ -1114,6 +1174,7 @@ export function StandingsView({
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               </div>
             )}

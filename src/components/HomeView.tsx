@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -7,8 +7,10 @@ import {
   Lock,
   MapPin,
   Newspaper,
+  Search,
   Sparkles,
   Star,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -61,6 +63,7 @@ import { HomeTransfersSection } from './HomeTransfersSection';
 import { MatchFilterBar } from './MatchFilterBar';
 import { EDITORIAL_EASE, RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
+import { TeamCrest } from './TeamCrest';
 
 interface HomeViewProps {
   state: TournamentState;
@@ -108,6 +111,14 @@ export function HomeView({
   const [matchStageFilter, setMatchStageFilter] = useState<'ALL' | Match['fase']>('ALL');
   const [matchGroupBy, setMatchGroupBy] = useState<MatchGroupByMode>('none');
   const [matchSortOrder, setMatchSortOrder] = useState<MatchSortOrder>('newest');
+  const [matchesVisibleLimit, setMatchesVisibleLimit] = useState<number>(8);
+
+  const [showNewsArchive, setShowNewsArchive] = useState(false);
+  const [newsArchiveDisc, setNewsArchiveDisc] = useState<'ALL' | 'general' | DisciplineId>('ALL');
+  const [newsArchiveCat, setNewsArchiveCat] = useState<'ALL' | NewsArticle['category']>('ALL');
+  const [newsArchiveQuery, setNewsArchiveQuery] = useState('');
+
+  const [panoramaGroup, setPanoramaGroup] = useState<string>('Grupo A');
 
   const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
 
@@ -115,6 +126,27 @@ export function HomeView({
     () => state.matches.filter((m) => m.status === 'EN_VIVO'),
     [state.matches]
   );
+
+  const heroMetrics = useMemo(() => {
+    const finished = state.matches.filter((m) => m.status === 'FINALIZADO');
+    const scheduled = state.matches.filter((m) => m.status === 'PROGRAMADO');
+    const totalScoreSum = finished.reduce((acc, m) => acc + (m.homeScore || 0) + (m.awayScore || 0), 0);
+
+    return [
+      finished.length > 0
+        ? { value: finished.length, label: 'Partidos jugados' }
+        : { value: DISCIPLINES.length, label: 'Disciplinas activas' },
+      activeWindowMatches.length > 0
+        ? { value: activeWindowMatches.length, label: 'En juego · MVP abierto', accent: true }
+        : scheduled.length > 0
+        ? { value: scheduled.length, label: 'Próximos encuentros' }
+        : { value: DISCIPLINES.length, label: 'Disciplinas activas' },
+      { value: state.teams.length, label: 'Equipos en competencia' },
+      totalScoreSum > 0
+        ? { value: totalScoreSum, label: 'Goles y puntos totales' }
+        : { value: state.players.length, label: 'Jugadores inscritos' },
+    ];
+  }, [state.matches, state.teams.length, state.players.length, activeWindowMatches.length]);
 
   const chronologicallyNewestMatches = useMemo(
     () => sortMatchesChronologically(state.matches, 'newest'),
@@ -140,15 +172,19 @@ export function HomeView({
     chronologicallyNewestMatches,
   ]);
 
-  const visibleMatches = useMemo(() => {
+  const allFilteredMatches = useMemo(() => {
     const filtered = filterMatchesByOrg(state.matches, {
       disciplineId: matchFilter,
       groupName: matchGroupFilter,
       fase: matchStageFilter,
     });
-    const ordered = sortMatchesChronologically(filtered, matchSortOrder);
-    return ordered.slice(0, matchGroupBy === 'none' ? 8 : 24);
-  }, [state.matches, matchFilter, matchGroupFilter, matchStageFilter, matchGroupBy, matchSortOrder]);
+    return sortMatchesChronologically(filtered, matchSortOrder);
+  }, [state.matches, matchFilter, matchGroupFilter, matchStageFilter, matchSortOrder]);
+
+  const visibleMatches = useMemo(() => {
+    const limit = matchGroupBy === 'none' ? matchesVisibleLimit : Math.max(24, matchesVisibleLimit);
+    return allFilteredMatches.slice(0, limit);
+  }, [allFilteredMatches, matchGroupBy, matchesVisibleLimit]);
 
   const visibleMatchSections = useMemo(() => {
     const labels = Object.fromEntries(DISCIPLINES.map((d) => [d.id, d.nombre])) as Record<
@@ -165,15 +201,36 @@ export function HomeView({
 
   const activeDisciplineMeta = DISCIPLINE_MAP[selectedDiscipline];
 
+  const availablePanoramaGroups = useMemo(() => {
+    const groups = Array.from(
+      new Set(
+        state.teams
+          .filter((t) => t.disciplineId === selectedDiscipline && t.groupName)
+          .map((t) => t.groupName)
+      )
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return groups.length > 0 ? groups : ['Grupo A'];
+  }, [state.teams, selectedDiscipline]);
+
+  useEffect(() => {
+    if (!availablePanoramaGroups.includes(panoramaGroup)) {
+      setPanoramaGroup(availablePanoramaGroups[0]);
+    }
+  }, [availablePanoramaGroups, panoramaGroup]);
+
+  const activePanoramaGroup = availablePanoramaGroups.includes(panoramaGroup)
+    ? panoramaGroup
+    : availablePanoramaGroups[0];
+
   const quickStandings = useMemo(() => {
-    const groupATeams = state.teams.filter(
-      (t) => t.disciplineId === selectedDiscipline && t.groupName === 'Grupo A'
+    const groupTeams = state.teams.filter(
+      (t) => t.disciplineId === selectedDiscipline && t.groupName === activePanoramaGroup
     );
-    const groupAMatches = state.matches.filter(
-      (m) => m.disciplineId === selectedDiscipline && m.groupName === 'Grupo A'
+    const groupMatches = state.matches.filter(
+      (m) => m.disciplineId === selectedDiscipline && m.groupName === activePanoramaGroup
     );
-    return computeStandings(activeDisciplineMeta.sportType, groupATeams, groupAMatches).slice(0, 5);
-  }, [state.teams, state.matches, selectedDiscipline, activeDisciplineMeta.sportType]);
+    return computeStandings(activeDisciplineMeta.sportType, groupTeams, groupMatches).slice(0, 5);
+  }, [state.teams, state.matches, selectedDiscipline, activePanoramaGroup, activeDisciplineMeta.sportType]);
 
   const topLeaders = useMemo(() => {
     const discPlayers = state.players.filter((p) => p.disciplineId === selectedDiscipline);
@@ -186,6 +243,71 @@ export function HomeView({
     });
     return sorted.slice(0, 5);
   }, [state.players, selectedDiscipline, activeDisciplineMeta.sportType]);
+
+  const disciplineCompetitiveStatus = useMemo(() => {
+    const map = new Map<
+      DisciplineId,
+      { badge: string; detail: string; isActiveTournament: boolean }
+    >();
+    for (const disc of DISCIPLINES) {
+      const discTeams = state.teams.filter((t) => t.disciplineId === disc.id);
+      const discMatches = state.matches.filter((m) => m.disciplineId === disc.id);
+      const finishedMatches = discMatches.filter((m) => m.status === 'FINALIZADO');
+      const playoffMatches = discMatches.filter((m) => m.fase !== 'Grupos');
+      const finalMatch = discMatches.find((m) => m.fase === 'Final' && m.status === 'FINALIZADO');
+
+      if (discMatches.length === 0) {
+        const cfg = state.configs[disc.id];
+        map.set(disc.id, {
+          badge: `${discTeams.length}/${cfg.maxCupos}`,
+          detail: `${cfg.numGrupos} grupos · Top ${cfg.formatoPlayoff}`,
+          isActiveTournament: false,
+        });
+        continue;
+      }
+
+      if (finalMatch) {
+        const winnerId =
+          finalMatch.homeScore > finalMatch.awayScore
+            ? finalMatch.homeTeamId
+            : finalMatch.awayScore > finalMatch.homeScore
+            ? finalMatch.awayTeamId
+            : finalMatch.penaltyScore && finalMatch.penaltyScore.home > finalMatch.penaltyScore.away
+            ? finalMatch.homeTeamId
+            : finalMatch.penaltyScore && finalMatch.penaltyScore.away > finalMatch.penaltyScore.home
+            ? finalMatch.awayTeamId
+            : null;
+        const champ = winnerId ? teamMap.get(winnerId)?.nombre : null;
+        map.set(disc.id, {
+          badge: 'Final definida',
+          detail: champ ? `Campeón: ${champ}` : `${finishedMatches.length} partidos disputados`,
+          isActiveTournament: true,
+        });
+        continue;
+      }
+
+      const overallRows = computeStandings(
+        disc.sportType,
+        discTeams,
+        discMatches.filter((m) => m.fase === 'Grupos')
+      );
+      const leader = overallRows[0];
+      const badge =
+        playoffMatches.length > 0
+          ? 'En Playoffs'
+          : `Grupos · ${finishedMatches.length} PJ`;
+      const detail =
+        leader && leader.pj > 0
+          ? `Puntero: ${leader.teamName} (${leader.puntos} pts)`
+          : `${discTeams.length} equipos · ${discMatches.length} partidos`;
+      map.set(disc.id, {
+        badge,
+        detail,
+        isActiveTournament: true,
+      });
+    }
+    return map;
+  }, [state.teams, state.matches, state.configs, teamMap]);
 
   const isOfficial = canRefereeMatches(currentUser);
   const canEditNews = canManageNews(currentUser);
@@ -227,16 +349,19 @@ export function HomeView({
     const resolvedSubtitle = resolveHomeBlockText(block.subtitle, state.temporada);
 
     switch (block.id) {
-      case 'hero':
+      case 'hero': {
+        const heroBgUrl = block.heroBackgroundUrl?.trim() || editorialPhotos?.heroUrl;
         return (
           <section key="hero" className="relative overflow-hidden border-b border-white/[0.06]">
             <div className="absolute inset-0 pointer-events-none">
-              {editorialPhotos?.heroUrl ? (
+              {heroBgUrl ? (
                 <img
-                  src={editorialPhotos.heroUrl}
+                  src={heroBgUrl}
                   alt={
-                    editorialPhotos.heroCaption ||
-                    'Fotografía oficial del Campeonato Intercarreras UFRO'
+                    block.heroBackgroundUrl?.trim()
+                      ? 'Imagen destacada de portada del Campeonato Intercarreras UFRO'
+                      : editorialPhotos?.heroCaption ||
+                        'Fotografía oficial del Campeonato Intercarreras UFRO'
                   }
                   className="w-full h-full object-cover object-center opacity-45 scale-[1.02]"
                   referrerPolicy="no-referrer"
@@ -536,7 +661,7 @@ export function HomeView({
             </motion.div>
           </div>
 
-          {/* Minimalist Quantitative Proof Strip */}
+          {/* Minimalist Adaptive Quantitative Proof Strip */}
           {block.showMetricsStrip !== false && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -544,35 +669,24 @@ export function HomeView({
               transition={{ duration: 0.48, delay: 0.16, ease: EDITORIAL_EASE }}
               className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-14 pt-8 border-t border-white/[0.08]"
             >
-              <div>
-                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                  {DISCIPLINES.length}
-                </p>
-                <p className="text-xs text-zinc-500 mt-1">Disciplinas activas</p>
-              </div>
-              <div>
-                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                  {state.teams.length}
-                </p>
-                <p className="text-xs text-zinc-500 mt-1">Equipos inscritos</p>
-              </div>
-              <div>
-                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                  {activeWindowMatches.length}
-                </p>
-                <p className="text-xs text-zinc-500 mt-1">MVP abiertos hoy</p>
-              </div>
-              <div>
-                <p className="text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums text-white">
-                  {state.matches.length}
-                </p>
-                <p className="text-xs text-zinc-500 mt-1">Partidos programados</p>
-              </div>
+              {heroMetrics.map((metric) => (
+                <div key={metric.label}>
+                  <p
+                    className={`text-3xl sm:text-4xl font-light tracking-[-0.03em] tabular-nums ${
+                      metric.accent ? 'text-[#a5b0ff]' : 'text-white'
+                    }`}
+                  >
+                    {metric.value}
+                  </p>
+                  <p className="text-xs text-zinc-500 mt-1">{metric.label}</p>
+                </div>
+              ))}
             </motion.div>
           )}
         </div>
       </section>
         );
+      }
 
       case 'toty':
         return (
@@ -612,18 +726,29 @@ export function HomeView({
                   )}
                 </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               {publishedNews.length > 0 && (
-                <span className="text-xs text-zinc-500 tabular-nums">
-                  {publishedNews.length}{' '}
-                  {publishedNews.length === 1 ? 'publicación' : 'publicaciones'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowNewsArchive((prev) => !prev)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    showNewsArchive
+                      ? 'bg-white text-[#050507] border-white'
+                      : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.12] text-zinc-200'
+                  }`}
+                >
+                  <span>
+                    {showNewsArchive
+                      ? 'Volver a destacadas'
+                      : `Archivo completo (${publishedNews.length})`}
+                  </span>
+                </button>
               )}
               {canEditNews && (
                 <button
                   type="button"
                   onClick={onOpenNewsManager}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Newspaper className="w-3.5 h-3.5 text-[#9aa5ff]" />
                   <span>Gestionar</span>
@@ -788,6 +913,129 @@ export function HomeView({
               )}
             </div>
           )}
+          {showNewsArchive && publishedNews.length > 0 && (
+            <div className="mt-6 rounded-3xl border border-white/[0.1] bg-[#0c0c10] p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+                <div>
+                  <h3 className="text-base font-medium text-white">Archivo histórico de comunicados</h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Filtra por disciplina, categoría o palabra clave para consultar noticias anteriores.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={newsArchiveQuery}
+                      onChange={(e) => setNewsArchiveQuery(e.target.value)}
+                      placeholder="Buscar noticia..."
+                      aria-label="Buscar en el archivo de noticias"
+                      className="rounded-full bg-[#111117] border border-white/[0.1] pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#707ef9]"
+                    />
+                    {newsArchiveQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsArchiveQuery('')}
+                        aria-label="Limpiar búsqueda de noticias"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={newsArchiveDisc}
+                    onChange={(e) =>
+                      setNewsArchiveDisc(e.target.value as 'ALL' | 'general' | DisciplineId)
+                    }
+                    aria-label="Filtrar archivo por disciplina"
+                    className="rounded-full bg-[#111117] border border-white/[0.1] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#707ef9]"
+                  >
+                    <option value="ALL">Todas las disciplinas</option>
+                    <option value="general">General</option>
+                    {DISCIPLINES.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.nombreCorto}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={newsArchiveCat}
+                    onChange={(e) =>
+                      setNewsArchiveCat(e.target.value as 'ALL' | NewsArticle['category'])
+                    }
+                    aria-label="Filtrar archivo por categoría"
+                    className="rounded-full bg-[#111117] border border-white/[0.1] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#707ef9]"
+                  >
+                    <option value="ALL">Todas las categorías</option>
+                    {(Object.keys(NEWS_CATEGORY_META) as NewsArticle['category'][]).map((catKey) => (
+                      <option key={catKey} value={catKey}>
+                        {NEWS_CATEGORY_META[catKey].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {(() => {
+                const q = newsArchiveQuery.trim().toLowerCase();
+                const filteredArchive = publishedNews.filter((art) => {
+                  if (newsArchiveDisc !== 'ALL') {
+                    const artDisc = art.disciplineId || 'general';
+                    if (artDisc !== newsArchiveDisc) return false;
+                  }
+                  if (newsArchiveCat !== 'ALL' && art.category !== newsArchiveCat) return false;
+                  if (q) {
+                    const haystack = `${art.title} ${art.summary} ${art.authorName}`.toLowerCase();
+                    if (!haystack.includes(q)) return false;
+                  }
+                  return true;
+                });
+
+                if (filteredArchive.length === 0) {
+                  return (
+                    <p className="py-6 text-center text-xs text-zinc-500">
+                      No hay publicaciones que coincidan con los filtros seleccionados.
+                    </p>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {filteredArchive.map((art) => {
+                      const cat = NEWS_CATEGORY_META[art.category];
+                      const discLabel =
+                        art.disciplineId && art.disciplineId !== 'general'
+                          ? DISCIPLINE_MAP[art.disciplineId]?.nombreCorto
+                          : 'General';
+                      return (
+                        <button
+                          key={art.id}
+                          type="button"
+                          onClick={() => onOpenNewsArticle(art)}
+                          className="text-left rounded-2xl border border-white/[0.08] bg-[#101016] hover:border-white/[0.2] p-4 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer group"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-[#a5b0ff] font-medium truncate">
+                              {cat.label} · {discLabel}
+                            </span>
+                            <span className="text-zinc-500 tabular-nums shrink-0">
+                              {formatNewsDateEs(art.createdAt)}
+                            </span>
+                          </div>
+                          <h4 className="text-sm font-medium text-white group-hover:text-[#c8ceff] transition-colors line-clamp-2">
+                            {art.title}
+                          </h4>
+                          <p className="text-xs text-zinc-500 line-clamp-2">{art.summary}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </RevealSection>
       </section>
         );
@@ -812,6 +1060,7 @@ export function HomeView({
           <HomeTransfersSection
             key="transfers"
             transfers={state.transfers}
+            teams={state.teams}
             temporada={state.temporada}
             currentUser={currentUser}
             sectionIndex={sectionIndex}
@@ -890,16 +1139,23 @@ export function HomeView({
               onDisciplineChange={(value) => {
                 setMatchFilter(value);
                 setMatchGroupFilter('ALL');
+                setMatchesVisibleLimit(8);
               }}
               groupFilter={matchGroupFilter}
-              onGroupChange={setMatchGroupFilter}
+              onGroupChange={(val) => {
+                setMatchGroupFilter(val);
+                setMatchesVisibleLimit(8);
+              }}
               stageFilter={matchStageFilter}
-              onStageChange={setMatchStageFilter}
+              onStageChange={(val) => {
+                setMatchStageFilter(val);
+                setMatchesVisibleLimit(8);
+              }}
               sortOrder={matchSortOrder}
               onSortOrderChange={setMatchSortOrder}
               groupBy={matchGroupBy}
               onGroupByChange={setMatchGroupBy}
-              filteredCount={visibleMatches.length}
+              filteredCount={allFilteredMatches.length}
               totalCount={state.matches.length}
               onReset={() => {
                 setMatchFilter('ALL');
@@ -907,7 +1163,9 @@ export function HomeView({
                 setMatchStageFilter('ALL');
                 setMatchGroupBy('none');
                 setMatchSortOrder('newest');
+                setMatchesVisibleLimit(8);
               }}
+              hideDisciplineSelect
               compact
             />
           </div>
@@ -984,11 +1242,20 @@ export function HomeView({
                           </div>
 
                           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-                            <div className="min-w-0">
-                              <p className="text-sm sm:text-base font-medium text-white break-words">
-                                {home?.nombre ?? match.homeTeamId}
-                              </p>
-                              <p className="text-xs text-zinc-500 truncate">{home?.carrera}</p>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <TeamCrest
+                                escudo={home?.escudo}
+                                sigla={home?.sigla ?? 'LOC'}
+                                nombre={home?.nombre ?? match.homeTeamId}
+                                size="xs"
+                                surface="dark"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm sm:text-base font-medium text-white break-words">
+                                  {home?.nombre ?? match.homeTeamId}
+                                </p>
+                                <p className="text-xs text-zinc-500 truncate">{home?.carrera}</p>
+                              </div>
                             </div>
 
                             <div
@@ -1021,11 +1288,20 @@ export function HomeView({
                               )}
                             </div>
 
-                            <div className="text-right min-w-0">
-                              <p className="text-sm sm:text-base font-medium text-white break-words">
-                                {away?.nombre ?? match.awayTeamId}
-                              </p>
-                              <p className="text-xs text-zinc-500 truncate">{away?.carrera}</p>
+                            <div className="flex items-center justify-end gap-2.5 min-w-0">
+                              <div className="text-right min-w-0">
+                                <p className="text-sm sm:text-base font-medium text-white break-words">
+                                  {away?.nombre ?? match.awayTeamId}
+                                </p>
+                                <p className="text-xs text-zinc-500 truncate">{away?.carrera}</p>
+                              </div>
+                              <TeamCrest
+                                escudo={away?.escudo}
+                                sigla={away?.sigla ?? 'VIS'}
+                                nombre={away?.nombre ?? match.awayTeamId}
+                                size="xs"
+                                surface="dark"
+                              />
                             </div>
                           </div>
 
@@ -1081,6 +1357,29 @@ export function HomeView({
                   </div>
                 </div>
               ))}
+
+              {allFilteredMatches.length > visibleMatches.length && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMatchesVisibleLimit((prev) => prev + 8)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.14] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      Ver más encuentros ({allFilteredMatches.length - visibleMatches.length} restantes)
+                    </span>
+                  </button>
+                  {matchesVisibleLimit > 8 && (
+                    <button
+                      type="button"
+                      onClick={() => setMatchesVisibleLimit(8)}
+                      className="text-xs text-zinc-400 hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Mostrar menos
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </RevealSection>
@@ -1124,12 +1423,33 @@ export function HomeView({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                 {/* Top 5 Standings */}
                 <div className="lg:col-span-7 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium text-zinc-300">Grupo A · Top 5</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {availablePanoramaGroups.length > 1 ? (
+                        availablePanoramaGroups.map((grp) => (
+                          <button
+                            key={grp}
+                            type="button"
+                            onClick={() => setPanoramaGroup(grp)}
+                            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              activePanoramaGroup === grp
+                                ? 'bg-white text-[#050507]'
+                                : 'bg-white/[0.04] border border-white/[0.08] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {grp}
+                          </button>
+                        ))
+                      ) : (
+                        <h3 className="text-sm font-medium text-zinc-300">
+                          {activePanoramaGroup} · Top 5
+                        </h3>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => navigateBlockCta(block.primaryCtaSection, 'posiciones')}
-                      className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer"
+                      className="text-xs text-[#a5b0ff] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                     >
                       {block.primaryCtaLabel?.trim() || 'Ver tablas completas'} →
                     </button>
@@ -1159,6 +1479,7 @@ export function HomeView({
                       quickStandings.map((row, idx) => {
                         const qualifies = idx < state.configs[selectedDiscipline].clasificadosPorGrupo;
                         const isFav = Boolean(currentUser?.favoriteTeamIds.includes(row.teamId));
+                        const teamObj = teamMap.get(row.teamId);
                         return (
                           <tr key={row.teamId} className="hover:bg-white/[0.03] transition-colors">
                             <td className="py-3.5 px-4 tabular-nums font-medium">
@@ -1170,12 +1491,21 @@ export function HomeView({
                               <button
                                 type="button"
                                 onClick={() => onInspectTeam(row.teamId)}
-                                className="text-left group cursor-pointer"
+                                className="flex items-center gap-2.5 text-left group cursor-pointer"
                               >
-                                <p className="font-medium text-zinc-100 group-hover:text-[#c8ceff] transition-colors">
-                                  {row.teamName}
-                                </p>
-                                <p className="text-xs text-zinc-500">{row.carrera}</p>
+                                <TeamCrest
+                                  escudo={teamObj?.escudo}
+                                  sigla={teamObj?.sigla ?? row.teamName.slice(0, 3).toUpperCase()}
+                                  nombre={row.teamName}
+                                  size="xs"
+                                  surface="dark"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-medium text-zinc-100 group-hover:text-[#c8ceff] transition-colors truncate">
+                                    {row.teamName}
+                                  </p>
+                                  <p className="text-xs text-zinc-500 truncate">{row.carrera}</p>
+                                </div>
                               </button>
                             </td>
                             <td className="py-3.5 px-3 text-right tabular-nums text-zinc-400">
@@ -1305,8 +1635,9 @@ export function HomeView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {DISCIPLINES.map((disc) => {
-                const teamCount = state.teams.filter((t) => t.disciplineId === disc.id).length;
+                const statusInfo = disciplineCompetitiveStatus.get(disc.id);
                 const cfg = state.configs[disc.id];
+                const teamCount = state.teams.filter((t) => t.disciplineId === disc.id).length;
                 return (
                   <button
                     key={disc.id}
@@ -1336,13 +1667,19 @@ export function HomeView({
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/15" />
 
-                    {/* Top glass badge (Artfolio reference card detail) */}
+                    {/* Top glass badge */}
                     <div className="absolute top-4 left-4 right-4 flex items-center justify-between gap-2">
                       <span className="px-3 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-[11px] text-zinc-200">
                         {disc.rama}
                       </span>
-                      <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-[11px] text-zinc-300 tabular-nums">
-                        {teamCount}/{cfg.maxCupos}
+                      <span
+                        className={`px-2.5 py-1 rounded-full backdrop-blur-md border text-[11px] tabular-nums whitespace-nowrap ${
+                          statusInfo?.isActiveTournament
+                            ? 'bg-[#707ef9]/25 border-[#707ef9]/45 text-[#d8ddff]'
+                            : 'bg-black/50 border-white/15 text-zinc-300'
+                        }`}
+                      >
+                        {statusInfo?.badge ?? `${teamCount}/${cfg.maxCupos}`}
                       </span>
                     </div>
 
@@ -1352,8 +1689,8 @@ export function HomeView({
                         <h3 className="text-lg font-medium tracking-[-0.02em] text-white leading-snug">
                           {disc.nombre}
                         </h3>
-                        <p className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
-                          {cfg.numGrupos} grupos · Top {cfg.formatoPlayoff}
+                        <p className="text-[11px] text-zinc-300 mt-0.5 truncate tabular-nums">
+                          {statusInfo?.detail ?? `${cfg.numGrupos} grupos · Top ${cfg.formatoPlayoff}`}
                         </p>
                       </div>
 

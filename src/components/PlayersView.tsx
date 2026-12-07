@@ -80,8 +80,10 @@ export function PlayersView({
   const [facultyFilter, setFacultyFilter] = useState<string>('ALL');
   const [levelFilter, setLevelFilter] = useState<'ALL' | AcademicLevel>('ALL');
   const [onlySelectedUfro, setOnlySelectedUfro] = useState(false);
+  const [sortBy, setSortBy] = useState<'default' | 'goles' | 'puntos' | 'partidos' | 'alpha'>('default');
+  const [visibleLimit, setVisibleLimit] = useState<number>(24);
 
-  // Team-focused directory state (default = null -> strictly 10 players)
+  // Team-focused directory state
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [teamSearchQuery, setTeamSearchQuery] = useState('');
   const [teamDisciplineTab, setTeamDisciplineTab] = useState<'ALL' | DisciplineId>('ALL');
@@ -323,22 +325,47 @@ export function PlayersView({
       results.push(entry.profile);
     }
 
+    if (sortBy !== 'default') {
+      results.sort((a, b) => {
+        if (sortBy === 'alpha') {
+          return `${a.primaryRecord.nombre} ${a.primaryRecord.apellidoPaterno}`.localeCompare(
+            `${b.primaryRecord.nombre} ${b.primaryRecord.apellidoPaterno}`,
+            'es'
+          );
+        }
+        if (sortBy === 'partidos') {
+          return b.totalPartidosJugados - a.totalPartidosJugados;
+        }
+        if (sortBy === 'goles') {
+          const aGoals = a.records.reduce((s, r) => s + (r.stats.goles || 0), 0);
+          const bGoals = b.records.reduce((s, r) => s + (r.stats.goles || 0), 0);
+          if (bGoals !== aGoals) return bGoals - aGoals;
+          return b.totalPartidosJugados - a.totalPartidosJugados;
+        }
+        const aPts = a.records.reduce((s, r) => s + (r.stats.puntos || 0), 0);
+        const bPts = b.records.reduce((s, r) => s + (r.stats.puntos || 0), 0);
+        if (bPts !== aPts) return bPts - aPts;
+        return b.totalPartidosJugados - a.totalPartidosJugados;
+      });
+    }
+
     return results;
-  }, [indexedProfiles, deferredQuery, disciplineFilter, facultyFilter, levelFilter, onlySelectedUfro]);
+  }, [indexedProfiles, deferredQuery, disciplineFilter, facultyFilter, levelFilter, onlySelectedUfro, sortBy]);
 
   const hasActiveSearchOrFilter =
     deferredQuery.trim().length > 0 ||
     disciplineFilter !== 'ALL' ||
     facultyFilter !== 'ALL' ||
     levelFilter !== 'ALL' ||
-    onlySelectedUfro;
+    onlySelectedUfro ||
+    sortBy !== 'default';
 
   const directorySlice = useMemo(() => {
     const sliced = slicePlayersForDirectoryView({
       matchedProfiles,
       selectedTeamId,
       hasActiveSearchOrFilter,
-      previewLimit: PLAYERS_PREVIEW_LIMIT,
+      previewLimit: Math.max(PLAYERS_PREVIEW_LIMIT, visibleLimit),
     });
     if (selectedTeamId) {
       const sortedByDorsal = [...sliced.profiles].sort((a, b) => {
@@ -348,10 +375,12 @@ export function PlayersView({
       });
       return { ...sliced, profiles: sortedByDorsal };
     }
-    return sliced;
-  }, [matchedProfiles, selectedTeamId, hasActiveSearchOrFilter]);
+    const capped = sliced.profiles.slice(0, visibleLimit);
+    return { ...sliced, profiles: capped, totalAvailable: matchedProfiles.length };
+  }, [matchedProfiles, selectedTeamId, hasActiveSearchOrFilter, visibleLimit]);
 
   const displayedProfiles = directorySlice.profiles;
+  const totalMatchingProfiles = selectedTeamId ? displayedProfiles.length : matchedProfiles.length;
 
   const renderPlayerRowCells = (profile: UnifiedPlayerProfile) => {
     const focusedParticipation = selectedTeamId
@@ -533,28 +562,43 @@ export function PlayersView({
             </select>
           </div>
 
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-2">
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as 'default' | 'goles' | 'puntos' | 'partidos' | 'alpha');
+                setVisibleLimit(24);
+              }}
+              aria-label="Ordenar jugadores"
+              className={inputClass}
+            >
+              <option value="default">Orden: Destacados</option>
+              <option value="goles">Más goles (F7)</option>
+              <option value="puntos">Más puntos (Básq/Vól)</option>
+              <option value="partidos">Más partidos jugados</option>
+              <option value="alpha">Alfabético (A–Z)</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2 flex items-center justify-between lg:justify-end gap-3">
             <select
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as 'ALL' | AcademicLevel)}
               aria-label="Filtrar por nivel académico"
-              className={inputClass}
+              className="rounded-xl bg-[#111117] border border-white/[0.1] px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#707ef9]"
             >
               <option value="ALL">Nivel</option>
               <option value="Pregrado">Pregrado</option>
               <option value="Postgrado">Postgrado</option>
             </select>
-          </div>
-
-          <div className="lg:col-span-2 flex items-center justify-end">
-            <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer select-none whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={onlySelectedUfro}
                 onChange={(e) => setOnlySelectedUfro(e.target.checked)}
                 className="accent-[#707ef9] w-4 h-4 rounded"
               />
-              <span>Selección UFRO</span>
+              <span>UFRO</span>
             </label>
           </div>
         </div>
@@ -700,6 +744,29 @@ export function PlayersView({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {!selectedTeamId && totalMatchingProfiles > displayedProfiles.length && (
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 24)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>
+                  Cargar más jugadores ({totalMatchingProfiles - displayedProfiles.length} restantes)
+                </span>
+              </button>
+              {visibleLimit > 24 && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit(24)}
+                  className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Volver a 24
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -40,6 +40,7 @@ interface DtTransfersTabProps {
     signingBonus?: number;
     releaseClause?: number;
     sellOnPct?: number;
+    swapPlayerId?: string;
   }) => { error?: string; immediate: boolean };
   onOpenMechones?: () => void;
 }
@@ -67,6 +68,8 @@ export function DtTransfersTab({
   const [offerFee, setOfferFee] = useState(50_000);
   const [sellOnPct, setSellOnPct] = useState(0);
   const [bonusFee, setBonusFee] = useState(0);
+  const [swapPlayerId, setSwapPlayerId] = useState<string>('');
+  const [agreedSwapPlayerId, setAgreedSwapPlayerId] = useState<string | undefined>(undefined);
   const [lastClubCounter, setLastClubCounter] = useState<number | null>(null);
   const [clubPatience, setClubPatience] = useState(4);
   const [agreedFee, setAgreedFee] = useState(0);
@@ -185,6 +188,8 @@ export function DtTransfersTab({
     setPlayerRound(1);
     setSellOnPct(0);
     setBonusFee(0);
+    setSwapPlayerId('');
+    setAgreedSwapPlayerId(undefined);
     setLastClubCounter(null);
     setClubPatience(4);
     setAgreedSellOnPct(0);
@@ -212,11 +217,16 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). Puedes ofertar un monto fijo y sumar % de futura venta o bonos por objetivos.`,
+          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). Puedes ofertar efectivo, incluir un jugador en trueque, % de futura venta o bonos por objetivos.`,
         },
       ]);
     }
   };
+
+  const swapCandidates = useMemo(() => {
+    if (!userClub || userSquad.length <= meta.startersCount) return [];
+    return [...userSquad].sort((a, b) => b.marketValue - a.marketValue);
+  }, [userClub, userSquad, meta.startersCount]);
 
   const handleClubOffer = (feeToOffer: number) => {
     if (!targetPlayer || !userClub || negStatus !== 'active') return;
@@ -228,6 +238,10 @@ export function DtTransfersTab({
     }
     setErrorBanner(null);
 
+    const swapPlayer = swapPlayerId
+      ? swapCandidates.find((p) => p.id === swapPlayerId) ?? null
+      : null;
+
     const res = evaluateClubTransferOffer({
       player: targetPlayer,
       sellingClub,
@@ -235,10 +249,12 @@ export function DtTransfersTab({
       offeredFee: feeToOffer,
       sellOnPct,
       bonusFee,
+      swapPlayer,
       round: clubRound,
     });
 
     const extrasLabel = [
+      swapPlayer ? `trueque con ${swapPlayer.name}` : '',
       sellOnPct > 0 ? `${sellOnPct}% futura venta` : '',
       bonusFee > 0 ? `bono ${formatClp(bonusFee)}` : '',
     ]
@@ -261,6 +277,7 @@ export function DtTransfersTab({
     if (res.accepted) {
       setAgreedFee(feeToOffer);
       setAgreedSellOnPct(sellOnPct);
+      setAgreedSwapPlayerId(swapPlayer?.id);
       setNegStep('player');
       setChatLog([
         ...nextLog,
@@ -338,6 +355,7 @@ export function DtTransfersTab({
         signingBonus,
         releaseClause: computedReleaseClause,
         sellOnPct: agreedSellOnPct,
+        swapPlayerId: agreedSwapPlayerId,
       });
       if (result.error) {
         setErrorBanner(result.error);
@@ -840,6 +858,40 @@ export function DtTransfersTab({
                       </div>
                     </div>
                   </div>
+
+                  {/* Player Swap (Trueque) Selector */}
+                  {swapCandidates.length > 0 && (
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.08em]">
+                        <span className="text-[#a5b0ff]">
+                          Incluir jugador en trueque (opcional)
+                        </span>
+                        {swapPlayerId && (() => {
+                          const sp = swapCandidates.find((c) => c.id === swapPlayerId);
+                          return sp ? (
+                            <span className="text-emerald-400 tabular-nums">
+                              Aporta ~{formatClp(Math.round(sp.marketValue * 0.92))}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
+                      <select
+                        value={swapPlayerId}
+                        onChange={(e) => setSwapPlayerId(e.target.value)}
+                        className="w-full min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-3 text-xs text-white"
+                      >
+                        <option value="" className="bg-[#08080c]">
+                          Sin trueque (solo efectivo)
+                        </option>
+                        {swapCandidates.map((cand) => (
+                          <option key={cand.id} value={cand.id} className="bg-[#08080c]">
+                            {cand.position} · {cand.name} (OVR {cand.ovr} · ~
+                            {formatClp(Math.round(cand.marketValue * 0.92))})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     {targetPlayer.releaseClause && (

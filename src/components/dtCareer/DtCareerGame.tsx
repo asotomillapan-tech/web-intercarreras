@@ -62,13 +62,19 @@ import {
   applyPostMatchPressReply,
   computeSeasonAwards,
   generateMechonesTrial,
+  loanPlayerToLowerDivision,
   runClubFundraiser,
+  selectSeasonSponsor,
   signMechonCandidate,
   type PressTone,
 } from '../../domain/dtCareer/careerExtras';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
 import { TeamCrest } from '../TeamCrest';
-import { DtSetupView } from './DtSetupView';
+import {
+  DtSetupView,
+  type DtSaveSlotIndex,
+  type DtSaveSlotSummary,
+} from './DtSetupView';
 import { DtTeamSelectView } from './DtTeamSelectView';
 import { DtSigningLetterView } from './DtSigningLetterView';
 import { DtCentralTab } from './DtCentralTab';
@@ -83,7 +89,12 @@ import { DtMatchdayView } from './DtMatchdayView';
 import { DtFarewellView } from './DtFarewellView';
 import { DtTotyGalaModal } from './DtTotyGalaModal';
 
-const STORAGE_KEY = 'ufro_dt_career_save_v1';
+const LEGACY_STORAGE_KEY = 'ufro_dt_career_save_v1';
+const SLOT_KEYS: Record<DtSaveSlotIndex, string> = {
+  1: 'notfc_save_slot_1',
+  2: 'notfc_save_slot_2',
+  3: 'notfc_save_slot_3',
+};
 
 interface DtCareerGameProps {
   state: TournamentState;
@@ -92,15 +103,13 @@ interface DtCareerGameProps {
   onBackToHub: () => void;
 }
 
-function loadSavedCareer(): DtCareerState | null {
+function hydrateSavedCareer(raw: string | null): DtCareerState | null {
+  if (!raw) return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as DtCareerState;
     if (!parsed || !parsed.id || !parsed.userClubId || !Array.isArray(parsed.clubs)) {
       return null;
     }
-    // Hydrate backward-compatible defaults for older localStorage saves
     const hydratedClubs = parsed.clubs.map((c) => ({
       ...c,
       awayColor: c.awayColor || pickContrastingAwayColor(c.primaryColor),
@@ -134,6 +143,7 @@ function loadSavedCareer(): DtCareerState | null {
       awardsHistory: parsed.awardsHistory ?? [],
       totyGalaPendingYear: parsed.totyGalaPendingYear ?? null,
       totyGalaCompletedYears: parsed.totyGalaCompletedYears ?? [],
+      activeSponsor: parsed.activeSponsor ?? null,
     };
     if (!hydrated.mechonesTrial) {
       hydrated.mechonesTrial = generateMechonesTrial(hydrated);
@@ -144,16 +154,56 @@ function loadSavedCareer(): DtCareerState | null {
   }
 }
 
-function persistCareer(career: DtCareerState | null): void {
+function loadAllSaveSlots(): Record<DtSaveSlotIndex, DtCareerState | null> {
   try {
+    // Auto-migrate legacy single-save key into Slot 1 if Slot 1 is empty
+    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw && !window.localStorage.getItem(SLOT_KEYS[1])) {
+      window.localStorage.setItem(SLOT_KEYS[1], legacyRaw);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    return {
+      1: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[1])),
+      2: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[2])),
+      3: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[3])),
+    };
+  } catch {
+    return { 1: null, 2: null, 3: null };
+  }
+}
+
+function persistCareerSlot(slot: DtSaveSlotIndex, career: DtCareerState | null): void {
+  try {
+    const key = SLOT_KEYS[slot];
     if (!career) {
-      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(key);
     } else {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(career));
+      window.localStorage.setItem(key, JSON.stringify(career));
     }
   } catch {
     // Ignore quota errors
   }
+}
+
+function buildSlotSummary(
+  slot: DtSaveSlotIndex,
+  career: DtCareerState | null
+): DtSaveSlotSummary | null {
+  if (!career) return null;
+  const club = career.clubs.find((c) => c.id === career.userClubId);
+  if (!club) return null;
+  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+  return {
+    slot,
+    managerName: career.manager.name,
+    clubName: club.nombre,
+    clubSigla: club.sigla,
+    clubEscudo: club.escudo,
+    disciplineLabel: meta?.shortLabel ?? career.disciplineGroup,
+    seasonYear: career.seasonYear,
+    dateLabel: formatCareerDateSpanish(career.currentDateISO),
+    recordLabel: `${career.manager.totalWins}G-${career.manager.totalDraws}E-${career.manager.totalLosses}P`,
+  };
 }
 
 export function DtCareerGame({
@@ -162,9 +212,16 @@ export function DtCareerGame({
   onOpenAuth,
   onBackToHub,
 }: DtCareerGameProps) {
-  const [savedCareer, setSavedCareer] = useState<DtCareerState | null>(() =>
-    loadSavedCareer()
-  );
+  const [savedSlots, setSavedSlots] = useState<
+    Record<DtSaveSlotIndex, DtCareerState | null>
+  >(() => loadAllSaveSlots());
+  const [activeSlot, setActiveSlot] = useState<DtSaveSlotIndex>(() => {
+    const initial = loadAllSaveSlots();
+    if (!initial[1]) return 1;
+    if (!initial[2]) return 2;
+    if (!initial[3]) return 3;
+    return 1;
+  });
   const [career, setCareer] = useState<DtCareerState | null>(null);
   const [setupDraft, setSetupDraft] = useState<{
     name: string;
@@ -229,19 +286,28 @@ export function DtCareerGame({
     ]
   );
 
-  // Automatically upgrade any pre-v2 saved career (e.g. old flat 89 OVR saves) once 2026 valuation data is ready
+  // Automatically upgrade any pre-v4 saved career slot once 2026 valuation data is ready
   useEffect(() => {
     if (!valuationLoaded) return;
-    if (savedCareer && savedCareer.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
-      const upgraded = recalibrateCareerSaveOvrs(
-        savedCareer,
-        state.teams,
-        effectivePlayers,
-        state.matches,
-        awardsContext
-      );
-      setSavedCareer(upgraded);
-      persistCareer(upgraded);
+    let changed = false;
+    const nextSlots: Record<DtSaveSlotIndex, DtCareerState | null> = { ...savedSlots };
+    for (const slotNum of [1, 2, 3] as DtSaveSlotIndex[]) {
+      const slotCareer = savedSlots[slotNum];
+      if (slotCareer && slotCareer.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
+        const upgraded = recalibrateCareerSaveOvrs(
+          slotCareer,
+          state.teams,
+          effectivePlayers,
+          state.matches,
+          awardsContext
+        );
+        nextSlots[slotNum] = upgraded;
+        persistCareerSlot(slotNum, upgraded);
+        changed = true;
+      }
+    }
+    if (changed) {
+      setSavedSlots(nextSlots);
     }
     if (career && career.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
       const upgraded = recalibrateCareerSaveOvrs(
@@ -252,10 +318,19 @@ export function DtCareerGame({
         awardsContext
       );
       setCareer(upgraded);
-      setSavedCareer(upgraded);
-      persistCareer(upgraded);
+      setSavedSlots((prev) => ({ ...prev, [activeSlot]: upgraded }));
+      persistCareerSlot(activeSlot, upgraded);
     }
-  }, [valuationLoaded, savedCareer, career, state.teams, effectivePlayers, state.matches, awardsContext]);
+  }, [
+    valuationLoaded,
+    savedSlots,
+    career,
+    activeSlot,
+    state.teams,
+    effectivePlayers,
+    state.matches,
+    awardsContext,
+  ]);
 
   // Weekly global leaderboard state
   const weekKey = useMemo(() => getIsoWeekKey(new Date()), []);
@@ -293,25 +368,40 @@ export function DtCareerGame({
     window.scrollTo({ top: 0, left: 0 });
   }, [screen, career?.phase, career?.activeTab]);
 
+  const slotSummaries = useMemo<Record<DtSaveSlotIndex, DtSaveSlotSummary | null>>(
+    () => ({
+      1: buildSlotSummary(1, savedSlots[1]),
+      2: buildSlotSummary(2, savedSlots[2]),
+      3: buildSlotSummary(3, savedSlots[3]),
+    }),
+    [savedSlots]
+  );
+
   const updateCareer = (updater: (prev: DtCareerState) => DtCareerState) => {
     setCareer((prev) => {
       if (!prev) return prev;
       const next = updater(prev);
-      persistCareer(next);
-      setSavedCareer(next);
+      persistCareerSlot(activeSlot, next);
+      setSavedSlots((slots) => ({ ...slots, [activeSlot]: next }));
       return next;
     });
   };
 
-  const handleResumeSaved = () => {
-    if (!savedCareer) return;
-    setCareer(savedCareer);
+  const handleResumeSlot = (slot: DtSaveSlotIndex) => {
+    const target = savedSlots[slot];
+    if (!target) return;
+    setActiveSlot(slot);
+    setCareer(target);
     setScreen('active');
   };
 
-  const handleDeleteSaved = () => {
-    persistCareer(null);
-    setSavedCareer(null);
+  const handleDeleteSlot = (slot: DtSaveSlotIndex) => {
+    persistCareerSlot(slot, null);
+    setSavedSlots((prev) => ({ ...prev, [slot]: null }));
+    if (activeSlot === slot && career) {
+      setCareer(null);
+      setScreen('setup');
+    }
   };
 
   const handleContinueToTeamSelect = (draft: {
@@ -346,8 +436,8 @@ export function DtCareerGame({
       customExpectations: payload.customExpectations,
     });
     setCareer(newCareer);
-    persistCareer(newCareer);
-    setSavedCareer(newCareer);
+    persistCareerSlot(activeSlot, newCareer);
+    setSavedSlots((prev) => ({ ...prev, [activeSlot]: newCareer }));
     setScreen('active');
   };
 
@@ -454,30 +544,18 @@ export function DtCareerGame({
       );
     }
 
-    const savedClub = savedCareer
-      ? savedCareer.clubs.find((c) => c.id === savedCareer.userClubId)
-      : null;
-
     return (
       <DtSetupView
         initialName={currentUser?.displayName || ''}
         initialCareer={currentUser?.carrera || ''}
-        hasSavedCareer={Boolean(savedCareer && savedClub)}
-        savedCareerSummary={
-          savedCareer && savedClub
-            ? {
-                managerName: savedCareer.manager.name,
-                clubName: savedClub.nombre,
-                seasonYear: savedCareer.seasonYear,
-                dateLabel: formatCareerDateSpanish(savedCareer.currentDateISO),
-              }
-            : null
-        }
+        selectedNewSlot={activeSlot}
+        onSelectNewSlot={setActiveSlot}
+        slotSummaries={slotSummaries}
         leaderboard={leaderboard}
         leaderboardLoading={leaderboardLoading}
         weekKey={weekKey}
-        onResumeSaved={handleResumeSaved}
-        onDeleteSaved={handleDeleteSaved}
+        onResumeSlot={handleResumeSlot}
+        onDeleteSlot={handleDeleteSlot}
         onContinueToTeamSelect={handleContinueToTeamSelect}
         onBackToHub={onBackToHub}
       />
@@ -538,8 +616,8 @@ export function DtCareerGame({
         onQuickSimFarewellMatch={handleQuickSimUserMatch}
         onSaveCareerToLeaderboard={handleSaveToLeaderboard}
         onStartNewCareer={() => {
-          persistCareer(null);
-          setSavedCareer(null);
+          persistCareerSlot(activeSlot, null);
+          setSavedSlots((prev) => ({ ...prev, [activeSlot]: null }));
           setCareer(null);
           setScreen('setup');
         }}
@@ -786,6 +864,20 @@ export function DtCareerGame({
                 ),
               }))
             }
+            onLoanPlayer={(playerId) => {
+              let out: { message: string; error?: string } = { message: '' };
+              updateCareer((prev) => {
+                const res = loanPlayerToLowerDivision(prev, playerId);
+                out = {
+                  message: res.destinationClubName
+                    ? `Préstamo confirmado hacia ${res.destinationClubName} por 1 temporada.`
+                    : '',
+                  error: res.error,
+                };
+                return res.state;
+              });
+              return out;
+            }}
             onSignMechon={(candidateId) => {
               let out: { error?: string } = {};
               updateCareer((prev) => {
@@ -828,6 +920,7 @@ export function DtCareerGame({
                   signingBonus: payload.signingBonus,
                   releaseClause: payload.releaseClause,
                   sellOnPct: payload.sellOnPct,
+                  swapPlayerId: payload.swapPlayerId,
                 });
                 out = { error: res.error, immediate: res.immediate };
                 return res.state;
@@ -893,6 +986,20 @@ export function DtCareerGame({
               updateCareer((prev) => prepareFarewellMatch(prev))
             }
             onOpenTotyGala={(yr) => setManualGalaYear(yr ?? career.seasonYear)}
+            onSelectSponsor={(sponsorId) => {
+              let out: { message: string; error?: string } = { message: '' };
+              updateCareer((prev) => {
+                const res = selectSeasonSponsor(prev, sponsorId);
+                out = {
+                  message: res.error
+                    ? ''
+                    : `¡Convenio firmado con ${res.state.activeSponsor?.name ?? 'auspiciador'}!`,
+                  error: res.error,
+                };
+                return res.state;
+              });
+              return out;
+            }}
             onRunFundraiser={(type) => {
               let out: { amountRaised: number; message: string; error?: string } = {
                 amountRaised: 0,
@@ -925,6 +1032,8 @@ export function DtCareerGame({
         {career.activeTab === 'ajustes' && (
           <DtSettingsTab
             state={career}
+            activeSlot={activeSlot}
+            slotSummaries={slotSummaries}
             onUpdateSettings={(nextSettings: DtSettings) =>
               updateCareer((prev) => ({
                 ...prev,
@@ -944,9 +1053,15 @@ export function DtCareerGame({
                 ),
               }))
             }
+            onSwitchSlot={(slot) => handleResumeSlot(slot)}
+            onCreateInSlot={(slot) => {
+              setActiveSlot(slot);
+              setCareer(null);
+              setScreen('setup');
+            }}
             onResetCareer={() => {
-              persistCareer(null);
-              setSavedCareer(null);
+              persistCareerSlot(activeSlot, null);
+              setSavedSlots((prev) => ({ ...prev, [activeSlot]: null }));
               setCareer(null);
               setScreen('setup');
             }}

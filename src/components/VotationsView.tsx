@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Crown,
   Loader2,
   Lock,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
@@ -593,6 +596,13 @@ export function VotationsView({
   >({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [shareVoteCard, setShareVoteCard] = useState<{
+    category: string;
+    highlight: string;
+    detail: string;
+    shareText: string;
+  } | null>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [totyNowMs, setTotyNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -936,9 +946,17 @@ export function VotationsView({
     setFeedbackMsg(null);
     try {
       await onVoteChampionshipMvp(selectedDiscipline, player);
+      const teamName = teamMap.get(player.teamId)?.nombre ?? player.teamId;
       setFeedbackMsg(
         `Voto al MVP registrado por ${player.nombre} ${player.apellidoPaterno}.`
       );
+      setCopiedShare(false);
+      setShareVoteCard({
+        category: `MVP del Campeonato · ${discMeta.nombreCorto}`,
+        highlight: `${player.nombre} ${player.apellidoPaterno}`,
+        detail: `${teamName} · Temporada ${state.temporada}`,
+        shareText: `Ya voté en Intercarreras UFRO ${state.temporada}: mi MVP en ${discMeta.nombreCorto} es ${player.nombre} ${player.apellidoPaterno} (${teamName}).`,
+      });
     } finally {
       setSavingKey(null);
     }
@@ -959,9 +977,17 @@ export function VotationsView({
         activePositionStanding.position.label,
         player
       );
+      const teamName = teamMap.get(player.teamId)?.nombre ?? player.teamId;
       setFeedbackMsg(
         `Voto registrado en ${activePositionStanding.position.awardTitle}: ${player.nombre} ${player.apellidoPaterno}.`
       );
+      setCopiedShare(false);
+      setShareVoteCard({
+        category: `${activePositionStanding.position.awardTitle} · ${discMeta.nombreCorto}`,
+        highlight: `${player.nombre} ${player.apellidoPaterno}`,
+        detail: `${teamName} · Temporada ${state.temporada}`,
+        shareText: `Ya voté en Intercarreras UFRO ${state.temporada}: mi elegido para ${activePositionStanding.position.awardTitle} (${discMeta.nombreCorto}) es ${player.nombre} ${player.apellidoPaterno} (${teamName}).`,
+      });
     } finally {
       setSavingKey(null);
     }
@@ -1070,6 +1096,13 @@ export function VotationsView({
         setFeedbackMsg(
           `Tu ${totyFormation.formationName} (${selectedEntries.length}/${totyFormation.slots.length}) fue guardado.`
         );
+        setCopiedShare(false);
+        setShareVoteCard({
+          category: `Equipo del Año TOTY · ${discMeta.nombreCorto}`,
+          highlight: `${totyFormation.formationName} (${selectedEntries.length}/${totyFormation.slots.length})`,
+          detail: `Papeleta oficial guardada · Temporada ${state.temporada}`,
+          shareText: `Ya armé mi ${totyFormation.formationName} para los TOTY de Intercarreras UFRO ${state.temporada} en ${discMeta.nombreCorto}. ¡Vota por tu equipo ideal!`,
+        });
       }
     } catch {
       setFeedbackMsg('No se pudo guardar tu papeleta TOTY. Inténtalo nuevamente.');
@@ -1252,16 +1285,96 @@ export function VotationsView({
                   Ingresar
                 </button>
               </div>
-            ) : (
-              <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-4 py-3 flex items-center gap-3 text-xs">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <div>
-                  <p className="font-medium text-white">{currentUser.displayName}</p>
-                  <p className="text-zinc-500">Habilitado para votar</p>
+            ) : (() => {
+              const completedBySection: Record<VotingSectionKey, boolean> = {
+                toty: state.totyBallots.some((b) => b.voterUid === currentUser.uid),
+                potm: state.mvpVotes.some((v) => v.voterUid === currentUser.uid),
+                mvp: state.championshipMvpVotes.some((v) => v.voterUid === currentUser.uid),
+                posiciones: state.positionAwardVotes.some((v) => v.voterUid === currentUser.uid),
+              };
+              const enabledKeys = visibleTabs.map((t) => t.id);
+              const doneCount = enabledKeys.filter((k) => completedBySection[k]).length;
+              const pct = enabledKeys.length > 0 ? Math.round((doneCount / enabledKeys.length) * 100) : 0;
+              return (
+                <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] px-4 py-3 space-y-2 min-w-[240px]">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="inline-flex items-center gap-2 font-medium text-white">
+                      <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="truncate max-w-[140px]">{currentUser.displayName}</span>
+                    </span>
+                    <span className="text-[11px] font-mono text-[#a5b0ff] tabular-nums shrink-0">
+                      {doneCount}/{enabledKeys.length} votaciones
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#707ef9] to-emerald-400 transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    {doneCount >= enabledKeys.length && enabledKeys.length > 0
+                      ? '¡Completaste todas las categorías activas!'
+                      : `Completaste ${doneCount} de ${enabledKeys.length} votaciones activas`}
+                  </p>
+                </div>
+              );
+            })()}
+          </div>
+
+          {shareVoteCard && (
+            <div
+              role="status"
+              className="rounded-2xl border border-[#707ef9]/40 bg-gradient-to-r from-[#707ef9]/15 via-[#101222] to-[#0c0c10] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#707ef9]/25 border border-[#707ef9]/45 flex items-center justify-center shrink-0">
+                  <Share2 className="w-4 h-4 text-[#c8ceff]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#a5b0ff]">
+                    Voto confirmado · {shareVoteCard.category}
+                  </p>
+                  <p className="text-base font-medium text-white truncate mt-0.5">
+                    {shareVoteCard.highlight}
+                  </p>
+                  <p className="text-xs text-zinc-400 truncate">{shareVoteCard.detail}</p>
                 </div>
               </div>
-            )}
-          </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(shareVoteCard.shareText);
+                      setCopiedShare(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {copiedShare ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar para redes</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShareVoteCard(null)}
+                  aria-label="Cerrar tarjeta de confirmación"
+                  className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {visibleTabs.length > 0 && (
             <>

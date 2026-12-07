@@ -1,11 +1,27 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Compass, Sparkles } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  BookmarkCheck,
+  Compass,
+  Crown,
+  Save,
+  Sparkles,
+  Target,
+} from 'lucide-react';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
+  type DtTacticalPreset,
   type DtTactics,
 } from '../../domain/dtCareer/types';
-import { getSportFormations } from '../../domain/dtCareer/clubValuation';
+import {
+  buildDefaultTacticalPresets,
+  getPlayerFormInfo,
+  getPositionAffinity,
+  getSportFormations,
+} from '../../domain/dtCareer/clubValuation';
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
 import {
   getCategoryDisplayLabel,
@@ -23,6 +39,7 @@ interface DtTacticsTabProps {
 
 export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [presetSavedNotice, setPresetSavedNotice] = useState<string | null>(null);
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   if (!userClub) return null;
@@ -173,8 +190,110 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
         ? '#1a2b44'
         : '#3d2817';
 
+  const presets: DtTacticalPreset[] =
+    userClub.tactics.presets && userClub.tactics.presets.length > 0
+      ? userClub.tactics.presets
+      : buildDefaultTacticalPresets(
+          meta.sportType,
+          userClub.tactics.formation,
+          userClub.tactics.specialTasks
+        );
+  const activePresetId = userClub.tactics.activePresetId ?? presets[0]?.id ?? 'preset-control';
+
+  const handleApplyPreset = (preset: DtTacticalPreset) => {
+    const nextTasks =
+      preset.specialTasks && preset.specialTasks.length > 0
+        ? reconcileSpecialTasks(userClub.tactics.starterIds, preset.formation, preset.specialTasks)
+        : reconcileSpecialTasks(
+            userClub.tactics.starterIds,
+            preset.formation,
+            userClub.tactics.specialTasks
+          );
+    onUpdateTactics({
+      ...userClub.tactics,
+      formation: preset.formation,
+      mentality: preset.mentality,
+      specialTasks: nextTasks,
+      presets,
+      activePresetId: preset.id,
+    });
+  };
+
+  const handleSaveToActivePreset = () => {
+    const updatedPresets = presets.map((pr) =>
+      pr.id === activePresetId
+        ? {
+            ...pr,
+            formation: userClub.tactics.formation,
+            mentality: userClub.tactics.mentality,
+            specialTasks: userClub.tactics.specialTasks,
+          }
+        : pr
+    );
+    const activeName =
+      updatedPresets.find((p) => p.id === activePresetId)?.name ?? 'Plan activo';
+    onUpdateTactics({
+      ...userClub.tactics,
+      presets: updatedPresets,
+      activePresetId,
+    });
+    setPresetSavedNotice(`Guardado en "${activeName}"`);
+    window.setTimeout(() => setPresetSavedNotice(null), 2200);
+  };
+
+  const activeCaptainId = userClub.tactics.captainId ?? starters[0]?.id ?? '';
+  const activePenaltyId =
+    userClub.tactics.penaltyTakerId ?? starters[starters.length - 1]?.id ?? '';
+  const activeFreeKickId =
+    userClub.tactics.freeKickTakerId ?? starters[Math.max(0, starters.length - 2)]?.id ?? '';
+  const activeCornerId =
+    userClub.tactics.cornerTakerId ?? starters[Math.min(starters.length - 1, 2)]?.id ?? '';
+
   return (
     <div className="space-y-5">
+      {/* Quick Tactical Plans (3 Presets) */}
+      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff] mr-1">
+            <BookmarkCheck className="w-3.5 h-3.5" />
+            <span>Planes Rápidos (1 clic en vivo)</span>
+          </span>
+          {presets.map((pr) => {
+            const isActive = pr.id === activePresetId;
+            return (
+              <button
+                key={pr.id}
+                type="button"
+                onClick={() => handleApplyPreset(pr)}
+                className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {pr.name}{' '}
+                <span className="text-[10px] font-mono opacity-75">
+                  ({pr.formation} · {pr.mentality.slice(0, 3)})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          {presetSavedNotice && (
+            <span className="text-[11px] text-emerald-400 font-medium">{presetSavedNotice}</span>
+          )}
+          <button
+            type="button"
+            onClick={handleSaveToActivePreset}
+            className="min-h-[36px] px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>Guardar en Plan activo</span>
+          </button>
+        </div>
+      </div>
+
       {/* Controls Bar */}
       <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -229,14 +348,26 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
           </div>
         </div>
 
-        <p className="text-xs text-zinc-400 flex items-center gap-2">
-          <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
-          <span>
-            {selectedId
-              ? 'Toca otro jugador para intercambiar o ajusta su rol táctico a la derecha'
-              : 'Toca un titular en cancha para permutar o definir su instrucción táctica'}
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" /> Natural
           </span>
-        </p>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-amber-400" /> Adaptable
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-rose-500" /> Fuera de puesto
+          </span>
+          <span className="hidden sm:inline text-zinc-600">|</span>
+          <span className="flex items-center gap-1.5">
+            <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>
+              {selectedId
+                ? 'Toca otro jugador para permutar'
+                : 'Toca un titular para permutar o ajustar rol'}
+            </span>
+          </span>
+        </div>
       </div>
 
       {/* Pitch + Bench + Custom Instructions Grid */}
@@ -287,50 +418,192 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
 
             {/* Starter Tokens */}
             {starters.map((p, idx) => {
-              const coord = pitchCoords[idx] ?? { x: 50, y: 50, label: p.position };
+              const coord = pitchCoords[idx] ?? {
+                x: 50,
+                y: 50,
+                label: p.position,
+                roleGroup: 'MID' as const,
+              };
               const isSelected = selectedId === p.id;
               const inst = getInstructionFor(p.id, p.position, idx);
+              const affinity = getPositionAffinity(
+                meta.sportType,
+                p.position,
+                coord.roleGroup,
+                idx
+              );
+              const form = getPlayerFormInfo(p);
+              const isCaptain = activeCaptainId === p.id;
+              const affinityDotClass =
+                affinity.level === 'NATURAL'
+                  ? 'bg-emerald-400 border-emerald-950'
+                  : affinity.level === 'ADAPTABLE'
+                    ? 'bg-amber-400 border-amber-950'
+                    : 'bg-rose-500 border-rose-950';
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => handleSelectOrSwap(p.id)}
                   style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
+                  title={`${p.name} (${p.position}) · Afinidad: ${affinity.label} · ${form.label}`}
                   className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-pointer"
                 >
-                  <div
-                    style={{
-                      backgroundColor: isSelected ? '#ffffff' : state.settings.primaryColor,
-                      color: isSelected ? '#050507' : '#ffffff',
-                    }}
-                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-md transition-transform ${
-                      isSelected
-                        ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
-                        : 'border-white/85 group-hover:scale-105'
-                    }`}
-                  >
-                    <span className="text-xs font-mono font-bold leading-none tabular-nums">
-                      {p.dorsal}
-                    </span>
-                    <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5 tabular-nums">
-                      {p.ovr}
-                    </span>
+                  <div className="relative">
+                    <div
+                      style={{
+                        backgroundColor: isSelected ? '#ffffff' : state.settings.primaryColor,
+                        color: isSelected ? '#050507' : '#ffffff',
+                      }}
+                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-md transition-transform ${
+                        isSelected
+                          ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
+                          : 'border-white/85 group-hover:scale-105'
+                      }`}
+                    >
+                      <span className="text-xs font-mono font-bold leading-none tabular-nums">
+                        {p.dorsal}
+                      </span>
+                      <span className="text-[9px] font-mono opacity-95 leading-none mt-0.5 tabular-nums flex items-center gap-0.5">
+                        {p.ovr}
+                        {form.state === 'EN_RACHA' && (
+                          <ArrowUp className="w-2.5 h-2.5 text-emerald-300" />
+                        )}
+                        {form.state === 'BAJO' && (
+                          <ArrowDown className="w-2.5 h-2.5 text-rose-300" />
+                        )}
+                      </span>
+                    </div>
+                    {/* Position Affinity Dot */}
+                    <span
+                      className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border-2 ${affinityDotClass}`}
+                      aria-label={`Afinidad ${affinity.label}`}
+                    />
+                    {/* Captain Armband */}
+                    {isCaptain && (
+                      <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-400 text-[#050507] text-[9px] font-mono font-bold flex items-center justify-center shadow">
+                        C
+                      </span>
+                    )}
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-black/80 text-[10px] font-semibold text-white max-w-[108px] truncate">
+                  <span className="px-2 py-0.5 rounded bg-black/80 text-[10px] font-semibold text-white max-w-[114px] truncate">
                     {p.name.split(' ')[0]} · {coord.label ?? p.position}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[9px] font-bold text-[#dbe0ff] max-w-[108px] truncate">
+                  <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[9px] font-bold text-[#dbe0ff] max-w-[114px] truncate">
                     {inst.shortLabel}
                   </span>
                 </button>
               );
             })}
           </div>
+
+          {/* Captain & Set-Piece Takers Card */}
+          <div className="mt-4 rounded-xl bg-[#111117] border border-white/[0.08] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-white">
+                <Crown className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {meta.sportType === 'futbol7'
+                    ? 'Capitanía y Balón Parado'
+                    : 'Capitanía y Ejecutor Decisivo'}
+                </span>
+              </div>
+              <span className="text-[10px] text-zinc-500">
+                El capitán aporta +moral y liderazgo en cancha
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                  Capitán del equipo
+                </label>
+                <select
+                  value={activeCaptainId}
+                  onChange={(e) =>
+                    onUpdateTactics({ ...userClub.tactics, captainId: e.target.value })
+                  }
+                  className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
+                >
+                  {squad.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[#09090d]">
+                      #{p.dorsal} {p.name} ({p.position} · {p.ovr})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                  {meta.sportType === 'futbol7' ? 'Pateador de Penales' : 'Lanzador de Tiros Libres / Clutch'}
+                </label>
+                <select
+                  value={activePenaltyId}
+                  onChange={(e) =>
+                    onUpdateTactics({ ...userClub.tactics, penaltyTakerId: e.target.value })
+                  }
+                  className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
+                >
+                  {squad.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[#09090d]">
+                      #{p.dorsal} {p.name} ({p.position} · {p.ovr})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {meta.sportType === 'futbol7' && (
+                <>
+                  <div>
+                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                      Ejecutor de Tiros Libres
+                    </label>
+                    <select
+                      value={activeFreeKickId}
+                      onChange={(e) =>
+                        onUpdateTactics({ ...userClub.tactics, freeKickTakerId: e.target.value })
+                      }
+                      className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
+                    >
+                      {squad.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-[#09090d]">
+                          #{p.dorsal} {p.name} ({p.position} · {p.ovr})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                      Ejecutor de Córners
+                    </label>
+                    <select
+                      value={activeCornerId}
+                      onChange={(e) =>
+                        onUpdateTactics({ ...userClub.tactics, cornerTakerId: e.target.value })
+                      }
+                      className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
+                    >
+                      {squad.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-[#09090d]">
+                          #{p.dorsal} {p.name} ({p.position} · {p.ovr})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* RIGHT: Selected Starter Instruction Detail + Bench + All Starter Instructions */}
         <div className="lg:col-span-5 space-y-4">
-          {selectedStarter && selectedCurrentInst && (
+          {selectedStarter && selectedCurrentInst && (() => {
+            const selAffinity = getPositionAffinity(
+              meta.sportType,
+              selectedStarter.position,
+              selectedSlot?.roleGroup,
+              selectedStarterIdx
+            );
+            const selForm = getPlayerFormInfo(selectedStarter);
+            return (
             <div className="rounded-2xl bg-[#111321] border border-[#707ef9]/45 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -351,6 +624,33 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 >
                   Listo
                 </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                    selAffinity.level === 'NATURAL'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : selAffinity.level === 'ADAPTABLE'
+                        ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                        : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                  }`}
+                >
+                  <Target className="w-3 h-3" />
+                  <span>
+                    {selAffinity.label} ({Math.round(selAffinity.multiplier * 100)}%)
+                  </span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                    selForm.state === 'EN_RACHA'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : selForm.state === 'BAJO'
+                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                        : 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
+                  }`}
+                >
+                  {selForm.label}
+                </span>
               </div>
 
               {selectedCategory && (
@@ -387,7 +687,8 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 })}
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* Bench */}
           <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">

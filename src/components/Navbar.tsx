@@ -1,7 +1,7 @@
-import { useMemo, useState, type MouseEvent } from 'react';
-import { Bell, LogIn, Menu, Shield, User, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { Bell, Calendar, LogIn, Menu, Search, Shield, Sparkles, User, Users, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { LOGO_LIGHT_SVG } from '../data/ufroSeed';
+import { DISCIPLINE_MAP, LOGO_LIGHT_SVG } from '../data/ufroSeed';
 import {
   getSectionPath,
   HEADER_NAV_ITEMS,
@@ -15,10 +15,12 @@ import {
   getOfficialPanelButtonLabel,
   ROLE_META,
 } from '../domain/rbacEngine';
+import { isTotyRevealPublic } from '../domain/totyRevealEngine';
 import { getDelegateTransferActionRole } from '../domain/transfersEngine';
-import type { AppUserProfile, Match, TournamentState } from '../types/tournament';
+import type { AppUserProfile, Match, Player, TournamentState } from '../types/tournament';
 import { EDITORIAL_EASE } from './MotionPrimitives';
 import { PWAInstallButton } from './PWAInstallButton';
+import { TeamCrest } from './TeamCrest';
 
 export type { NavSection };
 
@@ -29,6 +31,8 @@ interface NavbarProps {
   onNavigate: (section: NavSection) => void;
   onOpenAuth: () => void;
   onOpenMatchModal: (match: Match) => void;
+  onInspectTeam?: (teamId: string) => void;
+  onInspectPlayer?: (player: Player) => void;
 }
 
 export function Navbar({
@@ -38,13 +42,44 @@ export function Navbar({
   onNavigate,
   onOpenAuth,
   onOpenMatchModal,
+  onInspectTeam,
+  onInspectPlayer,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && searchOpen) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    } else {
+      setSearchQuery('');
+    }
+  }, [searchOpen]);
 
   const notifications = useMemo(
     () => buildFavoriteNotifications(currentUser, state.matches, state.teams, state.mvpVotes),
     [currentUser, state.matches, state.teams, state.mvpVotes]
+  );
+
+  const teamMap = useMemo(
+    () => new Map(state.teams.map((t) => [t.id, t])),
+    [state.teams]
   );
 
   const matchMap = useMemo(
@@ -52,10 +87,43 @@ export function Navbar({
     [state.matches]
   );
 
+  const globalSearchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length < 2) {
+      return { teams: [], players: [], matches: [] };
+    }
+    const teams = state.teams
+      .filter(
+        (t) =>
+          t.nombre.toLowerCase().includes(q) ||
+          t.sigla.toLowerCase().includes(q) ||
+          t.carrera.toLowerCase().includes(q) ||
+          DISCIPLINE_MAP[t.disciplineId].nombreCorto.toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+    const players = state.players
+      .filter((p) => {
+        const tm = teamMap.get(p.teamId);
+        const full = `${p.nombre} ${p.apellidoPaterno} ${p.apellidoMaterno} ${p.carrera} ${tm?.nombre ?? ''}`.toLowerCase();
+        return full.includes(q);
+      })
+      .slice(0, 6);
+    const matches = state.matches
+      .filter((m) => {
+        const h = teamMap.get(m.homeTeamId)?.nombre ?? '';
+        const a = teamMap.get(m.awayTeamId)?.nombre ?? '';
+        const d = DISCIPLINE_MAP[m.disciplineId]?.nombreCorto ?? '';
+        return `${h} ${a} ${d} ${m.cancha} ${m.fecha}`.toLowerCase().includes(q);
+      })
+      .slice(0, 5);
+    return { teams, players, matches };
+  }, [searchQuery, state.teams, state.players, state.matches, teamMap]);
+
   const handleSelect = (section: NavSection) => {
     onNavigate(section);
     setMobileOpen(false);
     setNotifOpen(false);
+    setSearchOpen(false);
   };
 
   const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>, section: NavSection) => {
@@ -67,6 +135,7 @@ export function Navbar({
   const hasOfficialAccess = canAccessAdminPanel(currentUser);
   const officialPanelLabel = getOfficialPanelButtonLabel(currentUser);
   const isDelegadoUser = canAccessDelegateTransfers(currentUser);
+  const totyIsPublic = isTotyRevealPublic(state.totyRevealConfig);
   const hasOpenRegistrations = useMemo(
     () => Object.values(state.configs).some((cfg) => cfg.inscripcionesAbiertas),
     [state.configs]
@@ -74,8 +143,16 @@ export function Navbar({
 
   const visibleNavItems = useMemo(() => {
     const baseItems = hasOpenRegistrations
-      ? HEADER_NAV_ITEMS
+      ? [...HEADER_NAV_ITEMS]
       : HEADER_NAV_ITEMS.filter((item) => item.id !== 'inscripciones');
+
+    if (totyIsPublic && !baseItems.some((item) => item.id === 'toty')) {
+      baseItems.splice(1, 0, {
+        id: 'toty' as NavSection,
+        label: 'TOTY',
+        href: getSectionPath('toty'),
+      });
+    }
 
     return isDelegadoUser
       ? [
@@ -87,7 +164,7 @@ export function Navbar({
           },
         ]
       : baseItems;
-  }, [hasOpenRegistrations, isDelegadoUser]);
+  }, [hasOpenRegistrations, isDelegadoUser, totyIsPublic]);
 
   const pendingDelegateTransferCount = useMemo(() => {
     if (!isDelegadoUser) return 0;
@@ -157,8 +234,20 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Right Controls: Install PWA + Notifications + Account / Login + Panel */}
+        {/* Right Controls: Global Search + Install PWA + Notifications + Account / Login + Panel */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Buscar equipos, jugadores y partidos (Ctrl+K)"
+            className="inline-flex items-center gap-2 h-11 md:h-9 px-3 md:px-3 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="hidden xl:inline text-xs text-zinc-400">Buscar</span>
+            <kbd className="hidden xl:inline-block px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono text-zinc-400">
+              ⌘K
+            </kbd>
+          </button>
           <PWAInstallButton variant="navbar" />
           {currentUser && (
             <div className="relative">
@@ -385,6 +474,208 @@ export function Navbar({
               </div>
             </div>
           </motion.nav>
+        )}
+      </AnimatePresence>
+
+      {/* Global Search Modal */}
+      <AnimatePresence>
+        {searchOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Buscador global del campeonato"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSearchOpen(false);
+            }}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-start justify-center p-4 sm:pt-20"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: -12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+              className="w-full max-w-2xl rounded-3xl bg-[#0d0d13] border border-white/[0.12] shadow-2xl shadow-black/90 overflow-hidden"
+            >
+              <div className="flex items-center gap-3 px-5 py-4 border-b border-white/[0.08]">
+                <Search className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar equipos, jugadores, partidos o disciplinas..."
+                  className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Cerrar buscador global"
+                  className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="max-h-[65vh] overflow-y-auto p-4 space-y-5">
+                {searchQuery.trim().length < 2 ? (
+                  <div className="py-6 text-center space-y-3">
+                    <p className="text-xs text-zinc-400">
+                      Escribe al menos 2 caracteres para buscar en todo Intercarreras UFRO.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelect('equipos')}
+                        className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Explorar clubes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelect('jugadores')}
+                        className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Padrón de jugadores
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelect('posiciones')}
+                        className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Tablas y Playoffs
+                      </button>
+                      {totyIsPublic && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelect('toty')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#707ef9]/20 border border-[#707ef9]/40 text-xs text-[#c8ceff] cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Revelación TOTY</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : globalSearchResults.teams.length === 0 &&
+                  globalSearchResults.players.length === 0 &&
+                  globalSearchResults.matches.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-zinc-500">
+                    Sin resultados para &ldquo;{searchQuery}&rdquo;.
+                  </p>
+                ) : (
+                  <>
+                    {globalSearchResults.teams.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="px-2 text-[11px] font-mono uppercase tracking-[0.14em] text-zinc-500 flex items-center gap-1.5">
+                          <Users className="w-3 h-3 text-[#a5b0ff]" />
+                          <span>Equipos ({globalSearchResults.teams.length})</span>
+                        </p>
+                        {globalSearchResults.teams.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              if (onInspectTeam) onInspectTeam(t.id);
+                              else onNavigate('equipos');
+                            }}
+                            className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.05] flex items-center justify-between gap-3 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <TeamCrest
+                                escudo={t.escudo}
+                                sigla={t.sigla}
+                                nombre={t.nombre}
+                                size="xs"
+                                surface="dark"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-white truncate">{t.nombre}</p>
+                                <p className="text-xs text-zinc-500 truncate">
+                                  {DISCIPLINE_MAP[t.disciplineId].nombreCorto} · {t.carrera}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-[#a5b0ff] shrink-0">Ver club →</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {globalSearchResults.players.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="px-2 text-[11px] font-mono uppercase tracking-[0.14em] text-zinc-500 flex items-center gap-1.5">
+                          <User className="w-3 h-3 text-[#a5b0ff]" />
+                          <span>Jugadores ({globalSearchResults.players.length})</span>
+                        </p>
+                        {globalSearchResults.players.map((p) => {
+                          const tm = teamMap.get(p.teamId);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                if (onInspectPlayer) onInspectPlayer(p);
+                                else onNavigate('jugadores');
+                              }}
+                              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.05] flex items-center justify-between gap-3 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-white truncate">
+                                  {p.nombre} {p.apellidoPaterno}
+                                </p>
+                                <p className="text-xs text-zinc-500 truncate">
+                                  {tm?.nombre ?? p.teamId} · {p.posicion} ·{' '}
+                                  {DISCIPLINE_MAP[p.disciplineId].nombreCorto}
+                                </p>
+                              </div>
+                              <span className="text-[11px] text-[#a5b0ff] shrink-0">Perfil →</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {globalSearchResults.matches.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="px-2 text-[11px] font-mono uppercase tracking-[0.14em] text-zinc-500 flex items-center gap-1.5">
+                          <Calendar className="w-3 h-3 text-[#a5b0ff]" />
+                          <span>Partidos ({globalSearchResults.matches.length})</span>
+                        </p>
+                        {globalSearchResults.matches.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              onOpenMatchModal(m);
+                            }}
+                            className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.05] flex items-center justify-between gap-3 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-white truncate">
+                                {teamMap.get(m.homeTeamId)?.nombre ?? m.homeTeamId} vs{' '}
+                                {teamMap.get(m.awayTeamId)?.nombre ?? m.awayTeamId}
+                              </p>
+                              <p className="text-xs text-zinc-500 truncate tabular-nums">
+                                {DISCIPLINE_MAP[m.disciplineId].nombreCorto} · {m.fecha} · {m.hora}
+                              </p>
+                            </div>
+                            <span className="text-[11px] text-[#a5b0ff] shrink-0">Ficha →</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </header>

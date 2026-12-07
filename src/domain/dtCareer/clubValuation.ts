@@ -19,14 +19,19 @@ import {
   type DtDisciplineGroup,
   type DtKitPattern,
   type DtPlayer,
+  type DtPlayerAttributes,
   type DtPlayerRole,
+  type DtSpecialTask,
+  type DtTacticalPreset,
   type ExpectationLevel,
 } from './types';
 import {
   getDefaultInstructionForPosition,
   getFormationSlots,
+  getInstructionCategoryForPosition,
   isGoalkeeperPositionText,
   resolvePlayerInstruction,
+  type SlotRoleGroup,
 } from './tacticsCatalog';
 
 export interface DtValuationAwardsSummary {
@@ -49,7 +54,239 @@ export interface DtValuationAwardsContext {
   awardsSummary?: DtValuationAwardsSummary;
 }
 
-export const CURRENT_OVR_CALIBRATION_VERSION = 3;
+export const CURRENT_OVR_CALIBRATION_VERSION = 4;
+
+function clampAttr(v: number): number {
+  return Math.max(38, Math.min(96, Math.round(v)));
+}
+
+export function generatePlayerAttributes(
+  sportType: SportType,
+  position: string,
+  ovr: number,
+  seed: number
+): DtPlayerAttributes {
+  const j = (offset: number) => (((seed + offset * 37) % 7) - 3); // -3..+3
+  const cat = getInstructionCategoryForPosition(sportType, position);
+
+  if (sportType === 'futbol7') {
+    if (cat === 'PORTERO') {
+      return {
+        pace: clampAttr(ovr - 8 + j(1)),
+        shooting: clampAttr(ovr - 22 + j(2)),
+        passing: clampAttr(ovr - 3 + j(3)),
+        dribbling: clampAttr(ovr - 14 + j(4)),
+        defending: clampAttr(ovr + 5 + j(5)),
+        physical: clampAttr(ovr + 2 + j(6)),
+      };
+    }
+    if (cat === 'DEFENSA') {
+      return {
+        pace: clampAttr(ovr - 1 + j(1)),
+        shooting: clampAttr(ovr - 11 + j(2)),
+        passing: clampAttr(ovr - 1 + j(3)),
+        dribbling: clampAttr(ovr - 5 + j(4)),
+        defending: clampAttr(ovr + 5 + j(5)),
+        physical: clampAttr(ovr + 4 + j(6)),
+      };
+    }
+    if (cat === 'MEDIOCAMPO') {
+      return {
+        pace: clampAttr(ovr + 1 + j(1)),
+        shooting: clampAttr(ovr - 1 + j(2)),
+        passing: clampAttr(ovr + 5 + j(3)),
+        dribbling: clampAttr(ovr + 4 + j(4)),
+        defending: clampAttr(ovr - 2 + j(5)),
+        physical: clampAttr(ovr + 1 + j(6)),
+      };
+    }
+    // ATAQUE
+    return {
+      pace: clampAttr(ovr + 4 + j(1)),
+      shooting: clampAttr(ovr + 6 + j(2)),
+      passing: clampAttr(ovr - 2 + j(3)),
+      dribbling: clampAttr(ovr + 4 + j(4)),
+      defending: clampAttr(ovr - 16 + j(5)),
+      physical: clampAttr(ovr - 1 + j(6)),
+    };
+  }
+
+  if (sportType === 'basquetbol' || sportType === 'basquetbol3x3') {
+    if (cat === 'DEFENSA') {
+      return {
+        pace: clampAttr(ovr - 4 + j(1)),
+        shooting: clampAttr(ovr + 2 + j(2)),
+        passing: clampAttr(ovr - 3 + j(3)),
+        dribbling: clampAttr(ovr - 5 + j(4)),
+        defending: clampAttr(ovr + 5 + j(5)),
+        physical: clampAttr(ovr + 6 + j(6)),
+      };
+    }
+    if (cat === 'MEDIOCAMPO') {
+      return {
+        pace: clampAttr(ovr + 4 + j(1)),
+        shooting: clampAttr(ovr + 1 + j(2)),
+        passing: clampAttr(ovr + 6 + j(3)),
+        dribbling: clampAttr(ovr + 5 + j(4)),
+        defending: clampAttr(ovr - 2 + j(5)),
+        physical: clampAttr(ovr - 2 + j(6)),
+      };
+    }
+    return {
+      pace: clampAttr(ovr + 3 + j(1)),
+      shooting: clampAttr(ovr + 6 + j(2)),
+      passing: clampAttr(ovr + 1 + j(3)),
+      dribbling: clampAttr(ovr + 3 + j(4)),
+      defending: clampAttr(ovr - 1 + j(5)),
+      physical: clampAttr(ovr + 1 + j(6)),
+    };
+  }
+
+  // Voleibol
+  if (cat === 'PORTERO') {
+    return {
+      pace: clampAttr(ovr + 4 + j(1)),
+      shooting: clampAttr(ovr - 10 + j(2)),
+      passing: clampAttr(ovr + 5 + j(3)),
+      dribbling: clampAttr(ovr + 3 + j(4)),
+      defending: clampAttr(ovr + 6 + j(5)),
+      physical: clampAttr(ovr - 2 + j(6)),
+    };
+  }
+  if (cat === 'DEFENSA') {
+    return {
+      pace: clampAttr(ovr - 1 + j(1)),
+      shooting: clampAttr(ovr + 2 + j(2)),
+      passing: clampAttr(ovr - 2 + j(3)),
+      dribbling: clampAttr(ovr - 3 + j(4)),
+      defending: clampAttr(ovr + 6 + j(5)),
+      physical: clampAttr(ovr + 5 + j(6)),
+    };
+  }
+  if (cat === 'MEDIOCAMPO') {
+    return {
+      pace: clampAttr(ovr + 2 + j(1)),
+      shooting: clampAttr(ovr - 2 + j(2)),
+      passing: clampAttr(ovr + 7 + j(3)),
+      dribbling: clampAttr(ovr + 5 + j(4)),
+      defending: clampAttr(ovr - 1 + j(5)),
+      physical: clampAttr(ovr + j(6)),
+    };
+  }
+  return {
+    pace: clampAttr(ovr + 3 + j(1)),
+    shooting: clampAttr(ovr + 6 + j(2)),
+    passing: clampAttr(ovr - 1 + j(3)),
+    dribbling: clampAttr(ovr + 2 + j(4)),
+    defending: clampAttr(ovr + 1 + j(5)),
+    physical: clampAttr(ovr + 4 + j(6)),
+  };
+}
+
+export function ensurePlayerAttributes(
+  player: Pick<DtPlayer, 'id' | 'name' | 'position' | 'ovr' | 'attributes'>,
+  sportType: SportType = 'futbol7'
+): DtPlayerAttributes {
+  if (player.attributes) return player.attributes;
+  return generatePlayerAttributes(
+    sportType,
+    player.position,
+    player.ovr,
+    hashSeed(`${player.id}-${player.name}`)
+  );
+}
+
+export interface PositionAffinityInfo {
+  level: 'NATURAL' | 'ADAPTABLE' | 'OUT_OF_POSITION';
+  multiplier: number;
+  label: string;
+}
+
+export function getPositionAffinity(
+  sportType: SportType,
+  playerPosition: string,
+  slotRoleGroup?: SlotRoleGroup,
+  slotIndex: number = -1
+): PositionAffinityInfo {
+  const playerCat = getInstructionCategoryForPosition(sportType, playerPosition);
+  const slotCat = getInstructionCategoryForPosition(sportType, undefined, slotRoleGroup, slotIndex);
+  if (playerCat === slotCat) {
+    return { level: 'NATURAL', multiplier: 1.0, label: 'Natural' };
+  }
+  if (sportType === 'futbol7' && (playerCat === 'PORTERO' || slotCat === 'PORTERO')) {
+    return { level: 'OUT_OF_POSITION', multiplier: 0.68, label: 'Fuera de puesto' };
+  }
+  const order: Record<string, number> = {
+    PORTERO: 0,
+    DEFENSA: 1,
+    MEDIOCAMPO: 2,
+    ATAQUE: 3,
+  };
+  const dist = Math.abs((order[playerCat] ?? 2) - (order[slotCat] ?? 2));
+  if (dist === 1) {
+    return { level: 'ADAPTABLE', multiplier: 0.94, label: 'Adaptable' };
+  }
+  return { level: 'OUT_OF_POSITION', multiplier: 0.82, label: 'Fuera de puesto' };
+}
+
+export interface PlayerFormInfo {
+  state: 'EN_RACHA' | 'NORMAL' | 'BAJO';
+  ovrDelta: number;
+  label: string;
+  avgRating: number;
+}
+
+export function getPlayerFormInfo(
+  input?: number[] | Pick<DtPlayer, 'recentRatings'>
+): PlayerFormInfo {
+  const recentRatings = Array.isArray(input) ? input : input?.recentRatings;
+  const sample = (recentRatings ?? []).slice(-3);
+  if (sample.length < 2) {
+    return { state: 'NORMAL', ovrDelta: 0, label: 'Estable', avgRating: sample[0] ?? 6.7 };
+  }
+  const avg = sample.reduce((acc, r) => acc + r, 0) / sample.length;
+  const rounded = Math.round(avg * 10) / 10;
+  if (avg >= 7.5) {
+    return { state: 'EN_RACHA', ovrDelta: 2, label: 'En racha', avgRating: rounded };
+  }
+  if (avg <= 5.95) {
+    return { state: 'BAJO', ovrDelta: -2, label: 'Bajo nivel', avgRating: rounded };
+  }
+  return { state: 'NORMAL', ovrDelta: 0, label: 'Estable', avgRating: rounded };
+}
+
+export function buildDefaultTacticalPresets(
+  sportType: SportType,
+  baseFormation: string,
+  baseTasks: DtSpecialTask[] = []
+): DtTacticalPreset[] {
+  const formations = getSportFormations(sportType);
+  const attackFormation = formations[formations.length - 1] ?? baseFormation;
+  const defenseFormation = formations[1] ?? baseFormation;
+  return [
+    {
+      id: 'preset-control',
+      name: 'Control',
+      formation: baseFormation,
+      mentality: 'Equilibrada',
+      specialTasks: baseTasks.map((t) => ({ ...t })),
+    },
+    {
+      id: 'preset-ataque',
+      name: 'Ofensiva total',
+      formation: attackFormation,
+      mentality: 'Ofensiva',
+      specialTasks: baseTasks.map((t) => ({ ...t })),
+    },
+    {
+      id: 'preset-cerrar',
+      name: 'Cerrar partido',
+      formation: defenseFormation,
+      mentality: 'Defensiva',
+      specialTasks: baseTasks.map((t) => ({ ...t })),
+    },
+  ];
+}
 
 export interface Team2026PerformanceProfile {
   played: number;
@@ -753,12 +990,44 @@ export function buildDefaultTactics(
     ),
   }));
 
+  const outfieldStarters = starters.filter(
+    (p, idx) => !(sportType === 'futbol7' && (idx === 0 || p.position === 'POR'))
+  );
+  const captain =
+    [...starters].sort((a, b) => (b.ovr + b.age * 1.4) - (a.ovr + a.age * 1.4))[0] ?? starters[0];
+  const penaltyTaker =
+    [...outfieldStarters].sort(
+      (a, b) =>
+        ensurePlayerAttributes(b, sportType).shooting -
+        ensurePlayerAttributes(a, sportType).shooting
+    )[0] ?? starters[0];
+  const freeKickTaker =
+    [...outfieldStarters].sort(
+      (a, b) =>
+        ensurePlayerAttributes(b, sportType).shooting +
+        ensurePlayerAttributes(b, sportType).passing -
+        (ensurePlayerAttributes(a, sportType).shooting +
+          ensurePlayerAttributes(a, sportType).passing)
+    )[0] ?? penaltyTaker;
+  const cornerTaker =
+    [...outfieldStarters].sort(
+      (a, b) =>
+        ensurePlayerAttributes(b, sportType).passing -
+        ensurePlayerAttributes(a, sportType).passing
+    )[0] ?? freeKickTaker;
+
   return {
     formation: defaultFormation,
     mentality: 'Equilibrada',
     starterIds: starters.map((s) => s.id),
     benchIds,
     specialTasks,
+    captainId: captain?.id,
+    penaltyTakerId: penaltyTaker?.id,
+    freeKickTakerId: freeKickTaker?.id,
+    cornerTakerId: cornerTaker?.id,
+    presets: buildDefaultTacticalPresets(sportType, defaultFormation, specialTasks),
+    activePresetId: 'preset-control',
   };
 }
 
@@ -843,6 +1112,9 @@ function createSyntheticPlayer(params: {
   const role: DtPlayerRole =
     params.ovr >= 75 ? 'Estrella' : params.ovr >= 66 ? 'Titular' : age <= 19 ? 'Promesa' : 'Rotación';
 
+  const sportType = DT_DISCIPLINE_GROUP_MAP[params.disciplineGroup].sportType;
+  const attributes = generatePlayerAttributes(sportType, params.position, params.ovr, params.seed);
+
   return {
     id: params.id,
     name: `${first} ${last1} ${last2}`,
@@ -855,6 +1127,8 @@ function createSyntheticPlayer(params: {
     facultad: params.facultad,
     ovr: params.ovr,
     potential,
+    attributes,
+    recentRatings: [],
     marketValue,
     salary,
     releaseClause: Math.round((marketValue * 1.45) / 5_000) * 5_000,
@@ -1282,6 +1556,8 @@ export function buildDisciplineUniverse(
         facultad: raw.facultad || team.facultad,
         ovr,
         potential,
+        attributes: generatePlayerAttributes(meta.sportType, pos, ovr, seed),
+        recentRatings: [],
         marketValue,
         salary,
         releaseClause: Math.round((marketValue * 1.45) / 5_000) * 5_000,
@@ -1581,14 +1857,26 @@ export function recalibrateCareerSaveOvrs(
   const freshPlayerById = new Map(fresh.players.map((p) => [p.id, p]));
   const freshClubById = new Map(fresh.clubs.map((c) => [c.id, c]));
 
+  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+
   const updatedPlayers = career.players.map((p) => {
     const ref = freshPlayerById.get(p.id);
-    if (!ref) return p;
+    if (!ref) {
+      return {
+        ...p,
+        attributes:
+          p.attributes ??
+          generatePlayerAttributes(meta.sportType, p.position, p.ovr, hashSeed(p.id + p.name)),
+        recentRatings: p.recentRatings ?? [],
+      };
+    }
     return {
       ...p,
       position: ref.position,
       ovr: ref.ovr,
       potential: Math.max(ref.ovr, ref.potential),
+      attributes: p.attributes ?? ref.attributes,
+      recentRatings: p.recentRatings ?? [],
       marketValue: ref.marketValue,
       salary: ref.salary,
       releaseClause: ref.releaseClause,
@@ -1597,7 +1885,6 @@ export function recalibrateCareerSaveOvrs(
     };
   });
 
-  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
   const playerById = new Map(updatedPlayers.map((p) => [p.id, p]));
   const updatedClubs = career.clubs.map((c) => {
     const refClub = freshClubById.get(c.id);
@@ -1631,6 +1918,26 @@ export function recalibrateCareerSaveOvrs(
       return { playerId: pid, instruction: resolved.id };
     });
 
+    const starterPlayers = c.tactics.starterIds
+      .map((pid) => playerById.get(pid))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+    const outfieldStarters = starterPlayers.filter(
+      (p, idx) => !(meta.sportType === 'futbol7' && (idx === 0 || p.position === 'POR'))
+    );
+    const defaultCap = starterPlayers[0]?.id;
+    const defaultPen =
+      [...outfieldStarters].sort(
+        (a, b) =>
+          ensurePlayerAttributes(b, meta.sportType).shooting -
+          ensurePlayerAttributes(a, meta.sportType).shooting
+      )[0]?.id ?? defaultCap;
+    const defaultPasser =
+      [...outfieldStarters].sort(
+        (a, b) =>
+          ensurePlayerAttributes(b, meta.sportType).passing -
+          ensurePlayerAttributes(a, meta.sportType).passing
+      )[0]?.id ?? defaultPen;
+
     return {
       ...c,
       strengthOvr: nextStrength,
@@ -1638,6 +1945,15 @@ export function recalibrateCareerSaveOvrs(
       tactics: {
         ...c.tactics,
         specialTasks: fixedTasks,
+        captainId: c.tactics.captainId ?? defaultCap,
+        penaltyTakerId: c.tactics.penaltyTakerId ?? defaultPen,
+        freeKickTakerId: c.tactics.freeKickTakerId ?? defaultPen,
+        cornerTakerId: c.tactics.cornerTakerId ?? defaultPasser,
+        presets:
+          c.tactics.presets && c.tactics.presets.length > 0
+            ? c.tactics.presets
+            : buildDefaultTacticalPresets(meta.sportType, c.tactics.formation, fixedTasks),
+        activePresetId: c.tactics.activePresetId ?? 'preset-control',
       },
     };
   });
@@ -1646,6 +1962,17 @@ export function recalibrateCareerSaveOvrs(
     ...career,
     clubs: updatedClubs,
     players: updatedPlayers,
+    careerRecords: career.careerRecords ?? {
+      totalWins: career.manager.totalWins ?? 0,
+      totalDraws: career.manager.totalDraws ?? 0,
+      totalLosses: career.manager.totalLosses ?? 0,
+      goalsFor: 0,
+      goalsAgainst: 0,
+      rivalWins: 0,
+      rivalDraws: 0,
+      rivalLosses: 0,
+      clubAllTimeScorers: {},
+    },
     ovrCalibrationVersion: CURRENT_OVR_CALIBRATION_VERSION,
   };
 }

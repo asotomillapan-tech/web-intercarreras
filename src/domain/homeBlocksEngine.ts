@@ -58,13 +58,14 @@ export interface HomeBlockMeta {
   hasSecondaryCta: boolean;
   hasMetricsToggle?: boolean;
   hasFeaturedCard?: boolean;
+  hasHeroBackground?: boolean;
 }
 
 export const HOME_BLOCK_META: Record<HomeBlockId, HomeBlockMeta> = {
   hero: {
     id: 'hero',
     adminLabel: 'Portada Hero',
-    adminDescription: 'Titular principal, botones destacados, tarjeta superior y franja de métricas.',
+    adminDescription: 'Titular principal, imagen de fondo, botones destacados, tarjeta superior y franja de métricas.',
     hasTitleAccent: true,
     hasTitleSuffix: true,
     hasPrimaryCta: true,
@@ -72,11 +73,12 @@ export const HOME_BLOCK_META: Record<HomeBlockId, HomeBlockMeta> = {
     hasSecondaryCta: true,
     hasMetricsToggle: true,
     hasFeaturedCard: true,
+    hasHeroBackground: true,
   },
   toty: {
     id: 'toty',
     adminLabel: 'Revelación TOTY',
-    adminDescription: 'Vitrina oficial del Equipo del Año con cartas y acceso a la revelación interactiva.',
+    adminDescription: 'Vitrina oficial del Equipo del Año. Si defines un título aquí, prevalece sobre el titular base de la pestaña TOTY.',
     hasTitleAccent: true,
     hasPrimaryCta: true,
     primaryCtaHasDestination: true,
@@ -294,6 +296,17 @@ function sanitizeBlockEntry(raw: unknown, id: HomeBlockId): HomeBlockConfig {
       typeof obj.showMetricsStrip === 'boolean'
         ? obj.showMetricsStrip
         : def.showMetricsStrip ?? true;
+  }
+  if (meta.hasHeroBackground && typeof obj.heroBackgroundUrl === 'string') {
+    const trimmed = obj.heroBackgroundUrl.trim();
+    if (
+      trimmed &&
+      (/^https?:\/\//i.test(trimmed) ||
+        trimmed.startsWith('/assets/') ||
+        trimmed.startsWith('data:image/'))
+    ) {
+      block.heroBackgroundUrl = trimmed.slice(0, 700_000);
+    }
   }
 
   return block;

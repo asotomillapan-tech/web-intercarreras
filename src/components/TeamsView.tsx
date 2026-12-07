@@ -1,27 +1,34 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Calendar, Layers, Search, Shield, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Calendar, Layers, Search, Shield, Star, Trophy, Users } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
 import { buildUnifiedClubs, type UnifiedClubProfile } from '../domain/identityCrossRefEngine';
 import { computeTeamHistoricalStats } from '../domain/tournamentEngine';
-import type { DisciplineId, Team, TournamentState } from '../types/tournament';
+import type { AppUserProfile, DisciplineId, Team, TournamentState } from '../types/tournament';
 import { SectionKicker } from './MotionPrimitives';
 import { TeamCrest } from './TeamCrest';
 
 interface TeamsViewProps {
   state: TournamentState;
+  currentUser?: AppUserProfile | null;
   selectedDiscipline: DisciplineId;
   onSelectDiscipline: (id: DisciplineId) => void;
   onOpenTeamProfile: (team: Team) => void;
+  onToggleFavoriteTeam?: (teamId: string) => void;
+  onOpenAuth?: () => void;
 }
 
 export function TeamsView({
   state,
+  currentUser,
   selectedDiscipline,
   onSelectDiscipline,
   onOpenTeamProfile,
+  onToggleFavoriteTeam,
+  onOpenAuth,
 }: TeamsViewProps) {
   const [showAllDisciplines, setShowAllDisciplines] = useState(true);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<'alpha' | 'squads' | 'performance'>('alpha');
   const [queryText, setQueryText] = useState('');
 
   const allUnifiedClubs = useMemo(
@@ -53,7 +60,7 @@ export function TeamsView({
 
   const filteredClubs = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    return scopedClubs.filter((club) => {
+    const matched = scopedClubs.filter((club) => {
       if (groupFilter !== 'ALL') {
         const matchesGroup = club.teams.some(
           (t) =>
@@ -77,7 +84,20 @@ export function TeamsView({
         )
       );
     });
-  }, [scopedClubs, groupFilter, queryText, showAllDisciplines, selectedDiscipline]);
+    return [...matched].sort((a, b) => {
+      if (sortBy === 'squads') {
+        if (b.teams.length !== a.teams.length) return b.teams.length - a.teams.length;
+        return b.uniquePlayerCount - a.uniquePlayerCount;
+      }
+      if (sortBy === 'performance') {
+        const aRate = a.totalMatchesPlayed > 0 ? a.totalWins / a.totalMatchesPlayed : -1;
+        const bRate = b.totalMatchesPlayed > 0 ? b.totalWins / b.totalMatchesPlayed : -1;
+        if (b.totalWins !== a.totalWins) return b.totalWins - a.totalWins;
+        if (bRate !== aRate) return bRate - aRate;
+      }
+      return a.displayName.localeCompare(b.displayName, 'es');
+    });
+  }, [scopedClubs, groupFilter, queryText, showAllDisciplines, selectedDiscipline, sortBy]);
 
   const rosterCountMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -191,7 +211,17 @@ export function TeamsView({
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'alpha' | 'squads' | 'performance')}
+              className="px-3.5 py-2 rounded-xl text-xs bg-[#111117] border border-white/[0.1] text-zinc-200 focus:border-[#707ef9] focus:outline-none"
+              aria-label="Ordenar clubes"
+            >
+              <option value="alpha">Orden: Alfabético (A–Z)</option>
+              <option value="squads">Orden: Más planteles</option>
+              <option value="performance">Orden: Mejor rendimiento</option>
+            </select>
             {availableGroups.length > 1 && (
               <select
                 value={groupFilter}
@@ -376,17 +406,51 @@ export function TeamsView({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenTeamProfile(targetSquad)}
-                    className="w-full px-6 py-3.5 border-t border-white/[0.07] bg-white/[0.02] flex items-center justify-between text-xs font-medium text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
+                  <div className="px-5 py-3.5 border-t border-white/[0.07] bg-white/[0.02] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenTeamProfile(targetSquad)}
+                      className="flex-1 inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                    >
                       <Users className="w-3.5 h-3.5 text-[#9aa5ff]" />
-                      {isMulti ? 'Ver club y ramas' : 'Ver ficha y plantel'}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                      <span>{isMulti ? 'Ver club y ramas' : 'Ver ficha y plantel'}</span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </button>
+                    {(() => {
+                      const isFav = Boolean(
+                        currentUser?.favoriteTeamIds.includes(targetSquad.id)
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (currentUser && onToggleFavoriteTeam) {
+                              onToggleFavoriteTeam(targetSquad.id);
+                            } else if (onOpenAuth) {
+                              onOpenAuth();
+                            }
+                          }}
+                          aria-label={
+                            isFav
+                              ? `Dejar de seguir a ${club.displayName}`
+                              : `Seguir a ${club.displayName}`
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
+                            isFav
+                              ? 'bg-[#707ef9]/20 border-[#707ef9]/50 text-[#c8ceff]'
+                              : 'bg-white/[0.04] border-white/[0.1] text-zinc-400 hover:text-white hover:border-white/25'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 ${
+                              isFav ? 'fill-[#707ef9] text-[#707ef9]' : ''
+                            }`}
+                          />
+                          <span>{isFav ? 'Siguiendo' : 'Seguir'}</span>
+                        </button>
+                      );
+                    })()}
+                  </div>
                 </article>
               );
             })}
