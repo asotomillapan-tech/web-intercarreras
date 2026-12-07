@@ -93,7 +93,12 @@ export function DtTransfersTab({
   );
 
   const pendingIds = useMemo(
-    () => new Set(state.pendingTransfers.filter((t) => !t.completed).map((t) => t.playerId)),
+    () =>
+      new Set(
+        state.pendingTransfers
+          .filter((t) => !t.completed)
+          .flatMap((t) => (t.swapPlayerId ? [t.playerId, t.swapPlayerId] : [t.playerId]))
+      ),
     [state.pendingTransfers]
   );
 
@@ -225,8 +230,10 @@ export function DtTransfersTab({
 
   const swapCandidates = useMemo(() => {
     if (!userClub || userSquad.length <= meta.startersCount) return [];
-    return [...userSquad].sort((a, b) => b.marketValue - a.marketValue);
-  }, [userClub, userSquad, meta.startersCount]);
+    return userSquad
+      .filter((p) => !pendingIds.has(p.id))
+      .sort((a, b) => b.marketValue - a.marketValue);
+  }, [userClub, userSquad, meta.startersCount, pendingIds]);
 
   const handleClubOffer = (feeToOffer: number) => {
     if (!targetPlayer || !userClub || negStatus !== 'active') return;
@@ -540,17 +547,37 @@ export function DtTransfersTab({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {state.pendingTransfers
               .filter((t) => !t.completed)
-              .map((tr) => (
-                <div
-                  key={tr.id}
-                  className="rounded-xl bg-[#111117] px-3.5 py-2.5 flex items-center justify-between text-xs"
-                >
-                  <span className="text-white font-medium">{tr.playerName}</span>
-                  <span className="font-mono text-zinc-400 tabular-nums">
-                    Llega {tr.joinsOnDateISO}
-                  </span>
-                </div>
-              ))}
+              .map((tr) => {
+                const isOutgoingSale = tr.fromClubId === state.userClubId;
+                return (
+                  <div
+                    key={tr.id}
+                    className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs border ${
+                      isOutgoingSale
+                        ? 'bg-amber-500/8 border-amber-400/25'
+                        : 'bg-[#111117] border-white/[0.06]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-white font-medium truncate block">
+                        {tr.playerName}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 truncate block">
+                        {isOutgoingSale
+                          ? `Venta acordada a ${tr.toClubName}`
+                          : `Fichaje desde ${tr.fromClubName}${tr.swapPlayerName ? ` (trueque: ${tr.swapPlayerName})` : ''}`}
+                      </span>
+                    </div>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                        isOutgoingSale ? 'text-amber-300' : 'text-[#c8ceff]'
+                      }`}
+                    >
+                      {isOutgoingSale ? 'Parte' : 'Llega'} {tr.joinsOnDateISO}
+                    </span>
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}

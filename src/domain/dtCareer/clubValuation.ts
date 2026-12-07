@@ -23,6 +23,7 @@ import {
   type DtPlayerRole,
   type DtSpecialTask,
   type DtTacticalPreset,
+  type DtTactics,
   type ExpectationLevel,
 } from './types';
 import {
@@ -286,6 +287,138 @@ export function buildDefaultTacticalPresets(
       specialTasks: baseTasks.map((t) => ({ ...t })),
     },
   ];
+}
+
+/**
+ * Ensures a club's starting lineup always has the full `startersCount` valid squad
+ * members (preserving existing starters at their current tactical slot indices) and
+ * automatically fills any vacated slots (e.g. after a transfer, swap, loan, or release)
+ * with the best positional replacement from the remaining squad.
+ */
+export function reconcileClubLineup(
+  tactics: DtTactics,
+  clubSquad: DtPlayer[],
+  disciplineGroup: DtDisciplineGroup
+): DtTactics {
+  const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
+  const targetCount = Math.min(meta.startersCount, clubSquad.length);
+  const squadMap = new Map(clubSquad.map((p) => [p.id, p]));
+  const slots = getFormationSlots(meta.sportType, tactics.formation);
+
+  // Preserve valid starters at their original slot indices (no duplicates)
+  const placed: Array<string | null> = Array.from({ length: targetCount }, () => null);
+  const usedIds = new Set<string>();
+
+  for (let i = 0; i < Math.min(tactics.starterIds.length, targetCount); i += 1) {
+    const pid = tactics.starterIds[i];
+    if (pid && squadMap.has(pid) && !usedIds.has(pid)) {
+      placed[i] = pid;
+      usedIds.add(pid);
+    }
+  }
+  // If any extra valid starter existed beyond targetCount (shouldn't happen, safety fallback)
+  for (let i = targetCount; i < tactics.starterIds.length; i += 1) {
+    const pid = tactics.starterIds[i];
+    const emptyIdx = placed.indexOf(null);
+    if (emptyIdx === -1) break;
+    if (pid && squadMap.has(pid) && !usedIds.has(pid)) {
+      placed[emptyIdx] = pid;
+      usedIds.add(pid);
+    }
+  }
+
+  // Fill every vacated slot with the best positional fit from remaining squad
+  for (let slotIdx = 0; slotIdx < targetCount; slotIdx += 1) {
+    if (placed[slotIdx] !== null) continue;
+    const slot = slots[slotIdx];
+    const remaining = clubSquad.filter((p) => !usedIds.has(p.id));
+    if (remaining.length === 0) break;
+
+    remaining.sort((a, b) => {
+      const affA = getPositionAffinity(meta.sportType, a.position, slot?.roleGroup, slotIdx).multiplier;
+      const affB = getPositionAffinity(meta.sportType, b.position, slot?.roleGroup, slotIdx).multiplier;
+      const scoreA = affA * 100 + a.ovr + (a.injuredDaysRemaining === 0 ? 15 : 0);
+      const scoreB = affB * 100 + b.ovr + (b.injuredDaysRemaining === 0 ? 15 : 0);
+      return scoreB - scoreA || b.ovr - a.ovr;
+    });
+
+    const replacement = remaining[0];
+    if (replacement) {
+      placed[slotIdx] = replacement.id;
+      usedIds.add(replacement.id);
+    }
+  }
+
+  const nextStarterIds = placed.filter((id): id is string => Boolean(id));
+  const starterSet = new Set(nextStarterIds);
+  const nextBenchIds = clubSquad.filter((p) => !starterSet.has(p.id)).map((p) => p.id);
+
+  // Reconcile per-starter instructions with their actual slot role
+  const taskMap = new Map(
+    (tactics.specialTasks ?? []).map((t) => [t.playerId, t.instruction ?? t.task ?? ''])
+  );
+  const nextStarterTasks: DtSpecialTask[] = nextStarterIds.map((pid, idx) => {
+    const p = squadMap.get(pid);
+    const slot = slots[idx];
+    const resolved = resolvePlayerInstruction(
+      meta.sportType,
+      taskMap.get(pid),
+      p?.position,
+      slot?.roleGroup,
+      idx
+    );
+    return { playerId: pid, instruction: resolved.id };
+  });
+  const preservedBenchTasks = (tactics.specialTasks ?? []).filter(
+    (t) => !starterSet.has(t.playerId) && squadMap.has(t.playerId)
+  );
+  const nextSpecialTasks = [...nextStarterTasks, ...preservedBenchTasks];
+
+  // Repair captain & set-piece takers if any previous holder left the club
+  const starterPlayers = nextStarterIds
+    .map((pid) => squadMap.get(pid))
+    .filter((p): p is DtPlayer => Boolean(p));
+  const outfieldStarters = starterPlayers.filter(
+    (p, idx) => !(meta.sportType === 'futbol7' && (idx === 0 || p.position === 'POR'))
+  );
+  const fallbackCap = starterPlayers[0]?.id ?? clubSquad[0]?.id;
+  const fallbackPen =
+    [...outfieldStarters].sort(
+      (a, b) =>
+        ensurePlayerAttributes(b, meta.sportType).shooting -
+        ensurePlayerAttributes(a, meta.sportType).shooting
+    )[0]?.id ?? fallbackCap;
+  const fallbackCorner =
+    [...outfieldStarters].sort(
+      (a, b) =>
+        ensurePlayerAttributes(b, meta.sportType).passing -
+        ensurePlayerAttributes(a, meta.sportType).passing
+    )[0]?.id ?? fallbackPen;
+
+  return {
+    ...tactics,
+    starterIds: nextStarterIds,
+    benchIds: nextBenchIds,
+    specialTasks: nextSpecialTasks,
+    captainId: tactics.captainId && squadMap.has(tactics.captainId) ? tactics.captainId : fallbackCap,
+    penaltyTakerId:
+      tactics.penaltyTakerId && squadMap.has(tactics.penaltyTakerId)
+        ? tactics.penaltyTakerId
+        : fallbackPen,
+    freeKickTakerId:
+      tactics.freeKickTakerId && squadMap.has(tactics.freeKickTakerId)
+        ? tactics.freeKickTakerId
+        : fallbackPen,
+    cornerTakerId:
+      tactics.cornerTakerId && squadMap.has(tactics.cornerTakerId)
+        ? tactics.cornerTakerId
+        : fallbackCorner,
+    presets:
+      tactics.presets && tactics.presets.length > 0
+        ? tactics.presets
+        : buildDefaultTacticalPresets(meta.sportType, tactics.formation, nextStarterTasks),
+    activePresetId: tactics.activePresetId ?? 'preset-control',
+  };
 }
 
 export interface Team2026PerformanceProfile {
@@ -1900,61 +2033,19 @@ export function recalibrateCareerSaveOvrs(
       ? Math.round(refClub.strengthOvr * 0.5 + avgTop * 0.5)
       : Math.round(avgTop);
 
-    // Re-correlate every starter's tactical instruction with their actual formation slot
-    const slots = getFormationSlots(meta.sportType, c.tactics.formation);
-    const taskMap = new Map(
-      (c.tactics.specialTasks ?? []).map((t) => [t.playerId, t.instruction ?? t.task ?? ''])
+    // Reconcile full starting lineup (auto-replacing any missing/transferred starters),
+    // instructions, captain/set-piece takers, and presets
+    const reconciledTactics = reconcileClubLineup(
+      c.tactics,
+      clubPlayers,
+      career.disciplineGroup
     );
-    const fixedTasks = c.tactics.starterIds.map((pid, idx) => {
-      const p = playerById.get(pid);
-      const slot = slots[idx];
-      const resolved = resolvePlayerInstruction(
-        meta.sportType,
-        taskMap.get(pid),
-        p?.position,
-        slot?.roleGroup,
-        idx
-      );
-      return { playerId: pid, instruction: resolved.id };
-    });
-
-    const starterPlayers = c.tactics.starterIds
-      .map((pid) => playerById.get(pid))
-      .filter((p): p is NonNullable<typeof p> => Boolean(p));
-    const outfieldStarters = starterPlayers.filter(
-      (p, idx) => !(meta.sportType === 'futbol7' && (idx === 0 || p.position === 'POR'))
-    );
-    const defaultCap = starterPlayers[0]?.id;
-    const defaultPen =
-      [...outfieldStarters].sort(
-        (a, b) =>
-          ensurePlayerAttributes(b, meta.sportType).shooting -
-          ensurePlayerAttributes(a, meta.sportType).shooting
-      )[0]?.id ?? defaultCap;
-    const defaultPasser =
-      [...outfieldStarters].sort(
-        (a, b) =>
-          ensurePlayerAttributes(b, meta.sportType).passing -
-          ensurePlayerAttributes(a, meta.sportType).passing
-      )[0]?.id ?? defaultPen;
 
     return {
       ...c,
       strengthOvr: nextStrength,
       stage2026Label: refClub?.stage2026Label ?? c.stage2026Label,
-      tactics: {
-        ...c.tactics,
-        specialTasks: fixedTasks,
-        captainId: c.tactics.captainId ?? defaultCap,
-        penaltyTakerId: c.tactics.penaltyTakerId ?? defaultPen,
-        freeKickTakerId: c.tactics.freeKickTakerId ?? defaultPen,
-        cornerTakerId: c.tactics.cornerTakerId ?? defaultPasser,
-        presets:
-          c.tactics.presets && c.tactics.presets.length > 0
-            ? c.tactics.presets
-            : buildDefaultTacticalPresets(meta.sportType, c.tactics.formation, fixedTasks),
-        activePresetId: c.tactics.activePresetId ?? 'preset-control',
-      },
+      tactics: reconciledTactics,
     };
   });
 

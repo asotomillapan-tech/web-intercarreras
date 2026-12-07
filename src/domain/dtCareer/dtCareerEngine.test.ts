@@ -13,6 +13,7 @@ import {
   getPlayerFormInfo,
   getPositionAffinity,
   recalibrateCareerSaveOvrs,
+  reconcileClubLineup,
   resolveNonClashingKitColors,
   validateSquadAddition,
 } from './clubValuation';
@@ -399,10 +400,12 @@ describe('DT Career Domain Engine', () => {
       selectedClubId: 't-d1-0',
     });
 
-    const userPlayer = career.players.find((p) => p.teamId === 't-d1-0')!;
-    const initialBudget = career.clubs.find((c) => c.id === 't-d1-0')!.budget;
+    const userClubInitial = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const starterId = userClubInitial.tactics.starterIds[2];
+    const userPlayer = career.players.find((p) => p.id === starterId)!;
+    const initialBudget = userClubInitial.budget;
 
-    // Mark player as transfer-listed
+    // Mark starter as transfer-listed (currentDateISO is March — OUTSIDE transfer window)
     career = {
       ...career,
       players: career.players.map((p) =>
@@ -417,13 +420,83 @@ describe('DT Career Domain Engine', () => {
     assert.ok(offerThread, 'Should generate an incoming transfer offer thread');
     assert.ok((offerThread!.transferOfferFee ?? 0) >= 25_000);
 
-    // Accept the offer
+    // Accept the offer outside the transfer window: player stays until window opens
     career = applyChatReplyToState(career, offerThread!.id, 'offer-accept');
-    const soldPlayer = career.players.find((p) => p.id === userPlayer.id)!;
+    const preAgreedPlayer = career.players.find((p) => p.id === userPlayer.id)!;
     const updatedClub = career.clubs.find((c) => c.id === 't-d1-0')!;
-    assert.equal(soldPlayer.teamId, offerThread!.transferOfferClubId);
+    assert.equal(preAgreedPlayer.teamId, 't-d1-0', 'Sold player must stay until transfer window opens');
     assert.equal(updatedClub.budget, initialBudget + (offerThread!.transferOfferFee ?? 0));
     assert.equal(career.threads.find((t) => t.id === offerThread!.id)!.resolved, true);
+    const pendingSale = career.pendingTransfers.find(
+      (tr) => tr.playerId === userPlayer.id && !tr.completed
+    );
+    assert.ok(pendingSale, 'Sale outside window must be queued in pendingTransfers');
+    assert.equal(pendingSale!.joinsOnDateISO, career.transferWindowStartISO);
+
+    // Advance to transfer window start: sale executes and departed starter is auto-replaced on pitch
+    career = simulateUntilDate(career, career.transferWindowStartISO);
+    const departedPlayer = career.players.find((p) => p.id === userPlayer.id)!;
+    assert.equal(departedPlayer.teamId, offerThread!.transferOfferClubId);
+    const clubAfterWindow = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const squadIdsAfterWindow = new Set(
+      career.players.filter((p) => p.teamId === 't-d1-0').map((p) => p.id)
+    );
+    assert.equal(clubAfterWindow.tactics.starterIds.length, 7, 'Pitch must stay full with 7 starters');
+    assert.ok(!clubAfterWindow.tactics.starterIds.includes(userPlayer.id));
+    for (const sid of clubAfterWindow.tactics.starterIds) {
+      assert.ok(squadIdsAfterWindow.has(sid), `Starter ${sid} must belong to user club`);
+    }
+
+    // Inside transfer window: accepting an offer executes immediately and auto-replaces starter
+    const secondStarterId = clubAfterWindow.tactics.starterIds[3];
+    career = {
+      ...career,
+      players: career.players.map((p) =>
+        p.id === secondStarterId ? { ...p, transferListed: true, ovr: 75, marketValue: 130_000 } : p
+      ),
+    };
+    career = generateIncomingTransferOffer(career, () => 0.1, true);
+    const inWindowOffer = career.threads.find(
+      (t) => t.relatedPlayerId === secondStarterId && t.transferOfferClubId && !t.resolved
+    );
+    assert.ok(inWindowOffer, 'Should generate an in-window offer');
+    career = applyChatReplyToState(career, inWindowOffer!.id, 'offer-accept');
+    assert.equal(
+      career.players.find((p) => p.id === secondStarterId)!.teamId,
+      inWindowOffer!.transferOfferClubId,
+      'Sale inside transfer window executes immediately'
+    );
+    const clubAfterInWindowSale = career.clubs.find((c) => c.id === 't-d1-0')!;
+    const squadIdsNow = new Set(
+      career.players.filter((p) => p.teamId === 't-d1-0').map((p) => p.id)
+    );
+    assert.equal(clubAfterInWindowSale.tactics.starterIds.length, 7, 'Pitch must still have 7 starters');
+    assert.ok(!clubAfterInWindowSale.tactics.starterIds.includes(secondStarterId));
+    for (const sid of clubAfterInWindowSale.tactics.starterIds) {
+      assert.ok(squadIdsNow.has(sid), `Starter ${sid} must belong to user club`);
+    }
+
+    // Reconciling a stale/corrupted lineup with missing/transferred IDs restores full starters
+    const corruptedTactics = {
+      ...clubAfterInWindowSale.tactics,
+      starterIds: [
+        clubAfterInWindowSale.tactics.starterIds[0],
+        'non-existent-transferred-id',
+        clubAfterInWindowSale.tactics.starterIds[2],
+      ],
+    };
+    const healed = reconcileClubLineup(
+      corruptedTactics,
+      career.players.filter((p) => p.teamId === 't-d1-0'),
+      'f7-h'
+    );
+    assert.equal(healed.starterIds.length, 7);
+    assert.equal(new Set(healed.starterIds).size, 7);
+    assert.equal(healed.starterIds[0], clubAfterInWindowSale.tactics.starterIds[0]);
+    assert.equal(healed.starterIds[2], clubAfterInWindowSale.tactics.starterIds[2]);
+    for (const sid of healed.starterIds) {
+      assert.ok(squadIdsNow.has(sid));
+    }
   });
 
   it('simulates ALL divisions (1st, 2nd, 3rd) Playoffs + Liguillas and promotes/relegates AI clubs across seasons', () => {

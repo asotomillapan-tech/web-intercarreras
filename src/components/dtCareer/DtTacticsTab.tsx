@@ -21,6 +21,7 @@ import {
   getPlayerFormInfo,
   getPositionAffinity,
   getSportFormations,
+  reconcileClubLineup,
 } from '../../domain/dtCareer/clubValuation';
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
 import {
@@ -47,15 +48,22 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const squad = state.players.filter((p) => p.teamId === userClub.id);
   const playerMap = new Map(squad.map((p) => [p.id, p]));
 
-  const starters = userClub.tactics.starterIds
+  // Always auto-fill any vacated starter slot (e.g. from a transfer/loan/release) with the best replacement
+  const effectiveTactics = reconcileClubLineup(
+    userClub.tactics,
+    squad,
+    state.disciplineGroup
+  );
+
+  const starters = effectiveTactics.starterIds
     .map((id) => playerMap.get(id))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
-  const bench = squad.filter((p) => !userClub.tactics.starterIds.includes(p.id));
+  const bench = squad.filter((p) => !effectiveTactics.starterIds.includes(p.id));
 
   const formations = getSportFormations(meta.sportType);
   const pitchCoords = getTacticalPitchLayout(
     meta.sportType,
-    userClub.tactics.formation,
+    effectiveTactics.formation,
     starters.length
   );
 
@@ -131,7 +139,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
       return;
     }
 
-    const sIds = [...userClub.tactics.starterIds];
+    const sIds = [...effectiveTactics.starterIds];
     const bIds = bench.map((p) => p.id);
     const idxAStart = sIds.indexOf(selectedId);
     const idxBStart = sIds.indexOf(clickedId);
@@ -147,12 +155,12 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     const nextBench = squad.filter((p) => !sIds.includes(p.id)).map((p) => p.id);
     const reconciledTasks = reconcileSpecialTasks(
       sIds,
-      userClub.tactics.formation,
-      userClub.tactics.specialTasks
+      effectiveTactics.formation,
+      effectiveTactics.specialTasks
     );
 
     onUpdateTactics({
-      ...userClub.tactics,
+      ...effectiveTactics,
       starterIds: sIds,
       benchIds: nextBench,
       specialTasks: reconciledTasks,
@@ -191,26 +199,26 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
         : '#3d2817';
 
   const presets: DtTacticalPreset[] =
-    userClub.tactics.presets && userClub.tactics.presets.length > 0
-      ? userClub.tactics.presets
+    effectiveTactics.presets && effectiveTactics.presets.length > 0
+      ? effectiveTactics.presets
       : buildDefaultTacticalPresets(
           meta.sportType,
-          userClub.tactics.formation,
-          userClub.tactics.specialTasks
+          effectiveTactics.formation,
+          effectiveTactics.specialTasks
         );
-  const activePresetId = userClub.tactics.activePresetId ?? presets[0]?.id ?? 'preset-control';
+  const activePresetId = effectiveTactics.activePresetId ?? presets[0]?.id ?? 'preset-control';
 
   const handleApplyPreset = (preset: DtTacticalPreset) => {
     const nextTasks =
       preset.specialTasks && preset.specialTasks.length > 0
-        ? reconcileSpecialTasks(userClub.tactics.starterIds, preset.formation, preset.specialTasks)
+        ? reconcileSpecialTasks(effectiveTactics.starterIds, preset.formation, preset.specialTasks)
         : reconcileSpecialTasks(
-            userClub.tactics.starterIds,
+            effectiveTactics.starterIds,
             preset.formation,
-            userClub.tactics.specialTasks
+            effectiveTactics.specialTasks
           );
     onUpdateTactics({
-      ...userClub.tactics,
+      ...effectiveTactics,
       formation: preset.formation,
       mentality: preset.mentality,
       specialTasks: nextTasks,
@@ -224,16 +232,16 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
       pr.id === activePresetId
         ? {
             ...pr,
-            formation: userClub.tactics.formation,
-            mentality: userClub.tactics.mentality,
-            specialTasks: userClub.tactics.specialTasks,
+            formation: effectiveTactics.formation,
+            mentality: effectiveTactics.mentality,
+            specialTasks: effectiveTactics.specialTasks,
           }
         : pr
     );
     const activeName =
       updatedPresets.find((p) => p.id === activePresetId)?.name ?? 'Plan activo';
     onUpdateTactics({
-      ...userClub.tactics,
+      ...effectiveTactics,
       presets: updatedPresets,
       activePresetId,
     });
@@ -241,13 +249,13 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     window.setTimeout(() => setPresetSavedNotice(null), 2200);
   };
 
-  const activeCaptainId = userClub.tactics.captainId ?? starters[0]?.id ?? '';
+  const activeCaptainId = effectiveTactics.captainId ?? starters[0]?.id ?? '';
   const activePenaltyId =
-    userClub.tactics.penaltyTakerId ?? starters[starters.length - 1]?.id ?? '';
+    effectiveTactics.penaltyTakerId ?? starters[starters.length - 1]?.id ?? '';
   const activeFreeKickId =
-    userClub.tactics.freeKickTakerId ?? starters[Math.max(0, starters.length - 2)]?.id ?? '';
+    effectiveTactics.freeKickTakerId ?? starters[Math.max(0, starters.length - 2)]?.id ?? '';
   const activeCornerId =
-    userClub.tactics.cornerTakerId ?? starters[Math.min(starters.length - 1, 2)]?.id ?? '';
+    effectiveTactics.cornerTakerId ?? starters[Math.min(starters.length - 1, 2)]?.id ?? '';
 
   return (
     <div className="space-y-5">
@@ -302,16 +310,16 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               Formación
             </label>
             <select
-              value={userClub.tactics.formation}
+              value={effectiveTactics.formation}
               onChange={(e) => {
                 const nextFormation = e.target.value;
                 onUpdateTactics({
-                  ...userClub.tactics,
+                  ...effectiveTactics,
                   formation: nextFormation,
                   specialTasks: reconcileSpecialTasks(
-                    userClub.tactics.starterIds,
+                    effectiveTactics.starterIds,
                     nextFormation,
-                    userClub.tactics.specialTasks
+                    effectiveTactics.specialTasks
                   ),
                 });
               }}
@@ -334,9 +342,9 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 <button
                   key={m}
                   type="button"
-                  onClick={() => onUpdateTactics({ ...userClub.tactics, mentality: m })}
+                  onClick={() => onUpdateTactics({ ...effectiveTactics, mentality: m })}
                   className={`min-h-[40px] px-3.5 rounded-xl text-xs font-medium border cursor-pointer ${
-                    userClub.tactics.mentality === m
+                    effectiveTactics.mentality === m
                       ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                       : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
@@ -520,7 +528,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 <select
                   value={activeCaptainId}
                   onChange={(e) =>
-                    onUpdateTactics({ ...userClub.tactics, captainId: e.target.value })
+                    onUpdateTactics({ ...effectiveTactics, captainId: e.target.value })
                   }
                   className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
                 >
@@ -538,7 +546,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 <select
                   value={activePenaltyId}
                   onChange={(e) =>
-                    onUpdateTactics({ ...userClub.tactics, penaltyTakerId: e.target.value })
+                    onUpdateTactics({ ...effectiveTactics, penaltyTakerId: e.target.value })
                   }
                   className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
                 >
@@ -558,7 +566,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                     <select
                       value={activeFreeKickId}
                       onChange={(e) =>
-                        onUpdateTactics({ ...userClub.tactics, freeKickTakerId: e.target.value })
+                        onUpdateTactics({ ...effectiveTactics, freeKickTakerId: e.target.value })
                       }
                       className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
                     >
@@ -576,7 +584,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                     <select
                       value={activeCornerId}
                       onChange={(e) =>
-                        onUpdateTactics({ ...userClub.tactics, cornerTakerId: e.target.value })
+                        onUpdateTactics({ ...effectiveTactics, cornerTakerId: e.target.value })
                       }
                       className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
                     >

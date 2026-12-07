@@ -20,6 +20,7 @@ import {
   getClubAverageOvr,
   getDivisionLabel,
   getSportPositions,
+  reconcileClubLineup,
   validateSquadAddition,
 } from './clubValuation';
 
@@ -1359,6 +1360,12 @@ export function loanPlayerToLowerDivision(
   if (player.loanOriginClubId) {
     return { state, error: 'Este jugador ya se encuentra en condición de préstamo.' };
   }
+  const hasPendingTransfer = state.pendingTransfers.some(
+    (tr) => !tr.completed && (tr.playerId === player.id || tr.swapPlayerId === player.id)
+  );
+  if (hasPendingTransfer) {
+    return { state, error: 'Este jugador ya tiene un traspaso acordado para la próxima ventana.' };
+  }
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userSquad = state.players.filter((p) => p.teamId === userClub.id);
@@ -1414,27 +1421,12 @@ export function loanPlayerToLowerDivision(
   );
 
   const nextClubs = state.clubs.map((c) => {
-    if (c.id === userClub.id) {
+    if (c.id === userClub.id || c.id === destClub.id) {
+      const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
       return {
         ...c,
         strengthOvr: getClubAverageOvr(nextPlayers, c.id),
-        tactics: {
-          ...c.tactics,
-          starterIds: c.tactics.starterIds.filter((id) => id !== player.id),
-          benchIds: c.tactics.benchIds.filter((id) => id !== player.id),
-        },
-      };
-    }
-    if (c.id === destClub.id) {
-      return {
-        ...c,
-        strengthOvr: getClubAverageOvr(nextPlayers, c.id),
-        tactics: {
-          ...c.tactics,
-          benchIds: c.tactics.benchIds.includes(player.id)
-            ? c.tactics.benchIds
-            : [...c.tactics.benchIds, player.id],
-        },
+        tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
       };
     }
     return c;

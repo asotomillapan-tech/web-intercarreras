@@ -54,8 +54,10 @@ import {
 import {
   CURRENT_OVR_CALIBRATION_VERSION,
   formatClp,
+  getClubAverageOvr,
   pickContrastingAwayColor,
   recalibrateCareerSaveOvrs,
+  reconcileClubLineup,
   type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import {
@@ -110,13 +112,22 @@ function hydrateSavedCareer(raw: string | null): DtCareerState | null {
     if (!parsed || !parsed.id || !parsed.userClubId || !Array.isArray(parsed.clubs)) {
       return null;
     }
-    const hydratedClubs = parsed.clubs.map((c) => ({
-      ...c,
-      awayColor: c.awayColor || pickContrastingAwayColor(c.primaryColor),
-      kitPattern: c.kitPattern || 'solid',
-      stadiumName: c.stadiumName || 'Cancha Principal Campus Andrés Bello',
-      fanChant: c.fanChant || `¡Vamos ${c.sigla}, orgullo de la UFRO!`,
-    }));
+    const parsedPlayers = Array.isArray(parsed.players) ? parsed.players : [];
+    const hydratedClubs = parsed.clubs.map((c) => {
+      const clubSquad = parsedPlayers.filter((p) => p.teamId === c.id);
+      const reconciledTactics =
+        parsed.disciplineGroup && clubSquad.length > 0
+          ? reconcileClubLineup(c.tactics, clubSquad, parsed.disciplineGroup)
+          : c.tactics;
+      return {
+        ...c,
+        awayColor: c.awayColor || pickContrastingAwayColor(c.primaryColor),
+        kitPattern: c.kitPattern || 'solid',
+        stadiumName: c.stadiumName || 'Cancha Principal Campus Andrés Bello',
+        fanChant: c.fanChant || `¡Vamos ${c.sigla}, orgullo de la UFRO!`,
+        tactics: reconciledTactics,
+      };
+    });
     const uClub =
       hydratedClubs.find((c) => c.id === parsed.userClubId) ?? hydratedClubs[0];
     const hydrated: DtCareerState = {
@@ -843,26 +854,36 @@ export function DtCareerGame({
               }))
             }
             onReleasePlayer={(playerId) =>
-              updateCareer((prev) => ({
-                ...prev,
-                players: prev.players.map((p) =>
+              updateCareer((prev) => {
+                const hasPendingTransfer = prev.pendingTransfers.some(
+                  (t) =>
+                    !t.completed &&
+                    (t.playerId === playerId || t.swapPlayerId === playerId)
+                );
+                if (hasPendingTransfer) return prev;
+                const nextPlayers = prev.players.map((p) =>
                   p.id === playerId
                     ? { ...p, teamId: 'FREE_AGENT', contractYearsLeft: 0 }
                     : p
-                ),
-                clubs: prev.clubs.map((c) =>
-                  c.id === prev.userClubId
-                    ? {
-                        ...c,
-                        tactics: {
-                          ...c.tactics,
-                          starterIds: c.tactics.starterIds.filter((id) => id !== playerId),
-                          benchIds: c.tactics.benchIds.filter((id) => id !== playerId),
-                        },
-                      }
-                    : c
-                ),
-              }))
+                );
+                return {
+                  ...prev,
+                  players: nextPlayers,
+                  clubs: prev.clubs.map((c) => {
+                    if (c.id !== prev.userClubId) return c;
+                    const clubSquad = nextPlayers.filter((p) => p.teamId === c.id);
+                    return {
+                      ...c,
+                      averageOvr: getClubAverageOvr(clubSquad, prev.disciplineGroup),
+                      tactics: reconcileClubLineup(
+                        c.tactics,
+                        clubSquad,
+                        prev.disciplineGroup
+                      ),
+                    };
+                  }),
+                };
+              })
             }
             onLoanPlayer={(playerId) => {
               let out: { message: string; error?: string } = { message: '' };

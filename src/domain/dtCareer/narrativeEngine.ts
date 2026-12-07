@@ -7,10 +7,16 @@ import {
   type DtMatch,
   type DtNewsComment,
   type DtNewsPost,
+  type DtPendingTransfer,
   type DtPlayer,
   type DtPlayerRole,
 } from './types';
-import { formatClp, getDivisionLabel } from './clubValuation';
+import {
+  formatClp,
+  getClubAverageOvr,
+  getDivisionLabel,
+  reconcileClubLineup,
+} from './clubValuation';
 
 export function buildSigningOfferLetter(
   managerName: string,
@@ -872,6 +878,7 @@ export function applyChatReplyToState(
   let nextPlayers = [...state.players];
   let nextClubs = [...state.clubs];
   let nextNews = [...state.newsFeed];
+  let nextPendingTransfers = [...state.pendingTransfers];
   let responseText = 'Entendido, profe. Quedo atento a las próximas decisiones.';
   let dtMessageText = chosen.previewText;
   let keepThreadOpen = false;
@@ -892,9 +899,92 @@ export function applyChatReplyToState(
     );
     const buyerClub = nextClubs.find((c) => c.id === thread.transferOfferClubId);
     const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
+    const alreadyPendingSale = nextPendingTransfers.some(
+      (tr) => !tr.completed && (tr.playerId === thread.relatedPlayerId || tr.swapPlayerId === thread.relatedPlayerId)
+    );
 
-    if (targetPlayer && buyerClub) {
-      const completeSale = (finalFee: number) => {
+    if (targetPlayer && buyerClub && !alreadyPendingSale) {
+      const completeSale = (finalFee: number): { immediate: boolean; joinsOnDateISO: string } => {
+        const inWindow =
+          state.currentDateISO >= state.transferWindowStartISO &&
+          state.currentDateISO <= state.transferWindowEndISO;
+
+        if (!inWindow) {
+          const joinsOnDateISO =
+            state.currentDateISO < state.transferWindowStartISO
+              ? state.transferWindowStartISO
+              : `${state.seasonYear + 1}-03-08`;
+
+          // Clear transferListed/wantToLeave while keeping player in squad until window opens
+          nextPlayers = nextPlayers.map((p) =>
+            p.id === targetPlayer.id
+              ? {
+                  ...p,
+                  transferListed: false,
+                  wantToLeave: false,
+                }
+              : p
+          );
+
+          nextClubs = nextClubs.map((c) => {
+            if (c.id === userClub.id) {
+              return { ...c, budget: c.budget + finalFee };
+            }
+            if (c.id === buyerClub.id) {
+              return { ...c, budget: Math.max(0, c.budget - finalFee) };
+            }
+            return c;
+          });
+
+          const pendingSale: DtPendingTransfer = {
+            id: `tr-sale-${Date.now()}-${targetPlayer.id}`,
+            playerId: targetPlayer.id,
+            playerName: targetPlayer.name,
+            fromClubId: userClub.id,
+            fromClubName: userClub.nombre,
+            toClubId: buyerClub.id,
+            toClubName: buyerClub.nombre,
+            fee: finalFee,
+            salary: targetPlayer.salary,
+            role: targetPlayer.role,
+            contractYears: 2,
+            joinsOnDateISO,
+            completed: false,
+          };
+          nextPendingTransfers = [...nextPendingTransfers, pendingSale];
+
+          const preSalePost: DtNewsPost = {
+            id: `news-presale-${targetPlayer.id}-${state.currentDateISO}`,
+            type: 'INSTAGRAM',
+            handle: '@notintercarreras',
+            authorLabel: 'Mercado de Pases UFRO · Preacuerdo',
+            title: `¡PREACUERDO DE VENTA! ${targetPlayer.name} pasará a ${buyerClub.sigla}`,
+            body: `${userClub.nombre} acordó la venta de ${targetPlayer.name} (${targetPlayer.position}, OVR ${targetPlayer.ovr}) hacia ${buyerClub.nombre} por ${formatClp(finalFee)}. Seguirá jugando en ${userClub.sigla} hasta la apertura de la ventana de traspasos (${joinsOnDateISO}).`,
+            dateISO: state.currentDateISO,
+            likes: 176,
+            commentsCount: 29,
+            tag: 'PREACUERDO',
+            visualMeta: {
+              clubSigla: userClub.sigla,
+              clubEscudo: userClub.escudo,
+              clubColor: buyerClub.primaryColor,
+              rivalSigla: buyerClub.sigla,
+              rivalEscudo: buyerClub.escudo,
+              statHighlight: `PARTE EL ${joinsOnDateISO} · ${formatClp(finalFee)}`,
+            },
+            comments: [
+              {
+                handle: fanHandle,
+                text: `Buen negocio de ${userClub.sigla}, al menos lo disfrutamos hasta la ventana y ${userClub.fanClubName} ya pide reemplazo 💸`,
+                likes: 24,
+              },
+            ],
+          };
+          nextNews = [preSalePost, ...nextNews].slice(0, 40);
+          return { immediate: false, joinsOnDateISO };
+        }
+
+        // Inside Transfer Window: execute immediately and auto-replace departed starter in tactics
         const buyerDorsals = new Set(
           nextPlayers.filter((p) => p.teamId === buyerClub.id).map((p) => p.dorsal)
         );
@@ -918,26 +1008,21 @@ export function applyChatReplyToState(
 
         nextClubs = nextClubs.map((c) => {
           if (c.id === userClub.id) {
+            const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
             return {
               ...c,
               budget: c.budget + finalFee,
-              tactics: {
-                ...c.tactics,
-                starterIds: c.tactics.starterIds.filter((id) => id !== targetPlayer.id),
-                benchIds: c.tactics.benchIds.filter((id) => id !== targetPlayer.id),
-              },
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
             };
           }
           if (c.id === buyerClub.id) {
+            const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
             return {
               ...c,
               budget: Math.max(0, c.budget - finalFee),
-              tactics: {
-                ...c.tactics,
-                benchIds: c.tactics.benchIds.includes(targetPlayer.id)
-                  ? c.tactics.benchIds
-                  : [...c.tactics.benchIds, targetPlayer.id],
-              },
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
             };
           }
           return c;
@@ -971,11 +1056,14 @@ export function applyChatReplyToState(
           ],
         };
         nextNews = [salePost, ...nextNews].slice(0, 40);
+        return { immediate: true, joinsOnDateISO: state.currentDateISO };
       };
 
       if (chosen.tone === 'accept-offer') {
-        completeSale(thread.transferOfferFee);
-        responseText = `¡Trato cerrado! Hemos transferido ${formatClp(thread.transferOfferFee)} a la caja de ${userClub.nombre} y ${targetPlayer.name} ya se sumó a ${buyerClub.nombre}.`;
+        const saleOutcome = completeSale(thread.transferOfferFee);
+        responseText = saleOutcome.immediate
+          ? `¡Trato cerrado! Hemos transferido ${formatClp(thread.transferOfferFee)} a la caja de ${userClub.nombre} y ${targetPlayer.name} ya se sumó a ${buyerClub.nombre}.`
+          : `¡Preacuerdo cerrado! Transferimos ${formatClp(thread.transferOfferFee)} a la caja de ${userClub.nombre}. ${targetPlayer.name} seguirá en tu plantel y pasará a ${buyerClub.nombre} al abrir la ventana de traspasos (${saleOutcome.joinsOnDateISO}).`;
       } else if (chosen.tone === 'counter-offer') {
         const requestedFee = Math.max(
           thread.transferOfferFee + 5_000,
@@ -996,8 +1084,10 @@ export function applyChatReplyToState(
         );
 
         if (requestedFee <= buyerMaxWilling) {
-          completeSale(requestedFee);
-          responseText = `Negociación intensa, pero aceptamos tu contraoferta de ${formatClp(requestedFee)}. El dinero ya fue acreditado a ${userClub.nombre} y ${targetPlayer.name} es nuestro nuevo refuerzo.`;
+          const saleOutcome = completeSale(requestedFee);
+          responseText = saleOutcome.immediate
+            ? `Negociación intensa, pero aceptamos tu contraoferta de ${formatClp(requestedFee)}. El dinero ya fue acreditado a ${userClub.nombre} y ${targetPlayer.name} es nuestro nuevo refuerzo.`
+            : `Negociación intensa, pero aceptamos tu contraoferta de ${formatClp(requestedFee)}. Acreditamos el pago y ${targetPlayer.name} se sumará a ${buyerClub.nombre} en la ventana de traspasos (${saleOutcome.joinsOnDateISO}).`;
         } else if (updatedOfferRound < 3 && requestedFee <= buyerMaxWilling * 1.28) {
           // Buyer makes a genuine counter-bid halfway up!
           const raisedBid =
@@ -1092,18 +1182,15 @@ export function applyChatReplyToState(
             : p
         );
         if (userClub) {
-          nextClubs = nextClubs.map((c) =>
-            c.id === userClub.id
-              ? {
-                  ...c,
-                  tactics: {
-                    ...c.tactics,
-                    starterIds: c.tactics.starterIds.filter((id) => id !== target.id),
-                    benchIds: c.tactics.benchIds.filter((id) => id !== target.id),
-                  },
-                }
-              : c
-          );
+          nextClubs = nextClubs.map((c) => {
+            if (c.id !== userClub.id) return c;
+            const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
+            return {
+              ...c,
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
+            };
+          });
         }
         responseText =
           'Gracias por entender mi sueño de representar a la UFRO. Quedo como agente libre y les deseo lo mejor.';
@@ -1206,6 +1293,7 @@ export function applyChatReplyToState(
     ...state,
     clubs: nextClubs,
     players: nextPlayers,
+    pendingTransfers: nextPendingTransfers,
     threads: nextThreads,
     newsFeed: nextNews,
   };

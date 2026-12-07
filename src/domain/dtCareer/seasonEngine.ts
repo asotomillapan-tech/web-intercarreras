@@ -30,6 +30,7 @@ import {
   getCareerYearsTotal,
   getClubAverageOvr,
   getDivisionLabel,
+  reconcileClubLineup,
   validateSquadAddition,
 } from './clubValuation';
 import {
@@ -937,10 +938,17 @@ export function generateIncomingTransferOffer(
   // Don't offer to buy if user would fall below minimum playable starters
   if (userSquad.length <= meta.startersCount) return state;
 
-  // Candidates: transfer-listed players without an open offer thread
+  const pendingPlayerIds = new Set(
+    state.pendingTransfers
+      .filter((tr) => !tr.completed)
+      .flatMap((tr) => (tr.swapPlayerId ? [tr.playerId, tr.swapPlayerId] : [tr.playerId]))
+  );
+
+  // Candidates: transfer-listed players without an open offer thread or pending transfer
   const listed = userSquad.filter(
     (p) =>
       p.transferListed &&
+      !pendingPlayerIds.has(p.id) &&
       !state.threads.some(
         (t) => t.relatedPlayerId === p.id && t.transferOfferClubId && !t.resolved
       )
@@ -953,6 +961,7 @@ export function generateIncomingTransferOffer(
           .filter(
             (p) =>
               p.ovr >= 72 &&
+              !pendingPlayerIds.has(p.id) &&
               !state.threads.some(
                 (t) => t.relatedPlayerId === p.id && t.transferOfferClubId && !t.resolved
               )
@@ -2116,37 +2125,12 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     });
 
     nextClubs = nextClubs.map((c) => {
-      if (c.id === tr.fromClubId) {
-        const nextStarters = c.tactics.starterIds.filter((id) => id !== tr.playerId);
-        let nextBench = c.tactics.benchIds.filter((id) => id !== tr.playerId);
-        if (tr.swapPlayerId && !nextStarters.includes(tr.swapPlayerId) && !nextBench.includes(tr.swapPlayerId)) {
-          nextBench = [...nextBench, tr.swapPlayerId];
-        }
+      if (c.id === tr.fromClubId || c.id === tr.toClubId) {
+        const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
         return {
           ...c,
-          tactics: {
-            ...c.tactics,
-            starterIds: nextStarters,
-            benchIds: nextBench,
-          },
-        };
-      }
-      if (c.id === tr.toClubId) {
-        const nextStarters = tr.swapPlayerId
-          ? c.tactics.starterIds.filter((id) => id !== tr.swapPlayerId)
-          : c.tactics.starterIds;
-        let nextBench = tr.swapPlayerId
-          ? c.tactics.benchIds.filter((id) => id !== tr.swapPlayerId)
-          : c.tactics.benchIds;
-        const alreadyIn = nextStarters.includes(tr.playerId) || nextBench.includes(tr.playerId);
-        if (!alreadyIn) nextBench = [...nextBench, tr.playerId];
-        return {
-          ...c,
-          tactics: {
-            ...c.tactics,
-            starterIds: nextStarters,
-            benchIds: nextBench,
-          },
+          strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+          tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
         };
       }
       return c;
@@ -2199,7 +2183,24 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
             id: `m-tra-${tr.id}`,
             sender: 'THEM',
             dateISO: state.currentDateISO,
-            text: `${tr.playerName} ya quedó habilitado en planilla y está disponible en tu Plantilla y Táctica.`,
+            text: `${tr.playerName} ya quedó habilitado en planilla y está disponible en tu Plantilla y Táctica.${tr.swapPlayerName ? ` ${tr.swapPlayerName} partió a ${tr.fromClubName} y tu titularidad se ajustó automáticamente.` : ''}`,
+          },
+        ],
+      });
+    } else if (tr.fromClubId === state.userClubId) {
+      nextThreads.unshift({
+        id: `thr-tr-dep-${tr.id}`,
+        senderRole: 'DIRECTIVA',
+        senderName: 'Directiva del Club',
+        subject: `Salida oficial en ventana: ${tr.playerName}`,
+        unread: true,
+        resolved: true,
+        messages: [
+          {
+            id: `m-trd-${tr.id}`,
+            sender: 'THEM',
+            dateISO: state.currentDateISO,
+            text: `Al abrirse la ventana de traspasos, ${tr.playerName} completó su partida acordada hacia ${tr.toClubName}. Si era titular, su puesto en cancha ya fue cubierto automáticamente por un suplente.`,
           },
         ],
       });
@@ -3129,6 +3130,8 @@ export function startNextSeason(
   const newsFeed = buildInitialNewsFeed(nextManager, userClub, nextClubs, startDateISO);
   const calendarEvents = buildSeasonCalendarEvents(nextYear, matches, userClub.id, nextClubs);
 
+  const carryOverPending = state.pendingTransfers.filter((t) => !t.completed);
+
   const nextDraft: DtCareerState = {
     ...state,
     phase: 'hub',
@@ -3144,7 +3147,7 @@ export function startNextSeason(
     matches,
     threads,
     newsFeed,
-    pendingTransfers: [],
+    pendingTransfers: carryOverPending,
     calendarEvents,
     settings: {
       ...state.settings,
@@ -3162,9 +3165,11 @@ export function startNextSeason(
     activeSponsor: null,
   };
 
+  const withCarriedTransfers = executeDueTransfers(nextDraft);
+
   return {
-    ...nextDraft,
-    mechonesTrial: generateMechonesTrial(nextDraft),
+    ...withCarriedTransfers,
+    mechonesTrial: generateMechonesTrial(withCarriedTransfers),
   };
 }
 

@@ -129,6 +129,26 @@ export function DtSquadTab({
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
 
+  const pendingOutgoingByPlayerId = useMemo(() => {
+    const map = new Map<string, { toClubName: string; joinsOnDateISO: string }>();
+    for (const tr of state.pendingTransfers) {
+      if (tr.completed) continue;
+      if (tr.fromClubId === state.userClubId) {
+        map.set(tr.playerId, {
+          toClubName: tr.toClubName,
+          joinsOnDateISO: tr.joinsOnDateISO,
+        });
+      }
+      if (tr.swapPlayerId && tr.toClubId === state.userClubId) {
+        map.set(tr.swapPlayerId, {
+          toClubName: tr.fromClubName,
+          joinsOnDateISO: tr.joinsOnDateISO,
+        });
+      }
+    }
+    return map;
+  }, [state.pendingTransfers, state.userClubId]);
+
   const handleSort = (key: SquadSortKey, defaultDir: 'asc' | 'desc' = 'desc') => {
     if (sortKey === key) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -575,8 +595,14 @@ export function DtSquadTab({
                             LES {p.injuredDaysRemaining}d
                           </span>
                         )}
-                        {p.transferListed && (
-                          <span className="text-[10px] font-mono text-amber-300">VENTA</span>
+                        {pendingOutgoingByPlayerId.has(p.id) ? (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300">
+                            PARTE {pendingOutgoingByPlayerId.get(p.id)!.joinsOnDateISO}
+                          </span>
+                        ) : (
+                          p.transferListed && (
+                            <span className="text-[10px] font-mono text-amber-300">VENTA</span>
+                          )
                         )}
                       </div>
                       {p.training.focus !== 'NINGUNO' && (
@@ -986,58 +1012,74 @@ export function DtSquadTab({
                       </span>
                     </button>
 
-                    {onLoanPlayer && squad.length > meta.startersCount + 1 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = onLoanPlayer(selectedPlayer.id);
-                          setLoanFeedback({
-                            text: res.error ?? res.message,
-                            isError: Boolean(res.error),
-                          });
-                          setSelectedPlayerId(null);
-                        }}
-                        className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-[#707ef9]/35 px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2.5 text-sm text-white">
-                          <Send className="w-4 h-4 text-[#a5b0ff]" />
-                          <span>Enviar a préstamo (1 temporada)</span>
+                    {pendingOutgoingByPlayerId.has(selectedPlayer.id) ? (
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-4 py-3 text-xs text-amber-200 leading-relaxed">
+                        Traspaso acordado hacia{' '}
+                        <span className="font-semibold text-white">
+                          {pendingOutgoingByPlayerId.get(selectedPlayer.id)!.toClubName}
                         </span>
-                        <span className="text-[11px] font-mono text-emerald-400">
-                          +2 a +4 OVR
+                        . Seguirá disponible en tu plantel hasta la apertura de la ventana (
+                        <span className="font-mono">
+                          {pendingOutgoingByPlayerId.get(selectedPlayer.id)!.joinsOnDateISO}
                         </span>
-                      </button>
-                    )}
+                        ).
+                      </div>
+                    ) : (
+                      <>
+                        {onLoanPlayer && squad.length > meta.startersCount + 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = onLoanPlayer(selectedPlayer.id);
+                              setLoanFeedback({
+                                text: res.error ?? res.message,
+                                isError: Boolean(res.error),
+                              });
+                              setSelectedPlayerId(null);
+                            }}
+                            className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-[#707ef9]/35 px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5 text-sm text-white">
+                              <Send className="w-4 h-4 text-[#a5b0ff]" />
+                              <span>Enviar a préstamo (1 temporada)</span>
+                            </span>
+                            <span className="text-[11px] font-mono text-emerald-400">
+                              +2 a +4 OVR
+                            </span>
+                          </button>
+                        )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onToggleTransferList(selectedPlayer.id);
-                        setSelectedPlayerId(null);
-                      }}
-                      className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2.5 text-sm text-white">
-                        <Tag className="w-4 h-4 text-amber-400" />
-                        <span>
-                          {selectedPlayer.transferListed
-                            ? 'Quitar de la lista de transferibles'
-                            : 'Poner en venta (transferible)'}
-                        </span>
-                      </span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleTransferList(selectedPlayer.id);
+                            setSelectedPlayerId(null);
+                          }}
+                          className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 text-sm text-white">
+                            <Tag className="w-4 h-4 text-amber-400" />
+                            <span>
+                              {selectedPlayer.transferListed
+                                ? 'Quitar de la lista de transferibles'
+                                : 'Poner en venta (transferible)'}
+                            </span>
+                          </span>
+                        </button>
 
-                    {squad.length > meta.startersCount + 1 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onReleasePlayer(selectedPlayer.id);
-                          setSelectedPlayerId(null);
-                        }}
-                        className="min-h-[42px] rounded-full border border-rose-500/25 hover:border-rose-400 text-rose-300 text-xs font-medium px-4 py-2.5 mt-1 cursor-pointer"
-                      >
-                        Liberar jugador (pasa a Agentes Libres)
-                      </button>
+                        {squad.length > meta.startersCount + 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onReleasePlayer(selectedPlayer.id);
+                              setSelectedPlayerId(null);
+                            }}
+                            className="min-h-[42px] rounded-full border border-rose-500/25 hover:border-rose-400 text-rose-300 text-xs font-medium px-4 py-2.5 mt-1 cursor-pointer"
+                          >
+                            Liberar jugador (pasa a Agentes Libres)
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
