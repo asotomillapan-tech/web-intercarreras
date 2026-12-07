@@ -855,7 +855,7 @@ export function createNewCareerState(params: {
     awardsHistory: [],
     totyGalaPendingYear: null,
     totyGalaCompletedYears: [],
-    ovrCalibrationVersion: 2,
+    ovrCalibrationVersion: 3,
   };
 
   return {

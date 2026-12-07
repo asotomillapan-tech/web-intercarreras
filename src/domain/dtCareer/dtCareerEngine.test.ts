@@ -6,10 +6,18 @@ import {
   buildDisciplineUniverse,
   CLUB_COLOR_SWATCHES,
   colorDistance,
+  CURRENT_OVR_CALIBRATION_VERSION,
   estimateClubExpectations,
+  recalibrateCareerSaveOvrs,
   resolveNonClashingKitColors,
   validateSquadAddition,
 } from './clubValuation';
+import {
+  getSuggestedInstructionsForPosition,
+  isGoalkeeperPositionText,
+  PLAYER_INSTRUCTIONS_BY_SPORT,
+  resolvePlayerInstruction,
+} from './tacticsCatalog';
 import {
   advanceToNextEvent,
   applyMatchResultToState,
@@ -994,9 +1002,9 @@ describe('DT Career Domain Engine', () => {
     sim = applyLiveFormationChange(sim, 'home', '1-3-1-2');
     assert.ok(sim.lastBanner.includes('1-3-1-2'));
     const entA = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 2)!;
-    const entB = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 4)!;
+    const entB = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 5)!;
     sim = applyLivePositionSwap(sim, 'home', entA.playerId, entB.playerId);
-    assert.equal(sim.entities.find((e) => e.playerId === entA.playerId)!.slotIndex, 4);
+    assert.equal(sim.entities.find((e) => e.playerId === entA.playerId)!.slotIndex, 5);
     sim = applyLiveInstructionChange(sim, 'home', entA.playerId, 'fwd_false9');
     assert.equal(sim.entities.find((e) => e.playerId === entA.playerId)!.instructionId, 'fwd_false9');
 
@@ -1085,6 +1093,193 @@ describe('DT Career Domain Engine', () => {
     assert.ok(
       updatedThread.messages.some((m) => m.sender === 'DT' && m.text.includes(String(customCounter).slice(0, 2))),
       'Custom counter-offer amount should be recorded in the negotiation thread'
+    );
+  });
+
+  it('NOT F.C: enforces 9 position-correlated instructions per F7 role, prevents "Por definir"/"Deportista" GK bug, repairs legacy saves, and keeps outfielders out of goal in live 2D sim', () => {
+    // 1. Goalkeeper text detection must reject "Por definir" and "Deportista"
+    assert.equal(isGoalkeeperPositionText('Por definir'), false);
+    assert.equal(isGoalkeeperPositionText('POR DEFINIR'), false);
+    assert.equal(isGoalkeeperPositionText('Deportista'), false);
+    assert.equal(isGoalkeeperPositionText('POR'), true);
+    assert.equal(isGoalkeeperPositionText('Portero'), true);
+    assert.equal(isGoalkeeperPositionText('Arquero'), true);
+    assert.equal(isGoalkeeperPositionText('GK'), true);
+
+    // 2. Fútbol 7 catalog must provide 9 instructions for each of the 4 positions (36 total)
+    const f7All = PLAYER_INSTRUCTIONS_BY_SPORT.futbol7;
+    assert.equal(f7All.length, 36, 'F7 should expose 36 total instructions (9 per position)');
+    for (const cat of ['PORTERO', 'DEFENSA', 'MEDIOCAMPO', 'ATAQUE'] as const) {
+      const count = f7All.filter((o) => o.category === cat).length;
+      assert.equal(count, 9, `F7 category ${cat} must have 9 instructions, got ${count}`);
+    }
+
+    // 3. Strict slot correlation: outfielders never get GK instructions, and GK never gets outfield instructions
+    const gkSuggested = getSuggestedInstructionsForPosition('futbol7', 'POR', 'GK', 0);
+    const defSuggested = getSuggestedInstructionsForPosition('futbol7', 'DEF', 'DEF', 1);
+    const midSuggested = getSuggestedInstructionsForPosition('futbol7', 'MED', 'MID', 3);
+    const fwdSuggested = getSuggestedInstructionsForPosition('futbol7', 'DEL', 'FWD', 6);
+    assert.equal(gkSuggested.length, 9);
+    assert.equal(defSuggested.length, 9);
+    assert.equal(midSuggested.length, 9);
+    assert.equal(fwdSuggested.length, 9);
+    assert.ok(defSuggested.every((o) => o.category === 'DEFENSA'));
+    assert.ok(midSuggested.every((o) => o.category === 'MEDIOCAMPO'));
+    assert.ok(fwdSuggested.every((o) => o.category === 'ATAQUE'));
+    assert.ok(gkSuggested.every((o) => o.category === 'PORTERO'));
+
+    const coercedDef = resolvePlayerInstruction('futbol7', 'gk_line', 'DEF', 'DEF', 1);
+    assert.equal(coercedDef.category, 'DEFENSA', 'Outfielder given gk_line must be coerced to DEFENSA');
+    const coercedGk = resolvePlayerInstruction('futbol7', 'fwd_poacher', 'POR', 'GK', 0);
+    assert.equal(coercedGk.category, 'PORTERO', 'Goalkeeper given fwd_poacher must be coerced to PORTERO');
+
+    // 4. Roster with "Por definir" and "Deportista" players must NOT assign POR to everyone
+    const teams = makeMockTeams();
+    const emptyStats = {
+      partidosJugados: 5,
+      goles: 1,
+      asistencias: 0,
+      tarjetasAmarillas: 0,
+      tarjetasRojas: 0,
+      puntos: 0,
+      rebotes: 0,
+      triples: 0,
+      faltas: 0,
+      aces: 0,
+      bloqueos: 0,
+    };
+    const messyPlayers: Player[] = Array.from({ length: 10 }, (_, idx) => ({
+      id: `messy-p-${idx}`,
+      teamId: 't-d1-0',
+      disciplineId: 'f7-h-1',
+      dorsal: idx + 1,
+      posicion: idx % 2 === 0 ? 'Por definir' : 'Deportista',
+      nombre: `Jugador${idx + 1}`,
+      apellidoPaterno: 'Prueba',
+      apellidoMaterno: 'UFRO',
+      carrera: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      rut: `20.000.00${idx}-1`,
+      numeroMatricula: `202600${idx}`,
+      correoInstitucional: `messy${idx}@ufromail.cl`,
+      nivelAcademico: 'Pregrado',
+      fechaNacimiento: '2004-05-10',
+      fotografia: '',
+      esSeleccionadoUfro: false,
+      stats: emptyStats,
+    }));
+
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, messyPlayers, [] as Match[]);
+    const club0 = clubs.find((c) => c.id === 't-d1-0')!;
+    const club0Players = players.filter((p) => p.teamId === club0.id);
+    const porCount = club0Players.filter((p) => p.position === 'POR').length;
+    assert.ok(porCount >= 1 && porCount <= 2, `Club with "Por definir"/"Deportista" players should have 1-2 GKs, got ${porCount}`);
+
+    // Also verify purely synthetic teams (like t-d1-1) never spawn half their squad as POR
+    const synthClubPlayers = players.filter((p) => p.teamId === 't-d1-1');
+    const synthPorCount = synthClubPlayers.filter((p) => p.position === 'POR').length;
+    assert.ok(synthPorCount >= 1 && synthPorCount <= 2, `Synthetic F7 squad should have 1-2 GKs, got ${synthPorCount}`);
+
+    // Only starter slot 0 may have a PORTERO instruction
+    const starter0Task = club0.tactics.specialTasks.find(
+      (t) => t.playerId === club0.tactics.starterIds[0]
+    );
+    assert.ok(
+      starter0Task && starter0Task.instruction?.startsWith('gk_'),
+      'Slot 0 starter must receive a goalkeeper instruction'
+    );
+    for (let sIdx = 1; sIdx < club0.tactics.starterIds.length; sIdx += 1) {
+      const pid = club0.tactics.starterIds[sIdx];
+      const task = club0.tactics.specialTasks.find((t) => t.playerId === pid);
+      assert.ok(
+        task && !task.instruction?.startsWith('gk_'),
+        `Outfield starter slot ${sIdx} must NOT have a goalkeeper instruction (got ${task?.instruction})`
+      );
+    }
+
+    // 5. Legacy save repair (v2 -> v3): even if a saved roster had all players as POR with gk_line, recalibration fixes them
+    let career = createNewCareerState({
+      managerName: 'Matías Rojas',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+    assert.equal(career.ovrCalibrationVersion, CURRENT_OVR_CALIBRATION_VERSION);
+
+    const corruptedLegacySave = {
+      ...career,
+      ovrCalibrationVersion: 2,
+      players: career.players.map((p) =>
+        p.teamId === 't-d1-0' ? { ...p, position: 'POR' } : p
+      ),
+      clubs: career.clubs.map((c) =>
+        c.id === 't-d1-0'
+          ? {
+              ...c,
+              tactics: {
+                ...c.tactics,
+                specialTasks: c.tactics.starterIds.map((pid) => ({
+                  playerId: pid,
+                  instruction: 'gk_line',
+                })),
+              },
+            }
+          : c
+      ),
+    };
+    const repaired = recalibrateCareerSaveOvrs(corruptedLegacySave, teams, messyPlayers, [] as Match[]);
+    assert.equal(repaired.ovrCalibrationVersion, CURRENT_OVR_CALIBRATION_VERSION);
+    const repairedClub0 = repaired.clubs.find((c) => c.id === 't-d1-0')!;
+    const repairedOutfieldGks = repairedClub0.tactics.starterIds
+      .slice(1)
+      .filter((pid) =>
+        repairedClub0.tactics.specialTasks
+          .find((t) => t.playerId === pid)
+          ?.instruction?.startsWith('gk_')
+      );
+    assert.equal(repairedOutfieldGks.length, 0, 'Legacy save repair must clear gk_* from all outfield starters');
+
+    // 6. Live 2D sim resilience: even if raw starters all carry position="POR", ONLY slot 0 stays near goal
+    const homeClub = repaired.clubs.find((c) => c.id === 't-d1-0')!;
+    const awayClub = repaired.clubs.find((c) => c.id === 't-d1-1')!;
+    const match = repaired.matches.find((m) => m.isUserMatch)!;
+    const allPorStarters = repaired.players
+      .filter((p) => p.teamId === homeClub.id)
+      .slice(0, 7)
+      .map((p) => ({ ...p, position: 'POR' }));
+    const awayStarters = repaired.players
+      .filter((p) => p.teamId === awayClub.id)
+      .slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters: allPorStarters,
+      awayStarters,
+      periodDurationSeconds: 25,
+    });
+    for (let t = 0; t < 30; t += 1) {
+      sim = stepLiveMatchSim(sim, 0.25, homeClub, awayClub, () => 0.45);
+    }
+    const homeEnts = sim.entities.filter((e) => e.side === 'home');
+    const homeGk = homeEnts.find((e) => e.slotIndex === 0)!;
+    const homeOutfield = homeEnts.filter((e) => (e.slotIndex ?? 0) > 0);
+    assert.ok(homeGk.x < 24, `Home GK (slot 0) should defend near goal, got x=${homeGk.x}`);
+    const campedOutfielders = homeOutfield.filter((e) => e.x < 16);
+    assert.equal(
+      campedOutfielders.length,
+      0,
+      `No outfield players should camp inside the goal box; found ${campedOutfielders.length} at x<16`
+    );
+    assert.ok(
+      homeOutfield.every((e) => !e.instructionId?.startsWith('gk_')),
+      'No outfield live entity may carry a gk_* instruction'
     );
   });
 });

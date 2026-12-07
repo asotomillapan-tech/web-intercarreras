@@ -1,5 +1,8 @@
 import type { SportType } from '../../types/tournament';
 
+export type SlotRoleGroup = 'GK' | 'DEF' | 'MID' | 'FWD';
+export type InstructionCategory = 'PORTERO' | 'DEFENSA' | 'MEDIOCAMPO' | 'ATAQUE' | 'GENERAL';
+
 export interface FormationSlotCoordinate {
   /** Normalized pitch coordinate on a 0..100 vertical pitch (for tactics board & modal). */
   x: number;
@@ -13,14 +16,14 @@ export interface FormationSlotCoordinate {
   /** Expected tactical role label shown on the pitch slot. */
   label: string;
   /** Canonical position group for matching & OVR/stat role checks. */
-  roleGroup: 'GK' | 'DEF' | 'MID' | 'FWD';
+  roleGroup: SlotRoleGroup;
 }
 
 export interface PlayerInstructionOption {
   id: string;
   label: string;
   shortLabel: string;
-  category: 'PORTERO' | 'DEFENSA' | 'MEDIOCAMPO' | 'ATAQUE' | 'GENERAL';
+  category: InstructionCategory;
   description: string;
   /** Gameplay modifiers directly consumed by matchSimEngine.ts */
   effects: {
@@ -42,10 +45,18 @@ export interface PlayerInstructionOption {
     staminaCost: number;
     /** When true, defender shadows the opponent's highest-OVR attacker */
     manMarkStar?: boolean;
-    /** When true, forward drops to link play & trigger wall passes */
+    /** When true, forward/mid drops to link play & trigger wall passes */
     dropToLink?: boolean;
-    /** When true, GK distributes long directly to attackers */
+    /** When true, player distributes long directly to attackers/opposite flank */
     longDistribution?: boolean;
+    /** When true, defender holds defensive line and does not cross past midfield */
+    holdLine?: boolean;
+    /** When true, wide player cuts/tucks inside during possession */
+    invertInside?: boolean;
+    /** When true, attacker stays high near halfway line for rapid counter-attacks */
+    stayForwardCounter?: boolean;
+    /** When true, goalkeeper pushes out aggressively as an extra field player in possession */
+    joinAttack?: boolean;
   };
 }
 
@@ -194,39 +205,39 @@ export function getFormationSlots(
 
 export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOption[]> = {
   futbol7: [
-    // Portero
-    {
-      id: 'gk_sweeper',
-      label: 'Portero Líbero (Salida con pies)',
-      shortLabel: 'Líbero',
-      category: 'PORTERO',
-      description: 'Se adelanta para cortar pases largos y ofrecer apoyo en la salida en corto.',
-      effects: {
-        attackXShift: 9,
-        defenseXShift: 5,
-        widthBias: 0,
-        shotBonus: 0,
-        passBonus: 0.16,
-        defendBonus: 0.12,
-        saveBonus: 0.02,
-        staminaCost: 1.08,
-      },
-    },
+    // ======================= PORTERO (9 instrucciones) =======================
     {
       id: 'gk_line',
       label: 'Bajo los Tres Palos',
       shortLabel: 'Bajo Palos',
       category: 'PORTERO',
-      description: 'Prioriza reflejos en la línea y achique seguro dentro del área chica.',
+      description: 'Prioriza reflejos puros sobre la línea y seguridad ante remates cercanos.',
       effects: {
         attackXShift: -3,
         defenseXShift: -2,
         widthBias: 0,
         shotBonus: 0,
         passBonus: -0.02,
-        defendBonus: 0.04,
-        saveBonus: 0.11,
-        staminaCost: 0.94,
+        defendBonus: 0.05,
+        saveBonus: 0.13,
+        staminaCost: 0.92,
+      },
+    },
+    {
+      id: 'gk_sweeper',
+      label: 'Portero Líbero (Salida con Pies)',
+      shortLabel: 'Líbero',
+      category: 'PORTERO',
+      description: 'Se adelanta fuera del área para cortar pases largos y dar salida limpia.',
+      effects: {
+        attackXShift: 11,
+        defenseXShift: 5,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.18,
+        defendBonus: 0.14,
+        saveBonus: 0.02,
+        staminaCost: 1.12,
       },
     },
     {
@@ -234,35 +245,141 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Saque Largo al Pivote',
       shortLabel: 'Saque Largo',
       category: 'PORTERO',
-      description: 'Lanza directo hacia los delanteros para saltar la presión rival y activar contras.',
+      description: 'Lanza directo a los delanteros para saltar la presión rival y activar contras.',
       effects: {
         attackXShift: 2,
         defenseXShift: 0,
         widthBias: 0,
         shotBonus: 0,
-        passBonus: 0.12,
+        passBonus: 0.14,
         defendBonus: 0.02,
-        saveBonus: 0.04,
+        saveBonus: 0.05,
         staminaCost: 1.0,
         longDistribution: true,
       },
     },
-    // Defensa
+    {
+      id: 'gk_short_build',
+      label: 'Salida en Corto Asociada',
+      shortLabel: 'Salida Corta',
+      category: 'PORTERO',
+      description: 'Asegura el primer pase raso al cierre o laterales para iniciar con posesión.',
+      effects: {
+        attackXShift: 5,
+        defenseXShift: 0,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.22,
+        defendBonus: 0.04,
+        saveBonus: 0.04,
+        staminaCost: 1.0,
+      },
+    },
+    {
+      id: 'gk_rusher',
+      label: 'Achique Agresivo 1 vs 1',
+      shortLabel: 'Achique 1v1',
+      category: 'PORTERO',
+      description: 'Sale veloz a cerrar ángulo cuando un atacante rival rompe la última línea.',
+      effects: {
+        attackXShift: 6,
+        defenseXShift: 7,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.02,
+        defendBonus: 0.16,
+        saveBonus: 0.1,
+        staminaCost: 1.1,
+      },
+    },
+    {
+      id: 'gk_quick_counter',
+      label: 'Contragolpe Relámpago',
+      shortLabel: 'Saque Rápido',
+      category: 'PORTERO',
+      description: 'Apenas ataja lanza inmediatamente al extremo o delantero desmarcado.',
+      effects: {
+        attackXShift: 3,
+        defenseXShift: 1,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.17,
+        defendBonus: 0.03,
+        saveBonus: 0.07,
+        staminaCost: 1.04,
+        longDistribution: true,
+      },
+    },
+    {
+      id: 'gk_aerial_boss',
+      label: 'Dueño del Área Chica',
+      shortLabel: 'Dueño Área',
+      category: 'PORTERO',
+      description: 'Domina centros cruzados y balones divididos protegiendo el punto penal.',
+      effects: {
+        attackXShift: 1,
+        defenseXShift: 3,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.04,
+        defendBonus: 0.12,
+        saveBonus: 0.11,
+        staminaCost: 1.02,
+      },
+    },
+    {
+      id: 'gk_seventh_man',
+      label: 'Arquero Jugador (7° de Campo)',
+      shortLabel: '7° Jugador',
+      category: 'PORTERO',
+      description: 'Se adelanta hasta tres cuartos en ataque posicional generando superioridad numérica.',
+      effects: {
+        attackXShift: 20,
+        defenseXShift: 4,
+        widthBias: 0,
+        shotBonus: 0.08,
+        passBonus: 0.2,
+        defendBonus: 0.06,
+        saveBonus: -0.05,
+        staminaCost: 1.24,
+        joinAttack: true,
+      },
+    },
+    {
+      id: 'gk_organizer',
+      label: 'Voz de Mando Defensiva',
+      shortLabel: 'Organizador',
+      category: 'PORTERO',
+      description: 'Ordena las marcas en bloque bajo y evita rebotes peligrosos en el área.',
+      effects: {
+        attackXShift: -1,
+        defenseXShift: -1,
+        widthBias: 0,
+        shotBonus: 0,
+        passBonus: 0.06,
+        defendBonus: 0.14,
+        saveBonus: 0.09,
+        staminaCost: 0.96,
+      },
+    },
+
+    // ======================= DEFENSA (9 instrucciones) =======================
     {
       id: 'def_anchor',
       label: 'Cierre Fijo (Último Hombre)',
       shortLabel: 'Cierre Fijo',
       category: 'DEFENSA',
-      description: 'Mantiene posición retrasada protegiendo el eje central y cubriendo espaldas.',
+      description: 'Mantiene posición retrasada sin cruzar el mediocampo, protegiendo espaldas.',
       effects: {
-        attackXShift: -8,
-        defenseXShift: -6,
-        widthBias: -8,
+        attackXShift: -10,
+        defenseXShift: -7,
+        widthBias: -9,
         shotBonus: -0.08,
         passBonus: 0.06,
-        defendBonus: 0.22,
+        defendBonus: 0.24,
         saveBonus: 0,
-        staminaCost: 0.92,
+        staminaCost: 0.9,
+        holdLine: true,
       },
     },
     {
@@ -270,16 +387,16 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Carrilero con Proyección',
       shortLabel: 'Carrilero',
       category: 'DEFENSA',
-      description: 'Sube por la banda en ataque para doblar al volante y tirar centros rasos.',
+      description: 'Sube por la banda en ataque doblando al volante para tirar centros rasos.',
       effects: {
-        attackXShift: 15,
-        defenseXShift: 4,
-        widthBias: 16,
+        attackXShift: 16,
+        defenseXShift: 3,
+        widthBias: 18,
         shotBonus: 0.06,
-        passBonus: 0.14,
+        passBonus: 0.15,
         defendBonus: -0.04,
         saveBonus: 0,
-        staminaCost: 1.24,
+        staminaCost: 1.25,
       },
     },
     {
@@ -287,13 +404,13 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Central con Salida Limpia',
       shortLabel: 'Salida Limpia',
       category: 'DEFENSA',
-      description: 'Rompe la primera línea rival filtrando pases verticales al mediocampo.',
+      description: 'Rompe la primera presión rival filtrando pases verticales al mediocampo.',
       effects: {
-        attackXShift: 5,
+        attackXShift: 6,
         defenseXShift: -1,
-        widthBias: -3,
+        widthBias: -4,
         shotBonus: 0.02,
-        passBonus: 0.2,
+        passBonus: 0.22,
         defendBonus: 0.08,
         saveBonus: 0,
         staminaCost: 1.05,
@@ -304,33 +421,122 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Marca Personal a la Figura',
       shortLabel: 'Marca Personal',
       category: 'DEFENSA',
-      description: 'Persigue de cerca al jugador rival de mayor OVR para anular sus recepciones.',
+      description: 'Persigue sombra a sombra al atacante de mayor OVR rival para anularlo.',
       effects: {
-        attackXShift: -4,
-        defenseXShift: 4,
+        attackXShift: -5,
+        defenseXShift: 5,
         widthBias: 0,
         shotBonus: -0.06,
         passBonus: -0.02,
-        defendBonus: 0.24,
+        defendBonus: 0.25,
         saveBonus: 0,
         staminaCost: 1.22,
         manMarkStar: true,
       },
     },
-    // Mediocampo
+    {
+      id: 'def_stopper',
+      label: 'Defensor Anticipador (Stopper)',
+      shortLabel: 'Anticipador',
+      category: 'DEFENSA',
+      description: 'Salta agresivamente a cortar pases antes de que el delantero pueda girar.',
+      effects: {
+        attackXShift: 1,
+        defenseXShift: 9,
+        widthBias: -4,
+        shotBonus: 0,
+        passBonus: 0.04,
+        defendBonus: 0.22,
+        saveBonus: 0,
+        staminaCost: 1.18,
+      },
+    },
+    {
+      id: 'def_inverted',
+      label: 'Lateral Invertido (Interior)',
+      shortLabel: 'Lat. Invertido',
+      category: 'DEFENSA',
+      description: 'En posesión se cierra al centro formando doble pivote junto al mediocampo.',
+      effects: {
+        attackXShift: 9,
+        defenseXShift: 0,
+        widthBias: -15,
+        shotBonus: 0.03,
+        passBonus: 0.18,
+        defendBonus: 0.12,
+        saveBonus: 0,
+        staminaCost: 1.14,
+        invertInside: true,
+      },
+    },
+    {
+      id: 'def_sweeper_cover',
+      label: 'Cobertura Diagonal (Escoba)',
+      shortLabel: 'Cobertura',
+      category: 'DEFENSA',
+      description: 'Bascula detrás de su compañero para barrer balones filtrados a la espalda.',
+      effects: {
+        attackXShift: -8,
+        defenseXShift: -5,
+        widthBias: -6,
+        shotBonus: -0.05,
+        passBonus: 0.08,
+        defendBonus: 0.21,
+        saveBonus: 0,
+        staminaCost: 0.98,
+        holdLine: true,
+      },
+    },
+    {
+      id: 'def_overlap_shooter',
+      label: 'Lateral con Remate Exterior',
+      shortLabel: 'Remate Ext.',
+      category: 'DEFENSA',
+      description: 'Acompaña la jugada por fuera y busca perfil cambiado para rematar de media distancia.',
+      effects: {
+        attackXShift: 13,
+        defenseXShift: 1,
+        widthBias: 10,
+        shotBonus: 0.16,
+        passBonus: 0.08,
+        defendBonus: -0.02,
+        saveBonus: 0,
+        staminaCost: 1.18,
+      },
+    },
+    {
+      id: 'def_long_switch',
+      label: 'Cambio de Frente Largo',
+      shortLabel: 'Cambio Frente',
+      category: 'DEFENSA',
+      description: 'Lanza pases cruzados largos desde el fondo hacia el costado libre.',
+      effects: {
+        attackXShift: -3,
+        defenseXShift: -3,
+        widthBias: 4,
+        shotBonus: 0,
+        passBonus: 0.2,
+        defendBonus: 0.12,
+        saveBonus: 0,
+        staminaCost: 1.0,
+        longDistribution: true,
+      },
+    },
+
+    // ======================= MEDIOCAMPO (9 instrucciones) =======================
     {
       id: 'mid_pivot',
       label: 'Pivote Equilibrio / Destructor',
       shortLabel: 'Pivote',
       category: 'MEDIOCAMPO',
-      description: 'Sostiene el triángulo central, corta contragolpes y asegura la primera entrega.',
+      description: 'Sostiene el triángulo central, corta contras y asegura la primera entrega.',
       effects: {
         attackXShift: -6,
-        defenseXShift: -4,
-        widthBias: -10,
+        defenseXShift: -5,
+        widthBias: -11,
         shotBonus: -0.04,
-        passBonus: 0.12,
-        defendBonus: 0.22,
+        passBonus: 0.13,
+        defendBonus: 0.23,
         saveBonus: 0,
         staminaCost: 1.06,
       },
@@ -342,11 +548,11 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       category: 'MEDIOCAMPO',
       description: 'Flota entre líneas buscando paredes y pases filtrados decisivos al área.',
       effects: {
-        attackXShift: 8,
-        defenseXShift: 2,
+        attackXShift: 9,
+        defenseXShift: 1,
         widthBias: -6,
         shotBonus: 0.08,
-        passBonus: 0.26,
+        passBonus: 0.27,
         defendBonus: -0.04,
         saveBonus: 0,
         staminaCost: 1.04,
@@ -357,14 +563,14 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Box-to-Box (Ida y Vuelta)',
       shortLabel: 'Box-to-Box',
       category: 'MEDIOCAMPO',
-      description: 'Acompaña todas las jugadas: llega al área rival y repliega rápido en defensa.',
+      description: 'Acompaña todas las jugadas: pisa el área rival y repliega a toda velocidad.',
       effects: {
-        attackXShift: 11,
-        defenseXShift: -3,
+        attackXShift: 12,
+        defenseXShift: -4,
         widthBias: 0,
-        shotBonus: 0.12,
-        passBonus: 0.08,
-        defendBonus: 0.12,
+        shotBonus: 0.13,
+        passBonus: 0.09,
+        defendBonus: 0.13,
         saveBonus: 0,
         staminaCost: 1.28,
       },
@@ -374,31 +580,118 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Extremo Abierto / Diagonal',
       shortLabel: 'Extremo',
       category: 'MEDIOCAMPO',
-      description: 'Estira la cancha por fuera y traza diagonales al área para rematar cruzado.',
+      description: 'Estira la cancha pegado a la línea y recorta en diagonal hacia el área.',
       effects: {
-        attackXShift: 13,
-        defenseXShift: 5,
+        attackXShift: 14,
+        defenseXShift: 4,
         widthBias: 18,
-        shotBonus: 0.14,
+        shotBonus: 0.15,
         passBonus: 0.11,
         defendBonus: -0.06,
         saveBonus: 0,
         staminaCost: 1.16,
       },
     },
-    // Ataque
+    {
+      id: 'mid_regista',
+      label: 'Organizador Retrasado (Regista)',
+      shortLabel: 'Regista',
+      category: 'MEDIOCAMPO',
+      description: 'Desciende junto a los defensas para dictar el ritmo y lanzar pases precisos.',
+      effects: {
+        attackXShift: -7,
+        defenseXShift: -3,
+        widthBias: -8,
+        shotBonus: 0.02,
+        passBonus: 0.26,
+        defendBonus: 0.08,
+        saveBonus: 0,
+        staminaCost: 1.0,
+        dropToLink: true,
+      },
+    },
+    {
+      id: 'mid_mezzala',
+      label: 'Interior de Ruptura (Mezzala)',
+      shortLabel: 'Mezzala',
+      category: 'MEDIOCAMPO',
+      description: 'Ataca el pasillo intermedio entre central y lateral generando superioridades.',
+      effects: {
+        attackXShift: 11,
+        defenseXShift: 2,
+        widthBias: 11,
+        shotBonus: 0.12,
+        passBonus: 0.16,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.18,
+      },
+    },
+    {
+      id: 'mid_ballwinner',
+      label: 'Recuperador en Presión',
+      shortLabel: 'Recuperador',
+      category: 'MEDIOCAMPO',
+      description: 'Persigue agresivamente al poseedor rival en zona media para robar rápido.',
+      effects: {
+        attackXShift: 2,
+        defenseXShift: 11,
+        widthBias: -3,
+        shotBonus: -0.02,
+        passBonus: 0.05,
+        defendBonus: 0.26,
+        saveBonus: 0,
+        staminaCost: 1.26,
+      },
+    },
+    {
+      id: 'mid_shadow_striker',
+      label: 'Llegador de Segunda Línea',
+      shortLabel: 'Llegador',
+      category: 'MEDIOCAMPO',
+      description: 'Aprovecha los huecos que abre el delantero para llegar al área y definir.',
+      effects: {
+        attackXShift: 16,
+        defenseXShift: 2,
+        widthBias: -5,
+        shotBonus: 0.21,
+        passBonus: 0.06,
+        defendBonus: -0.05,
+        saveBonus: 0,
+        staminaCost: 1.15,
+      },
+    },
+    {
+      id: 'mid_wall_pass',
+      label: 'Especialista en Paredes Cortas',
+      shortLabel: 'Paredes',
+      category: 'MEDIOCAMPO',
+      description: 'Teje triangulaciones rápidas a un toque en F7 para romper bloques cerrados.',
+      effects: {
+        attackXShift: 5,
+        defenseXShift: 0,
+        widthBias: -4,
+        shotBonus: 0.06,
+        passBonus: 0.23,
+        defendBonus: 0.06,
+        saveBonus: 0,
+        staminaCost: 1.1,
+      },
+    },
+
+    // ======================= ATAQUE (9 instrucciones) =======================
     {
       id: 'fwd_poacher',
       label: 'Cazagoles / Desmarque al Área',
       shortLabel: 'Cazagoles',
       category: 'ATAQUE',
-      description: 'Fija a los defensas rivales y ataca el espacio al primer toque para definir.',
+      description: 'Fija a los centrales cerca del área y define al primer toque.',
       effects: {
-        attackXShift: 12,
-        defenseXShift: 10,
+        attackXShift: 14,
+        defenseXShift: 11,
         widthBias: -6,
-        shotBonus: 0.24,
-        passBonus: -0.05,
+        shotBonus: 0.25,
+        passBonus: -0.04,
         defendBonus: -0.08,
         saveBonus: 0,
         staminaCost: 0.96,
@@ -409,13 +702,13 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Falso 9 (Apoyo y Paredes)',
       shortLabel: 'Falso 9',
       category: 'ATAQUE',
-      description: 'Desciende al mediocampo para asociarse en pared y abrir huecos a los volantes.',
+      description: 'Desciende al mediocampo para asociarse, atraer marcas y habilitar volantes.',
       effects: {
-        attackXShift: -9,
+        attackXShift: -8,
         defenseXShift: 2,
-        widthBias: -4,
-        shotBonus: 0.04,
-        passBonus: 0.24,
+        widthBias: -5,
+        shotBonus: 0.05,
+        passBonus: 0.25,
         defendBonus: 0.06,
         saveBonus: 0,
         staminaCost: 1.08,
@@ -427,16 +720,121 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       label: 'Presión Alta en Salida',
       shortLabel: 'Presión Alta',
       category: 'ATAQUE',
-      description: 'Ahoga al cierre y al portero rival para forzar robos cerca del área contraria.',
+      description: 'Asfixia al arquero y cierre rival para forzar robos cerca del área contraria.',
       effects: {
-        attackXShift: 8,
+        attackXShift: 9,
         defenseXShift: 16,
         widthBias: 0,
-        shotBonus: 0.1,
+        shotBonus: 0.11,
         passBonus: 0.04,
-        defendBonus: 0.2,
+        defendBonus: 0.22,
         saveBonus: 0,
         staminaCost: 1.3,
+      },
+    },
+    {
+      id: 'fwd_target',
+      label: 'Pivote Ofensivo (De Espaldas)',
+      shortLabel: 'Pivote 9',
+      category: 'ATAQUE',
+      description: 'Recibe de espaldas al arco, aguanta la marca física y descarga de frente.',
+      effects: {
+        attackXShift: 7,
+        defenseXShift: 5,
+        widthBias: -9,
+        shotBonus: 0.14,
+        passBonus: 0.18,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.04,
+        dropToLink: true,
+      },
+    },
+    {
+      id: 'fwd_inside_cut',
+      label: 'Extremo a Pierna Cambiada',
+      shortLabel: 'Diagonal Int.',
+      category: 'ATAQUE',
+      description: 'Parte abierto por banda y recorta hacia el eje buscando tiro colocado.',
+      effects: {
+        attackXShift: 12,
+        defenseXShift: 6,
+        widthBias: 15,
+        shotBonus: 0.21,
+        passBonus: 0.08,
+        defendBonus: -0.04,
+        saveBonus: 0,
+        staminaCost: 1.16,
+        invertInside: true,
+      },
+    },
+    {
+      id: 'fwd_channel_runner',
+      label: 'Ruptura a la Espalda',
+      shortLabel: 'Al Espacio',
+      category: 'ATAQUE',
+      description: 'Pica constantemente al espacio vacío detrás de la defensa en transición.',
+      effects: {
+        attackXShift: 17,
+        defenseXShift: 12,
+        widthBias: 7,
+        shotBonus: 0.2,
+        passBonus: 0.04,
+        defendBonus: -0.04,
+        saveBonus: 0,
+        staminaCost: 1.22,
+      },
+    },
+    {
+      id: 'fwd_complete',
+      label: 'Delantero Completo (Libre)',
+      shortLabel: 'Completo',
+      category: 'ATAQUE',
+      description: 'Alterna apoyos asociativos con desmarques al área leyendo el espacio libre.',
+      effects: {
+        attackXShift: 8,
+        defenseXShift: 5,
+        widthBias: 0,
+        shotBonus: 0.17,
+        passBonus: 0.14,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.14,
+      },
+    },
+    {
+      id: 'fwd_counter_spear',
+      label: 'Punta de Contragolpe',
+      shortLabel: 'Contragolpe',
+      category: 'ATAQUE',
+      description: 'Queda descolgado cerca de mitad de cancha listo para explotar cada robo.',
+      effects: {
+        attackXShift: 15,
+        defenseXShift: 15,
+        widthBias: 0,
+        shotBonus: 0.22,
+        passBonus: 0.05,
+        defendBonus: -0.1,
+        saveBonus: 0,
+        staminaCost: 0.9,
+        stayForwardCounter: true,
+      },
+    },
+    {
+      id: 'fwd_wide_support',
+      label: 'Segundo Punta Asociativo',
+      shortLabel: '2° Punta',
+      category: 'ATAQUE',
+      description: 'Conecta mediocampo y área rival ofreciendo pared y remate de media distancia.',
+      effects: {
+        attackXShift: 3,
+        defenseXShift: 3,
+        widthBias: 6,
+        shotBonus: 0.15,
+        passBonus: 0.19,
+        defendBonus: 0.05,
+        saveBonus: 0,
+        staminaCost: 1.12,
       },
     },
   ],
@@ -459,6 +857,23 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       },
     },
     {
+      id: 'bk_combo_guard',
+      label: 'Escolta Anotador (Pick & Pop)',
+      shortLabel: 'Combo Guard',
+      category: 'MEDIOCAMPO',
+      description: 'Alterna creación con tiros tras bote saliendo de cortinas indirectas.',
+      effects: {
+        attackXShift: 4,
+        defenseXShift: 2,
+        widthBias: 8,
+        shotBonus: 0.16,
+        passBonus: 0.14,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.12,
+      },
+    },
+    {
       id: 'bk_sharpshooter',
       label: 'Tirador de Perímetro (3 pts)',
       shortLabel: 'Triplero',
@@ -467,8 +882,8 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       effects: {
         attackXShift: 6,
         defenseXShift: 0,
-        widthBias: 14,
-        shotBonus: 0.22,
+        widthBias: 16,
+        shotBonus: 0.23,
         passBonus: 0.02,
         defendBonus: -0.04,
         saveBonus: 0,
@@ -485,11 +900,28 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         attackXShift: 12,
         defenseXShift: 4,
         widthBias: -4,
-        shotBonus: 0.18,
+        shotBonus: 0.19,
         passBonus: 0.1,
         defendBonus: 0.02,
         saveBonus: 0,
         staminaCost: 1.18,
+      },
+    },
+    {
+      id: 'bk_two_way_wing',
+      label: 'Alero 3&D (Triple y Defensa)',
+      shortLabel: 'Alero 3&D',
+      category: 'ATAQUE',
+      description: 'Abre la cancha en las esquinas y marca fuerte al perimetral rival.',
+      effects: {
+        attackXShift: 5,
+        defenseXShift: 6,
+        widthBias: 14,
+        shotBonus: 0.14,
+        passBonus: 0.06,
+        defendBonus: 0.16,
+        saveBonus: 0,
+        staminaCost: 1.16,
       },
     },
     {
@@ -527,6 +959,23 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         staminaCost: 1.02,
       },
     },
+    {
+      id: 'bk_post_scorer',
+      label: 'Pívot Dominante en Pintura',
+      shortLabel: 'Poste Bajo',
+      category: 'DEFENSA',
+      description: 'Sella en el poste bajo buscando canastas de alto porcentaje y rebotes ofensivos.',
+      effects: {
+        attackXShift: 10,
+        defenseXShift: -5,
+        widthBias: -10,
+        shotBonus: 0.2,
+        passBonus: 0.06,
+        defendBonus: 0.14,
+        saveBonus: 0.06,
+        staminaCost: 1.12,
+      },
+    },
   ],
   basquetbol3x3: [
     {
@@ -547,6 +996,23 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       },
     },
     {
+      id: 'bk3_iso_creator',
+      label: 'Creador en 1 vs 1',
+      shortLabel: 'Aislamiento',
+      category: 'MEDIOCAMPO',
+      description: 'Rompe a su marca desde el drible forzando ayudas para asistir o definir.',
+      effects: {
+        attackXShift: 9,
+        defenseXShift: 3,
+        widthBias: 4,
+        shotBonus: 0.18,
+        passBonus: 0.14,
+        defendBonus: 0.02,
+        saveBonus: 0,
+        staminaCost: 1.18,
+      },
+    },
+    {
       id: 'bk3_sniper',
       label: 'Especialista Arco de 2 pts',
       shortLabel: 'Tirador 2pts',
@@ -556,11 +1022,28 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         attackXShift: 2,
         defenseXShift: 0,
         widthBias: 15,
-        shotBonus: 0.22,
+        shotBonus: 0.23,
         passBonus: 0.04,
         defendBonus: -0.02,
         saveBonus: 0,
         staminaCost: 1.04,
+      },
+    },
+    {
+      id: 'bk3_cutter',
+      label: 'Cortador Backdoor al Aro',
+      shortLabel: 'Corte Aro',
+      category: 'ATAQUE',
+      description: 'Corta sin balón por la línea de fondo para bandejas limpias.',
+      effects: {
+        attackXShift: 12,
+        defenseXShift: 4,
+        widthBias: -4,
+        shotBonus: 0.19,
+        passBonus: 0.08,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.16,
       },
     },
     {
@@ -581,6 +1064,23 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         manMarkStar: true,
       },
     },
+    {
+      id: 'bk3_glass_cleaner',
+      label: 'Reboteador y Salida Rápida',
+      shortLabel: 'Reboteador',
+      category: 'DEFENSA',
+      description: 'Asegura cada rebote defensivo y despeja de inmediato fuera del arco.',
+      effects: {
+        attackXShift: 3,
+        defenseXShift: -8,
+        widthBias: -6,
+        shotBonus: 0.06,
+        passBonus: 0.14,
+        defendBonus: 0.2,
+        saveBonus: 0.08,
+        staminaCost: 1.08,
+      },
+    },
   ],
   voleibol: [
     {
@@ -594,10 +1094,27 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         defenseXShift: 0,
         widthBias: 0,
         shotBonus: 0.04,
-        passBonus: 0.24,
+        passBonus: 0.25,
         defendBonus: 0.06,
         saveBonus: 0,
         staminaCost: 1.05,
+      },
+    },
+    {
+      id: 'vb_setter_dump',
+      label: 'Armador con Toque Sorpresa',
+      shortLabel: 'Toque Red',
+      category: 'MEDIOCAMPO',
+      description: 'Engaña al bloqueo rival definiendo de segundo toque cuando hay hueco.',
+      effects: {
+        attackXShift: 6,
+        defenseXShift: 2,
+        widthBias: 0,
+        shotBonus: 0.14,
+        passBonus: 0.18,
+        defendBonus: 0.04,
+        saveBonus: 0,
+        staminaCost: 1.1,
       },
     },
     {
@@ -618,20 +1135,20 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
       },
     },
     {
-      id: 'vb_wall_block',
-      label: 'Muro en la Red (Bloqueo)',
-      shortLabel: 'Bloqueo Red',
-      category: 'DEFENSA',
-      description: 'Prioriza lectura y cierre en la red para frenar remates rivales.',
+      id: 'vb_pipe_attack',
+      label: 'Ataque Zaguero (Pipe)',
+      shortLabel: 'Ataque Pipe',
+      category: 'ATAQUE',
+      description: 'Sorprende atacando desde segunda línea por el centro de la cancha.',
       effects: {
-        attackXShift: 4,
-        defenseXShift: 6,
+        attackXShift: 5,
+        defenseXShift: -2,
         widthBias: -4,
-        shotBonus: 0.06,
-        passBonus: 0.02,
-        defendBonus: 0.24,
-        saveBonus: 0.12,
-        staminaCost: 1.1,
+        shotBonus: 0.2,
+        passBonus: 0.06,
+        defendBonus: 0.08,
+        saveBonus: 0,
+        staminaCost: 1.14,
       },
     },
     {
@@ -649,6 +1166,40 @@ export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOp
         defendBonus: 0.04,
         saveBonus: 0,
         staminaCost: 1.08,
+      },
+    },
+    {
+      id: 'vb_wall_block',
+      label: 'Muro en la Red (Bloqueo)',
+      shortLabel: 'Bloqueo Red',
+      category: 'DEFENSA',
+      description: 'Prioriza lectura y cierre en la red para frenar remates rivales.',
+      effects: {
+        attackXShift: 4,
+        defenseXShift: 6,
+        widthBias: -4,
+        shotBonus: 0.06,
+        passBonus: 0.02,
+        defendBonus: 0.24,
+        saveBonus: 0.12,
+        staminaCost: 1.1,
+      },
+    },
+    {
+      id: 'vb_quick_middle',
+      label: 'Central de Primer Tiempo',
+      shortLabel: '1° Tiempo',
+      category: 'DEFENSA',
+      description: 'Fija al central rival atacando pelotas cortas y doblando bloqueos en puntas.',
+      effects: {
+        attackXShift: 7,
+        defenseXShift: 5,
+        widthBias: -2,
+        shotBonus: 0.16,
+        passBonus: 0.04,
+        defendBonus: 0.18,
+        saveBonus: 0.08,
+        staminaCost: 1.15,
       },
     },
     {
@@ -680,73 +1231,234 @@ const LEGACY_INSTRUCTION_MAP: Record<string, string> = {
   'Marca personal a la figura rival': 'def_manmark',
 };
 
-export function resolvePlayerInstruction(
-  sportType: SportType,
-  rawInstruction?: string | null,
-  fallbackPosition?: string
-): PlayerInstructionOption {
-  const catalog = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? PLAYER_INSTRUCTIONS_BY_SPORT.futbol7;
-  if (rawInstruction) {
-    const direct = catalog.find(
-      (opt) => opt.id === rawInstruction || opt.label === rawInstruction || opt.shortLabel === rawInstruction
-    );
-    if (direct) return direct;
-    const mappedId = LEGACY_INSTRUCTION_MAP[rawInstruction];
-    if (mappedId) {
-      const mapped = catalog.find((opt) => opt.id === mappedId);
-      if (mapped) return mapped;
-    }
-  }
-  const fallbackId = getDefaultInstructionForPosition(sportType, fallbackPosition ?? '', 0);
-  return catalog.find((opt) => opt.id === fallbackId) ?? catalog[0];
+/**
+ * Strictly checks whether a raw position string refers to a real Goalkeeper.
+ * Explicitly avoids matching substrings like "Por definir" or "Deportista".
+ */
+export function isGoalkeeperPositionText(rawPos?: string | null): boolean {
+  const up = (rawPos || '').trim().toUpperCase();
+  if (!up || up.includes('POR DEFINIR') || up.includes('DEPORTISTA')) return false;
+  return (
+    up === 'POR' ||
+    up === 'GK' ||
+    up === 'ARQ' ||
+    /^PORTER[OA]\b/.test(up) ||
+    /\bARQUER[OA]\b/.test(up) ||
+    /\bGUARDAMETA\b/.test(up) ||
+    /\bGOALKEEPER\b/.test(up)
+  );
 }
 
-export function getSuggestedInstructionsForPosition(
+/**
+ * Maps a slot roleGroup (authoritative when on the pitch) or player position string
+ * to its canonical instruction category.
+ */
+export function getInstructionCategoryForPosition(
   sportType: SportType,
-  position: string
-): PlayerInstructionOption[] {
-  const catalog = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? PLAYER_INSTRUCTIONS_BY_SPORT.futbol7;
-  if (sportType !== 'futbol7') return catalog;
-  const up = position.toUpperCase();
-  const primaryCat: PlayerInstructionOption['category'] =
-    up.includes('POR') || up.includes('ARQ')
-      ? 'PORTERO'
-      : up.includes('DEF') || up.includes('LAT') || up.includes('CIERRE')
-        ? 'DEFENSA'
-        : up.includes('MED') || up.includes('VOL') || up.includes('PIV') || up.includes('EXT')
-          ? 'MEDIOCAMPO'
-          : 'ATAQUE';
-  return [
-    ...catalog.filter((c) => c.category === primaryCat),
-    ...catalog.filter((c) => c.category !== primaryCat),
-  ];
+  position?: string,
+  slotRoleGroup?: SlotRoleGroup,
+  slotIndex: number = -1
+): InstructionCategory {
+  if (sportType === 'futbol7') {
+    if (slotRoleGroup === 'GK') return 'PORTERO';
+    if (slotRoleGroup === 'DEF') return 'DEFENSA';
+    if (slotRoleGroup === 'MID') return 'MEDIOCAMPO';
+    if (slotRoleGroup === 'FWD') return 'ATAQUE';
+    if (slotIndex === 0) return 'PORTERO';
+
+    const up = (position || '').trim().toUpperCase();
+    if (isGoalkeeperPositionText(up)) return 'PORTERO';
+    if (
+      up === 'DEF' ||
+      up.includes('DEFENSA') ||
+      up.includes('LATERAL') ||
+      up.includes('CENTRAL') ||
+      up.includes('CIERRE') ||
+      up.startsWith('LAT')
+    ) {
+      return 'DEFENSA';
+    }
+    if (
+      up === 'MED' ||
+      up.includes('MEDIO') ||
+      up.includes('VOLANTE') ||
+      up.includes('PIVOTE') ||
+      up.includes('ENGANCHE') ||
+      up.startsWith('VOL') ||
+      up.startsWith('EXT')
+    ) {
+      return 'MEDIOCAMPO';
+    }
+    return 'ATAQUE';
+  }
+
+  if (sportType === 'voleibol') {
+    if (slotRoleGroup === 'GK') return 'PORTERO';
+    if (slotRoleGroup === 'DEF') return 'DEFENSA';
+    if (slotRoleGroup === 'MID') return 'MEDIOCAMPO';
+    if (slotRoleGroup === 'FWD') return 'ATAQUE';
+    const up = (position || '').toUpperCase();
+    if (up.includes('LÍB') || up.includes('LIB')) return 'PORTERO';
+    if (up.includes('CENT')) return 'DEFENSA';
+    if (up.includes('ARM')) return 'MEDIOCAMPO';
+    return 'ATAQUE';
+  }
+
+  // Básquetbol 5v5 & 3x3
+  if (slotRoleGroup === 'DEF') return 'DEFENSA';
+  if (slotRoleGroup === 'MID') return 'MEDIOCAMPO';
+  if (slotRoleGroup === 'FWD') return 'ATAQUE';
+  const up = (position || '').toUpperCase();
+  if (up.includes('PÍVOT') || up.includes('PIVOT') || up.includes('ALA')) return 'DEFENSA';
+  if (up.includes('BASE') || up.includes('ESC')) return 'MEDIOCAMPO';
+  return 'ATAQUE';
+}
+
+export function getCategoryDisplayLabel(
+  sportType: SportType,
+  category: InstructionCategory
+): string {
+  if (sportType === 'futbol7') {
+    if (category === 'PORTERO') return 'Portero';
+    if (category === 'DEFENSA') return 'Defensa';
+    if (category === 'MEDIOCAMPO') return 'Mediocampo';
+    if (category === 'ATAQUE') return 'Delantero';
+  }
+  if (sportType === 'voleibol') {
+    if (category === 'PORTERO') return 'Líbero / Defensa';
+    if (category === 'DEFENSA') return 'Central / Bloqueo';
+    if (category === 'MEDIOCAMPO') return 'Armador';
+    if (category === 'ATAQUE') return 'Punta / Opuesto';
+  }
+  if (category === 'DEFENSA') return 'Interior / Pívot';
+  if (category === 'MEDIOCAMPO') return 'Base / Escolta';
+  return 'Alero / Perímetro';
 }
 
 export function getDefaultInstructionForPosition(
   sportType: SportType,
   position: string,
-  slotIndex: number
+  slotIndex: number = -1,
+  slotRoleGroup?: SlotRoleGroup
 ): string {
+  const category = getInstructionCategoryForPosition(sportType, position, slotRoleGroup, slotIndex);
+  const idx = Math.max(0, slotIndex);
+
   if (sportType === 'futbol7') {
-    const up = position.toUpperCase();
-    if (up.includes('POR') || up.includes('ARQ') || slotIndex === 0) return 'gk_line';
-    if (up.includes('DEF')) return slotIndex === 1 ? 'def_anchor' : 'def_wingback';
-    if (up.includes('MED') || up.includes('VOL')) return slotIndex % 2 === 0 ? 'mid_playmaker' : 'mid_pivot';
-    return slotIndex % 2 === 0 ? 'fwd_poacher' : 'fwd_false9';
+    if (category === 'PORTERO') return 'gk_line';
+    if (category === 'DEFENSA') {
+      const defaults = ['def_anchor', 'def_wingback', 'def_ballplaying'];
+      return defaults[idx % defaults.length];
+    }
+    if (category === 'MEDIOCAMPO') {
+      const defaults = ['mid_pivot', 'mid_playmaker', 'mid_boxtobox', 'mid_winger'];
+      return defaults[idx % defaults.length];
+    }
+    const fwdDefaults = ['fwd_poacher', 'fwd_false9', 'fwd_press'];
+    return fwdDefaults[idx % fwdDefaults.length];
   }
+
   if (sportType === 'basquetbol') {
-    const up = position.toUpperCase();
-    if (up.includes('BASE')) return 'bk_floor_general';
-    if (up.includes('PÍVOT') || up.includes('ALA')) return 'bk_rim_protector';
-    return 'bk_sharpshooter';
+    if (category === 'MEDIOCAMPO') return idx % 2 === 0 ? 'bk_floor_general' : 'bk_combo_guard';
+    if (category === 'DEFENSA') return idx % 2 === 0 ? 'bk_rim_protector' : 'bk_post_scorer';
+    return idx % 2 === 0 ? 'bk_sharpshooter' : 'bk_slasher';
   }
   if (sportType === 'basquetbol3x3') {
-    if (slotIndex === 0) return 'bk3_pickroll';
-    if (slotIndex === 1) return 'bk3_sniper';
-    return 'bk3_stopper';
+    if (category === 'MEDIOCAMPO') return 'bk3_pickroll';
+    if (category === 'DEFENSA') return 'bk3_stopper';
+    return 'bk3_sniper';
   }
-  if (position.toUpperCase().includes('ARM')) return 'vb_fast_setter';
-  if (position.toUpperCase().includes('LÍB')) return 'vb_libero_cover';
-  if (position.toUpperCase().includes('CENT')) return 'vb_wall_block';
+  if (category === 'PORTERO') return 'vb_libero_cover';
+  if (category === 'DEFENSA') return 'vb_wall_block';
+  if (category === 'MEDIOCAMPO') return 'vb_fast_setter';
   return 'vb_power_spike';
+}
+
+/**
+ * Returns the position-correlated instructions for a player/slot.
+ * In Fútbol 7, strictly returns ONLY the 9 instructions belonging to the player's
+ * slot/position category so outfielders never receive Goalkeeper instructions (and vice-versa).
+ */
+export function getSuggestedInstructionsForPosition(
+  sportType: SportType,
+  position: string,
+  slotRoleGroup?: SlotRoleGroup,
+  slotIndex: number = -1
+): PlayerInstructionOption[] {
+  const catalog = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? PLAYER_INSTRUCTIONS_BY_SPORT.futbol7;
+  const primaryCat = getInstructionCategoryForPosition(
+    sportType,
+    position,
+    slotRoleGroup,
+    slotIndex
+  );
+  const matching = catalog.filter((c) => c.category === primaryCat);
+  if (sportType === 'futbol7') {
+    return matching;
+  }
+  return matching.length > 0
+    ? [...matching, ...catalog.filter((c) => c.category !== primaryCat)]
+    : catalog;
+}
+
+/**
+ * Resolves a player's active instruction while enforcing strict position correlation:
+ * in Fútbol 7, an outfield player can never resolve to a PORTERO instruction,
+ * and a goalkeeper in slot 0 always resolves to a PORTERO instruction.
+ */
+export function resolvePlayerInstruction(
+  sportType: SportType,
+  rawInstruction?: string | null,
+  fallbackPosition?: string,
+  slotRoleGroup?: SlotRoleGroup,
+  slotIndex: number = -1
+): PlayerInstructionOption {
+  const catalog = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? PLAYER_INSTRUCTIONS_BY_SPORT.futbol7;
+  const expectedCat = getInstructionCategoryForPosition(
+    sportType,
+    fallbackPosition,
+    slotRoleGroup,
+    slotIndex
+  );
+
+  let found: PlayerInstructionOption | undefined;
+  if (rawInstruction) {
+    found = catalog.find(
+      (opt) =>
+        opt.id === rawInstruction ||
+        opt.label === rawInstruction ||
+        opt.shortLabel === rawInstruction
+    );
+    if (!found) {
+      const mappedId = LEGACY_INSTRUCTION_MAP[rawInstruction];
+      if (mappedId) {
+        found = catalog.find((opt) => opt.id === mappedId);
+      }
+    }
+  }
+
+  // Enforce strict correlation in Fútbol 7 so outfielders NEVER keep GK instructions (or vice-versa)
+  if (found && sportType === 'futbol7') {
+    if (found.category === expectedCat) {
+      return found;
+    }
+    // Mismatched category (e.g., player swapped between GK & outfield or legacy mis-assignment)
+    const correctedId = getDefaultInstructionForPosition(
+      sportType,
+      fallbackPosition ?? '',
+      slotIndex,
+      slotRoleGroup
+    );
+    return catalog.find((opt) => opt.id === correctedId) ?? catalog.find((opt) => opt.category === expectedCat) ?? catalog[0];
+  }
+
+  if (found) return found;
+
+  const fallbackId = getDefaultInstructionForPosition(
+    sportType,
+    fallbackPosition ?? '',
+    slotIndex,
+    slotRoleGroup
+  );
+  return catalog.find((opt) => opt.id === fallbackId) ?? catalog.find((opt) => opt.category === expectedCat) ?? catalog[0];
 }

@@ -51,7 +51,9 @@ import {
   resolveNonClashingKitColors,
 } from '../../domain/dtCareer/clubValuation';
 import {
+  getCategoryDisplayLabel,
   getDefaultInstructionForPosition,
+  getInstructionCategoryForPosition,
   getSuggestedInstructionsForPosition,
   PLAYER_INSTRUCTIONS_BY_SPORT,
   resolvePlayerInstruction,
@@ -367,10 +369,38 @@ export function DtMatchdayView({
     setSim((prev) => (prev ? applyHalftimeTalk(prev, userSide, talk) : prev));
   };
 
+  const reconcilePreMatchTasks = (
+    nextStarters: DtPlayer[],
+    nextFormation: string,
+    prevTasks: Record<string, string>
+  ): Record<string, string> => {
+    const nextSlots = getTacticalPitchLayout(
+      meta.sportType,
+      nextFormation,
+      nextStarters.length
+    );
+    const updated: Record<string, string> = { ...prevTasks };
+    nextStarters.forEach((p, idx) => {
+      const slotRoleGroup = nextSlots[idx]?.roleGroup;
+      updated[p.id] = resolvePlayerInstruction(
+        meta.sportType,
+        prevTasks[p.id],
+        p.position,
+        slotRoleGroup,
+        idx
+      ).id;
+    });
+    return updated;
+  };
+
   const handleInMatchSub = (outPlayerId: string, inPlayer: DtPlayer) => {
     if (stage === 'pre') {
-      setMatchOnlyStarters((prev) =>
-        prev.map((p) => (p.id === outPlayerId ? inPlayer : p))
+      const nextStarters = matchOnlyStarters.map((p) =>
+        p.id === outPlayerId ? inPlayer : p
+      );
+      setMatchOnlyStarters(nextStarters);
+      setMatchOnlyTasks((prev) =>
+        reconcilePreMatchTasks(nextStarters, matchOnlyFormation, prev)
       );
       return;
     }
@@ -391,15 +421,19 @@ export function DtMatchdayView({
 
   const handleInMatchSwapStarters = (playerAId: string, playerBId: string) => {
     if (stage === 'pre') {
-      setMatchOnlyStarters((prev) => {
-        const next = [...prev];
-        const idxA = next.findIndex((p) => p.id === playerAId);
-        const idxB = next.findIndex((p) => p.id === playerBId);
-        if (idxA >= 0 && idxB >= 0) {
-          [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
-        }
-        return next;
-      });
+      const nextStarters = [...matchOnlyStarters];
+      const idxA = nextStarters.findIndex((p) => p.id === playerAId);
+      const idxB = nextStarters.findIndex((p) => p.id === playerBId);
+      if (idxA >= 0 && idxB >= 0) {
+        [nextStarters[idxA], nextStarters[idxB]] = [
+          nextStarters[idxB],
+          nextStarters[idxA],
+        ];
+      }
+      setMatchOnlyStarters(nextStarters);
+      setMatchOnlyTasks((prev) =>
+        reconcilePreMatchTasks(nextStarters, matchOnlyFormation, prev)
+      );
       return;
     }
     if (sim) {
@@ -411,6 +445,11 @@ export function DtMatchdayView({
 
   const handleInMatchFormationChange = (nextFormation: string) => {
     setMatchOnlyFormation(nextFormation);
+    if (stage === 'pre') {
+      setMatchOnlyTasks((prev) =>
+        reconcilePreMatchTasks(matchOnlyStarters, nextFormation, prev)
+      );
+    }
     if (stage === 'live' && sim) {
       setSim((prev) =>
         prev ? applyLiveFormationChange(prev, userSide, nextFormation) : prev
@@ -1737,16 +1776,40 @@ function MatchTacticModal({
   const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? [];
 
   const getInstruction = (p: DtPlayer, idx: number) => {
+    const slotRoleGroup = pitchCoords[idx]?.roleGroup;
     const raw =
       instructionsByPlayer[p.id] ||
-      getDefaultInstructionForPosition(sportType, p.position, idx);
-    return resolvePlayerInstruction(sportType, raw, p.position);
+      getDefaultInstructionForPosition(sportType, p.position, idx, slotRoleGroup);
+    return resolvePlayerInstruction(sportType, raw, p.position, slotRoleGroup, idx);
   };
 
   const selectedStarterIdx = selectedId
     ? starters.findIndex((s) => s.id === selectedId)
     : -1;
   const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
+  const selectedSlot = selectedStarterIdx >= 0 ? pitchCoords[selectedStarterIdx] : undefined;
+  const selectedCategory = selectedStarter
+    ? getInstructionCategoryForPosition(
+        sportType,
+        selectedStarter.position,
+        selectedSlot?.roleGroup,
+        selectedStarterIdx
+      )
+    : null;
+  const selectedSuggested = selectedStarter
+    ? getSuggestedInstructionsForPosition(
+        sportType,
+        selectedStarter.position,
+        selectedSlot?.roleGroup,
+        selectedStarterIdx
+      )
+    : [];
+  const selectedOtherInstructions =
+    sportType === 'futbol7'
+      ? []
+      : allSportInstructions.filter(
+          (opt) => !selectedSuggested.some((s) => s.id === opt.id)
+        );
   const selectedBench = selectedId ? bench.find((b) => b.id === selectedId) ?? null : null;
 
   const handleClickStarter = (starterId: string) => {
@@ -1992,7 +2055,9 @@ function MatchTacticModal({
 
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-[#a5b0ff] mb-1">
-                      Instrucción individual en cancha
+                      {selectedCategory
+                        ? `Instrucción de ${getCategoryDisplayLabel(sportType, selectedCategory)} (${selectedSuggested.length})`
+                        : 'Instrucción individual en cancha'}
                     </label>
                     <select
                       value={getInstruction(selectedStarter, selectedStarterIdx).id}
@@ -2001,28 +2066,29 @@ function MatchTacticModal({
                       }
                       className="w-full min-h-[38px] rounded-lg bg-[#09090d] border border-white/[0.15] px-3 text-xs text-white"
                     >
-                      <optgroup label={`Recomendadas (${selectedStarter.position})`} className="bg-[#09090d]">
-                        {getSuggestedInstructionsForPosition(sportType, selectedStarter.position).map((opt) => (
+                      <optgroup
+                        label={
+                          selectedCategory
+                            ? `${getCategoryDisplayLabel(sportType, selectedCategory)} (${selectedSuggested.length} roles)`
+                            : `Recomendadas (${selectedSlot?.label ?? selectedStarter.position})`
+                        }
+                        className="bg-[#09090d]"
+                      >
+                        {selectedSuggested.map((opt) => (
                           <option key={opt.id} value={opt.id} className="bg-[#09090d]">
                             {opt.label}
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="Otras instrucciones" className="bg-[#09090d]">
-                        {allSportInstructions
-                          .filter(
-                            (opt) =>
-                              !getSuggestedInstructionsForPosition(
-                                sportType,
-                                selectedStarter.position
-                              ).some((s) => s.id === opt.id)
-                          )
-                          .map((opt) => (
+                      {selectedOtherInstructions.length > 0 && (
+                        <optgroup label="Otras instrucciones" className="bg-[#09090d]">
+                          {selectedOtherInstructions.map((opt) => (
                             <option key={opt.id} value={opt.id} className="bg-[#09090d]">
                               {opt.label}
                             </option>
                           ))}
-                      </optgroup>
+                        </optgroup>
+                      )}
                     </select>
                     <p className="text-[11px] text-zinc-400 mt-1.5 leading-snug">
                       {getInstruction(selectedStarter, selectedStarterIdx).description}

@@ -8,7 +8,9 @@ import {
 import { getSportFormations } from '../../domain/dtCareer/clubValuation';
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
 import {
+  getCategoryDisplayLabel,
   getDefaultInstructionForPosition,
+  getInstructionCategoryForPosition,
   getSuggestedInstructionsForPosition,
   PLAYER_INSTRUCTIONS_BY_SPORT,
   resolvePlayerInstruction,
@@ -43,19 +45,62 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[meta.sportType] ?? [];
 
   const getInstructionFor = (playerId: string, position: string, idx: number) => {
+    const slotRoleGroup = pitchCoords[idx]?.roleGroup;
     const saved = userClub.tactics.specialTasks.find((t) => t.playerId === playerId);
     const raw =
       saved?.instruction ??
       saved?.task ??
-      getDefaultInstructionForPosition(meta.sportType, position, idx);
-    return resolvePlayerInstruction(meta.sportType, raw, position);
+      getDefaultInstructionForPosition(meta.sportType, position, idx, slotRoleGroup);
+    return resolvePlayerInstruction(meta.sportType, raw, position, slotRoleGroup, idx);
+  };
+
+  const reconcileSpecialTasks = (
+    nextStarterIds: string[],
+    nextFormation: string,
+    existingTasks: DtTactics['specialTasks']
+  ): DtTactics['specialTasks'] => {
+    const nextSlots = getTacticalPitchLayout(
+      meta.sportType,
+      nextFormation,
+      nextStarterIds.length
+    );
+    const existingMap = new Map(
+      existingTasks.map((t) => [t.playerId, t.instruction ?? t.task])
+    );
+    const starterSet = new Set(nextStarterIds);
+    const preservedBench = existingTasks.filter((t) => !starterSet.has(t.playerId));
+
+    const updatedStarters = nextStarterIds.map((pid, idx) => {
+      const p = playerMap.get(pid);
+      const slotRoleGroup = nextSlots[idx]?.roleGroup;
+      const resolved = resolvePlayerInstruction(
+        meta.sportType,
+        existingMap.get(pid),
+        p?.position,
+        slotRoleGroup,
+        idx
+      );
+      return { playerId: pid, instruction: resolved.id };
+    });
+
+    return [...updatedStarters, ...preservedBench];
   };
 
   const handleInstructionChange = (playerId: string, instructionId: string) => {
+    const idx = starters.findIndex((p) => p.id === playerId);
+    const p = idx >= 0 ? starters[idx] : playerMap.get(playerId);
+    const slotRoleGroup = idx >= 0 ? pitchCoords[idx]?.roleGroup : undefined;
+    const resolved = resolvePlayerInstruction(
+      meta.sportType,
+      instructionId,
+      p?.position,
+      slotRoleGroup,
+      idx
+    );
     const filtered = userClub.tactics.specialTasks.filter((t) => t.playerId !== playerId);
     onUpdateTactics({
       ...userClub.tactics,
-      specialTasks: [...filtered, { playerId, instruction: instructionId }],
+      specialTasks: [...filtered, { playerId, instruction: resolved.id }],
     });
   };
 
@@ -83,19 +128,39 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     }
 
     const nextBench = squad.filter((p) => !sIds.includes(p.id)).map((p) => p.id);
+    const reconciledTasks = reconcileSpecialTasks(
+      sIds,
+      userClub.tactics.formation,
+      userClub.tactics.specialTasks
+    );
 
     onUpdateTactics({
       ...userClub.tactics,
       starterIds: sIds,
       benchIds: nextBench,
+      specialTasks: reconciledTasks,
     });
     setSelectedId(null);
   };
 
   const selectedStarterIdx = selectedId ? starters.findIndex((p) => p.id === selectedId) : -1;
   const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
+  const selectedSlot = selectedStarterIdx >= 0 ? pitchCoords[selectedStarterIdx] : undefined;
+  const selectedCategory = selectedStarter
+    ? getInstructionCategoryForPosition(
+        meta.sportType,
+        selectedStarter.position,
+        selectedSlot?.roleGroup,
+        selectedStarterIdx
+      )
+    : null;
   const selectedSuggested = selectedStarter
-    ? getSuggestedInstructionsForPosition(meta.sportType, selectedStarter.position)
+    ? getSuggestedInstructionsForPosition(
+        meta.sportType,
+        selectedStarter.position,
+        selectedSlot?.roleGroup,
+        selectedStarterIdx
+      )
     : [];
   const selectedCurrentInst = selectedStarter
     ? getInstructionFor(selectedStarter.id, selectedStarter.position, selectedStarterIdx)
@@ -119,9 +184,18 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
             </label>
             <select
               value={userClub.tactics.formation}
-              onChange={(e) =>
-                onUpdateTactics({ ...userClub.tactics, formation: e.target.value })
-              }
+              onChange={(e) => {
+                const nextFormation = e.target.value;
+                onUpdateTactics({
+                  ...userClub.tactics,
+                  formation: nextFormation,
+                  specialTasks: reconcileSpecialTasks(
+                    userClub.tactics.starterIds,
+                    nextFormation,
+                    userClub.tactics.specialTasks
+                  ),
+                });
+              }}
               className="min-h-[40px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs font-medium text-white"
             >
               {formations.map((f) => (
@@ -266,20 +340,31 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                       #{selectedStarter.dorsal} {selectedStarter.name}
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      {selectedStarter.position} · OVR {selectedStarter.ovr} · Físico {selectedStarter.fitness}%
+                      Zona {selectedSlot?.label ?? selectedStarter.position} · OVR {selectedStarter.ovr} · Físico {selectedStarter.fitness}%
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
-                  className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5"
+                  className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5 cursor-pointer"
                 >
                   Listo
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-1.5">
+              {selectedCategory && (
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.1em] text-[#a5b0ff] px-0.5">
+                  <span>
+                    Roles de {getCategoryDisplayLabel(meta.sportType, selectedCategory)}
+                  </span>
+                  <span className="font-mono text-zinc-400 tabular-nums">
+                    {selectedSuggested.length} opciones
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-1.5 max-h-[300px] overflow-y-auto pr-1">
                 {selectedSuggested.map((opt) => {
                   const active = selectedCurrentInst.id === opt.id;
                   return (
@@ -358,13 +443,29 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               </div>
               <span className="text-[10px] text-zinc-500">Impacto directo en cancha</span>
             </div>
-            <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
               {starters.map((p, idx) => {
+                const coord = pitchCoords[idx];
+                const slotRoleGroup = coord?.roleGroup;
                 const current = getInstructionFor(p.id, p.position, idx);
-                const suggested = getSuggestedInstructionsForPosition(meta.sportType, p.position);
-                const others = allSportInstructions.filter(
-                  (opt) => !suggested.some((s) => s.id === opt.id)
+                const category = getInstructionCategoryForPosition(
+                  meta.sportType,
+                  p.position,
+                  slotRoleGroup,
+                  idx
                 );
+                const suggested = getSuggestedInstructionsForPosition(
+                  meta.sportType,
+                  p.position,
+                  slotRoleGroup,
+                  idx
+                );
+                const others =
+                  meta.sportType === 'futbol7'
+                    ? []
+                    : allSportInstructions.filter(
+                        (opt) => !suggested.some((s) => s.id === opt.id)
+                      );
                 return (
                   <div
                     key={p.id}
@@ -372,7 +473,9 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-zinc-200 font-medium truncate max-w-[140px]">
-                        <span className="text-[#a5b0ff] font-mono mr-1">{p.position}</span>
+                        <span className="text-[#a5b0ff] font-mono mr-1">
+                          {coord?.label ?? p.position}
+                        </span>
                         #{p.dorsal} {p.name.split(' ')[0]}
                       </span>
                       <select
@@ -380,7 +483,10 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                         onChange={(e) => handleInstructionChange(p.id, e.target.value)}
                         className="rounded-lg bg-[#09090d] border border-white/[0.12] px-2.5 py-1.5 text-[11px] text-white max-w-[195px]"
                       >
-                        <optgroup label={`Recomendadas (${p.position})`} className="bg-[#09090d]">
+                        <optgroup
+                          label={`${getCategoryDisplayLabel(meta.sportType, category)} (${suggested.length})`}
+                          className="bg-[#09090d]"
+                        >
                           {suggested.map((opt) => (
                             <option key={opt.id} value={opt.id} className="bg-[#09090d]">
                               {opt.label}

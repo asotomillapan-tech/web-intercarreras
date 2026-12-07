@@ -22,7 +22,12 @@ import {
   type DtPlayerRole,
   type ExpectationLevel,
 } from './types';
-import { getDefaultInstructionForPosition } from './tacticsCatalog';
+import {
+  getDefaultInstructionForPosition,
+  getFormationSlots,
+  isGoalkeeperPositionText,
+  resolvePlayerInstruction,
+} from './tacticsCatalog';
 
 export interface DtValuationAwardsSummary {
   totyWinnerIds?: string[];
@@ -44,7 +49,7 @@ export interface DtValuationAwardsContext {
   awardsSummary?: DtValuationAwardsSummary;
 }
 
-export const CURRENT_OVR_CALIBRATION_VERSION = 2;
+export const CURRENT_OVR_CALIBRATION_VERSION = 3;
 
 export interface Team2026PerformanceProfile {
   played: number;
@@ -471,14 +476,40 @@ export function getSportPositions(sportType: SportType): string[] {
 }
 
 function normalizePosition(rawPos: string, sportType: SportType, idx: number): string {
-  const p = (rawPos || '').toUpperCase();
+  const p = (rawPos || '').trim().toUpperCase();
   if (sportType === 'futbol7') {
-    if (p.includes('POR') || p.includes('ARQ') || p.includes('GK')) return 'POR';
-    if (p.includes('DEF') || p.includes('LAT') || p.includes('CEN') || p.includes('DF')) return 'DEF';
-    if (p.includes('DEL') || p.includes('ATA') || p.includes('EXT') || p.includes('DC') || p.includes('9')) return 'DEL';
-    if (p.includes('MED') || p.includes('VOL') || p.includes('MC') || p.includes('ENG')) return 'MED';
-    const fallback = ['POR', 'DEF', 'DEF', 'MED', 'MED', 'DEL', 'DEL'];
-    return fallback[idx % fallback.length];
+    if (isGoalkeeperPositionText(p)) return 'POR';
+    if (
+      p.includes('DEF') ||
+      p.includes('LAT') ||
+      p.includes('CEN') ||
+      p.includes('CIERRE') ||
+      p === 'DF'
+    ) {
+      return 'DEF';
+    }
+    if (
+      p.includes('DEL') ||
+      p.includes('ATA') ||
+      p.includes('EXT') ||
+      p.includes('DC') ||
+      p === '9'
+    ) {
+      return 'DEL';
+    }
+    if (
+      p.includes('MED') ||
+      p.includes('VOL') ||
+      p.includes('MC') ||
+      p.includes('ENG') ||
+      p.includes('PIV')
+    ) {
+      return 'MED';
+    }
+    // When position is blank or "Por definir", assign only idx 0 as POR and distribute the rest across outfield lines
+    if (idx === 0) return 'POR';
+    const outfieldFallback = ['DEF', 'DEF', 'MED', 'MED', 'DEL', 'DEL'];
+    return outfieldFallback[(idx - 1) % outfieldFallback.length];
   }
   const allowed = getSportPositions(sportType);
   const found = allowed.find((a) => p.includes(a.toUpperCase().slice(0, 3)));
@@ -708,14 +739,22 @@ export function buildDefaultTactics(
   const starterIdSet = new Set(starters.map((s) => s.id));
   const benchIds = sorted.filter((p) => !starterIdSet.has(p.id)).map((p) => p.id);
 
-  // Assign authentic initial tactical instructions to starters so every club plays with identity
+  const defaultFormation = formations[0];
+  const slots = getFormationSlots(sportType, defaultFormation);
+
+  // Assign authentic initial tactical instructions strictly correlated with each starter's pitch slot
   const specialTasks = starters.map((p, idx) => ({
     playerId: p.id,
-    instruction: getDefaultInstructionForPosition(sportType, p.position, idx),
+    instruction: getDefaultInstructionForPosition(
+      sportType,
+      p.position,
+      idx,
+      slots[idx]?.roleGroup
+    ),
   }));
 
   return {
-    formation: formations[0],
+    formation: defaultFormation,
     mentality: 'Equilibrada',
     starterIds: starters.map((s) => s.id),
     benchIds,
@@ -1273,6 +1312,7 @@ export function buildDisciplineUniverse(
     // Ensure every team has a playable squad (starters + bench) with natural OVR spread
     const minPlayable = Math.min(meta.maxSquadSize, meta.startersCount + 4);
     const positions = getSportPositions(meta.sportType);
+    const f7OutfieldCycle = ['DEF', 'MED', 'DEL', 'DEF', 'MED', 'DEL'];
     let synthIdx = 0;
     const synthFloor = divLevel === 1 ? 57 : divLevel === 2 ? 52 : 48;
     const synthCeil = divLevel === 1 ? 81 : divLevel === 2 ? 73 : 66;
@@ -1281,10 +1321,15 @@ export function buildDisciplineUniverse(
       while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
       usedDorsals.add(dorsal);
 
+      const gkCount = clubSquad.filter((p) => p.position === 'POR').length;
       const needPos =
-        meta.sportType === 'futbol7' && !clubSquad.some((p) => p.position === 'POR')
-          ? 'POR'
-          : positions[(clubSquad.length + synthIdx) % positions.length];
+        meta.sportType === 'futbol7'
+          ? gkCount === 0
+            ? 'POR'
+            : clubSquad.length === minPlayable - 1 && gkCount < 2
+              ? 'POR'
+              : f7OutfieldCycle[synthIdx % f7OutfieldCycle.length]
+          : positions[synthIdx % positions.length];
       const seed = hashSeed(`${team.id}-synth-${synthIdx}`);
       // Spread synthetic starters/rotation players across a realistic -8 .. +3 curve
       const tierOffset =
@@ -1541,6 +1586,7 @@ export function recalibrateCareerSaveOvrs(
     if (!ref) return p;
     return {
       ...p,
+      position: ref.position,
       ovr: ref.ovr,
       potential: Math.max(ref.ovr, ref.potential),
       marketValue: ref.marketValue,
@@ -1552,6 +1598,7 @@ export function recalibrateCareerSaveOvrs(
   });
 
   const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+  const playerById = new Map(updatedPlayers.map((p) => [p.id, p]));
   const updatedClubs = career.clubs.map((c) => {
     const refClub = freshClubById.get(c.id);
     const clubPlayers = updatedPlayers.filter((p) => p.teamId === c.id);
@@ -1565,10 +1612,33 @@ export function recalibrateCareerSaveOvrs(
     const nextStrength = refClub
       ? Math.round(refClub.strengthOvr * 0.5 + avgTop * 0.5)
       : Math.round(avgTop);
+
+    // Re-correlate every starter's tactical instruction with their actual formation slot
+    const slots = getFormationSlots(meta.sportType, c.tactics.formation);
+    const taskMap = new Map(
+      (c.tactics.specialTasks ?? []).map((t) => [t.playerId, t.instruction ?? t.task ?? ''])
+    );
+    const fixedTasks = c.tactics.starterIds.map((pid, idx) => {
+      const p = playerById.get(pid);
+      const slot = slots[idx];
+      const resolved = resolvePlayerInstruction(
+        meta.sportType,
+        taskMap.get(pid),
+        p?.position,
+        slot?.roleGroup,
+        idx
+      );
+      return { playerId: pid, instruction: resolved.id };
+    });
+
     return {
       ...c,
       strengthOvr: nextStrength,
       stage2026Label: refClub?.stage2026Label ?? c.stage2026Label,
+      tactics: {
+        ...c.tactics,
+        specialTasks: fixedTasks,
+      },
     };
   });
 
