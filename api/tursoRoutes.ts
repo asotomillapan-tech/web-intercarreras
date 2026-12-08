@@ -4025,5 +4025,227 @@ export function createTursoRouter({
     }
   });
 
+  // -------------------------------------------------------------------------
+  // NOT F.C Cloud Saves (3 per-user compressed slots, metadata-only listing)
+  // -------------------------------------------------------------------------
+  const parseSaveSlotParam = (raw: string | undefined): 1 | 2 | 3 | null => {
+    if (raw === '1') return 1;
+    if (raw === '2') return 2;
+    if (raw === '3') return 3;
+    return null;
+  };
+
+  router.get('/dt-career/saves', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const uid = req.firebaseUser.uid;
+      const rs = await client.execute({
+        sql: `SELECT slot, career_id, encoding, checksum, byte_size, summary_json, updated_at
+              FROM dt_career_saves
+              WHERE uid = ?
+              ORDER BY slot ASC`,
+        args: [uid],
+      });
+      const slots = rs.rows
+        .map((row) => {
+          const slotNum = Number(row.slot);
+          if (slotNum !== 1 && slotNum !== 2 && slotNum !== 3) return null;
+          const summary = safeParseJson<Record<string, unknown> | null>(row.summary_json, null);
+          if (!summary) return null;
+          return {
+            slot: slotNum as 1 | 2 | 3,
+            careerId: String(row.career_id || ''),
+            encoding: row.encoding === 'json' ? 'json' : 'gzip-base64',
+            checksum: String(row.checksum || ''),
+            byteSize: Number(row.byte_size || 0),
+            summary,
+            updatedAt: Number(row.updated_at || 0),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ slots });
+    } catch (err) {
+      console.error('[Turso] GET /dt-career/saves failed:', err);
+      res.status(500).json({ error: 'No se pudieron consultar tus partidas en la nube.' });
+    }
+  });
+
+  router.get('/dt-career/saves/:slot', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const slot = parseSaveSlotParam(String(req.params.slot || ''));
+    if (!slot) {
+      res.status(400).json({ error: 'Ranura inválida (debe ser 1, 2 o 3).' });
+      return;
+    }
+    try {
+      const uid = req.firebaseUser.uid;
+      const rs = await client.execute({
+        sql: `SELECT slot, career_id, encoding, checksum, byte_size, summary_json, payload_data, updated_at
+              FROM dt_career_saves
+              WHERE uid = ? AND slot = ?
+              LIMIT 1`,
+        args: [uid, slot],
+      });
+      if (rs.rows.length === 0) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({ save: null });
+        return;
+      }
+      const row = rs.rows[0];
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({
+        save: {
+          slot,
+          careerId: String(row.career_id || ''),
+          encoding: row.encoding === 'json' ? 'json' : 'gzip-base64',
+          checksum: String(row.checksum || ''),
+          byteSize: Number(row.byte_size || 0),
+          summary: safeParseJson<Record<string, unknown> | null>(row.summary_json, null),
+          payload: String(row.payload_data || ''),
+          updatedAt: Number(row.updated_at || 0),
+        },
+      });
+    } catch (err) {
+      console.error('[Turso] GET /dt-career/saves/:slot failed:', err);
+      res.status(500).json({ error: 'No se pudo descargar la partida desde la nube.' });
+    }
+  });
+
+  router.put('/dt-career/saves/:slot', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const slot = parseSaveSlotParam(String(req.params.slot || ''));
+    if (!slot) {
+      res.status(400).json({ error: 'Ranura inválida (debe ser 1, 2 o 3).' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const encoding = body.encoding === 'json' ? 'json' : body.encoding === 'gzip-base64' ? 'gzip-base64' : null;
+    const payload = typeof body.payload === 'string' ? body.payload : '';
+    const careerId = typeof body.careerId === 'string' ? body.careerId.trim().slice(0, 80) : '';
+    const rawChecksum = typeof body.checksum === 'string' ? body.checksum.trim().slice(0, 64) : '';
+    const rawSummary = body.summary as Record<string, unknown> | undefined;
+
+    if (!encoding || !payload || payload.length > 450_000 || !careerId || !rawSummary || typeof rawSummary !== 'object') {
+      res.status(400).json({ error: 'Paquete de guardado inválido o excede el tamaño máximo permitido.' });
+      return;
+    }
+    if (rawChecksum && !/^[a-zA-Z0-9_-]{1,64}$/.test(rawChecksum)) {
+      res.status(400).json({ error: 'Checksum de guardado inválido.' });
+      return;
+    }
+
+    const safeStr = (v: unknown, max: number, fallback = '') =>
+      typeof v === 'string' ? v.trim().slice(0, max) : fallback;
+    const rawEscudo = safeStr(rawSummary.clubEscudo, 320, '');
+    const safeEscudo =
+      rawEscudo && !rawEscudo.toLowerCase().startsWith('data:') && !rawEscudo.toLowerCase().startsWith('javascript:')
+        ? rawEscudo
+        : undefined;
+    const nowMs = Date.now();
+    const clientUpdatedAt = Number(body.updatedAt);
+    const updatedAt =
+      Number.isFinite(clientUpdatedAt) && clientUpdatedAt > 1_600_000_000_000 && clientUpdatedAt <= nowMs + 60_000
+        ? Math.trunc(clientUpdatedAt)
+        : nowMs;
+
+    const sanitizedSummary = {
+      slot,
+      careerId,
+      managerName: safeStr(rawSummary.managerName, 60, 'DT UFRO'),
+      clubName: safeStr(rawSummary.clubName, 80, 'Club UFRO'),
+      clubSigla: safeStr(rawSummary.clubSigla, 12, 'UFRO'),
+      ...(safeEscudo ? { clubEscudo: safeEscudo } : {}),
+      disciplineLabel: safeStr(rawSummary.disciplineLabel, 40, 'Fútbol 7'),
+      seasonYear: Number.isFinite(Number(rawSummary.seasonYear))
+        ? Math.max(2026, Math.min(2100, Math.trunc(Number(rawSummary.seasonYear))))
+        : 2027,
+      dateLabel: safeStr(rawSummary.dateLabel, 40, ''),
+      recordLabel: safeStr(rawSummary.recordLabel, 24, '0G-0E-0P'),
+      updatedAt,
+    };
+
+    try {
+      const uid = req.firebaseUser.uid;
+      if (rawChecksum) {
+        const existing = await client.execute({
+          sql: 'SELECT checksum, updated_at FROM dt_career_saves WHERE uid = ? AND slot = ? LIMIT 1',
+          args: [uid, slot],
+        });
+        if (existing.rows.length > 0 && String(existing.rows[0].checksum || '') === rawChecksum) {
+          res.json({
+            ok: true,
+            skipped: true,
+            slot,
+            checksum: rawChecksum,
+            updatedAt: Number(existing.rows[0].updated_at || updatedAt),
+          });
+          return;
+        }
+      }
+
+      await client.execute({
+        sql: `INSERT INTO dt_career_saves (uid, slot, career_id, encoding, checksum, byte_size, summary_json, payload_data, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(uid, slot) DO UPDATE SET
+                career_id = excluded.career_id,
+                encoding = excluded.encoding,
+                checksum = excluded.checksum,
+                byte_size = excluded.byte_size,
+                summary_json = excluded.summary_json,
+                payload_data = excluded.payload_data,
+                updated_at = excluded.updated_at`,
+        args: [
+          uid,
+          slot,
+          careerId,
+          encoding,
+          rawChecksum,
+          payload.length,
+          JSON.stringify(sanitizedSummary),
+          payload,
+          updatedAt,
+        ],
+      });
+
+      res.json({
+        ok: true,
+        skipped: false,
+        slot,
+        checksum: rawChecksum,
+        byteSize: payload.length,
+        updatedAt,
+      });
+    } catch (err) {
+      console.error('[Turso] PUT /dt-career/saves/:slot failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar tu partida en la nube.' });
+    }
+  });
+
+  router.delete('/dt-career/saves/:slot', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const slot = parseSaveSlotParam(String(req.params.slot || ''));
+    if (!slot) {
+      res.status(400).json({ error: 'Ranura inválida (debe ser 1, 2 o 3).' });
+      return;
+    }
+    try {
+      const uid = req.firebaseUser.uid;
+      await client.execute({
+        sql: 'DELETE FROM dt_career_saves WHERE uid = ? AND slot = ?',
+        args: [uid, slot],
+      });
+      res.json({ ok: true, slot });
+    } catch (err) {
+      console.error('[Turso] DELETE /dt-career/saves/:slot failed:', err);
+      res.status(500).json({ error: 'No se pudo eliminar la partida de la nube.' });
+    }
+  });
+
   return router;
 }

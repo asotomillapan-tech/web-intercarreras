@@ -5,9 +5,14 @@ import {
   ArrowRight,
   Award,
   Briefcase,
+  Cloud,
+  CloudCheck,
+  CloudDownload,
   HardDrive,
+  Loader2,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trophy,
   User,
@@ -20,6 +25,7 @@ import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 export type DtSaveSlotIndex = 1 | 2 | 3;
+export type DtSlotStorageStatus = 'synced' | 'local' | 'cloud';
 
 export interface DtSaveSlotSummary {
   slot: DtSaveSlotIndex;
@@ -31,6 +37,8 @@ export interface DtSaveSlotSummary {
   seasonYear: number;
   dateLabel: string;
   recordLabel: string;
+  storageStatus?: DtSlotStorageStatus;
+  updatedAt?: number;
 }
 
 interface DtSetupViewProps {
@@ -39,6 +47,12 @@ interface DtSetupViewProps {
   selectedNewSlot: DtSaveSlotIndex;
   onSelectNewSlot: (slot: DtSaveSlotIndex) => void;
   slotSummaries: Record<DtSaveSlotIndex, DtSaveSlotSummary | null>;
+  isAuthenticated: boolean;
+  cloudSyncing: boolean;
+  loadingSlot: DtSaveSlotIndex | null;
+  cloudNotice?: string | null;
+  onRefreshCloud: () => void;
+  onOpenAuth: () => void;
   leaderboard: DtCareerLeaderboardRecord[];
   leaderboardLoading: boolean;
   weekKey: string;
@@ -59,6 +73,12 @@ export function DtSetupView({
   selectedNewSlot,
   onSelectNewSlot,
   slotSummaries,
+  isAuthenticated,
+  cloudSyncing,
+  loadingSlot,
+  cloudNotice,
+  onRefreshCloud,
+  onOpenAuth,
   leaderboard,
   leaderboardLoading,
   weekKey,
@@ -158,11 +178,63 @@ export function DtSetupView({
                 </span>
               </div>
 
+              {/* Cloud Sync Strip */}
+              <div className="rounded-xl bg-[#0d0e16] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2">
+                {isAuthenticated ? (
+                  <>
+                    <div className="flex items-center gap-2 min-w-0 text-[11px] text-zinc-300">
+                      {cloudSyncing ? (
+                        <Loader2 className="w-3.5 h-3.5 text-[#a5b0ff] animate-spin shrink-0" />
+                      ) : (
+                        <CloudCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {cloudSyncing
+                          ? 'Sincronizando respaldo en la nube...'
+                          : 'Respaldo automático en la nube activo'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onRefreshCloud}
+                      disabled={cloudSyncing}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#c8ceff] hover:text-white disabled:opacity-50 shrink-0 cursor-pointer"
+                      title="Actualizar ranuras desde la nube"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${cloudSyncing ? 'animate-spin' : ''}`} />
+                      <span>Sincronizar</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2 min-w-0 text-[11px] text-zinc-400">
+                      <Cloud className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+                      <span className="truncate">
+                        Guarda y recupera tus partidas desde cualquier dispositivo
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenAuth}
+                      className="text-[11px] font-medium text-[#c8ceff] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Conectar Google
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {cloudNotice && (
+                <p className="text-[11px] text-amber-300/90 px-1">{cloudNotice}</p>
+              )}
+
               <div className="space-y-2.5">
                 {slotList.map((slotNum) => {
                   const summary = slotSummaries[slotNum];
                   const isTarget = selectedNewSlot === slotNum;
+                  const isDownloading = loadingSlot === slotNum;
                   if (summary) {
+                    const storageStatus = summary.storageStatus ?? 'local';
                     return (
                       <div
                         key={slotNum}
@@ -181,13 +253,40 @@ export function DtSetupView({
                               size="xs"
                             />
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
                                   Ranura {slotNum}
                                 </span>
                                 <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
                                   · {summary.seasonYear} · {summary.recordLabel}
                                 </span>
+                                {storageStatus === 'synced' && (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300/90"
+                                    title="Guardada en este dispositivo y respaldada en la nube"
+                                  >
+                                    <CloudCheck className="w-3 h-3" />
+                                    <span>Nube</span>
+                                  </span>
+                                )}
+                                {storageStatus === 'cloud' && (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10px] font-mono text-[#c8ceff]"
+                                    title="Disponible en tu cuenta en la nube"
+                                  >
+                                    <CloudDownload className="w-3 h-3" />
+                                    <span>En la nube</span>
+                                  </span>
+                                )}
+                                {storageStatus === 'local' && (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-500"
+                                    title="Guardada en este dispositivo"
+                                  >
+                                    <HardDrive className="w-2.5 h-2.5" />
+                                    <span>Local</span>
+                                  </span>
+                                )}
                               </div>
                               <p className="text-sm font-medium text-white truncate">
                                 {summary.managerName} · {summary.clubName}
@@ -203,12 +302,27 @@ export function DtSetupView({
                           <motion.button
                             type="button"
                             id={`btn-dt-resume-slot-${slotNum}`}
+                            disabled={isDownloading}
                             whileTap={{ scale: 0.985 }}
                             onClick={() => onResumeSlot(slotNum)}
-                            className="flex-1 min-h-[38px] rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium px-4 py-1.5 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                            className="flex-1 min-h-[38px] rounded-full bg-white hover:bg-zinc-200 disabled:opacity-60 text-[#050507] text-xs font-medium px-4 py-1.5 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                           >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>Continuar</span>
+                            {isDownloading ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Cargando...</span>
+                              </>
+                            ) : storageStatus === 'cloud' ? (
+                              <>
+                                <CloudDownload className="w-3.5 h-3.5" />
+                                <span>Cargar de la nube</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>Continuar</span>
+                              </>
+                            )}
                           </motion.button>
                           <button
                             type="button"

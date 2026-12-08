@@ -84,6 +84,14 @@ import {
   signMechonCandidate,
   SPONSOR_CATALOG,
 } from './careerExtras';
+import {
+  buildCompactSlotSummary,
+  compactCareerForStorage,
+  computeSaveChecksum,
+  decodeCareerFromStorage,
+  encodeCareerForStorage,
+  hydrateCareerState,
+} from './saveStorage';
 
 function makeMockTeams(): Team[] {
   const careers = [
@@ -2316,7 +2324,166 @@ describe('DT Career Domain Engine', () => {
     assert.equal(migFwd.age, 21, 'Season 2028 migrated age must equal web age (20) + 1 season elapsed');
     assert.equal(migClub.tactics.starterIds[0], 'p-toty-gk', 'Migrated F7 lineup must place TOTY POR in goalkeeper slot 0');
   });
+
+  it('NOT F.C persistence: compacts base64 crests & AI match bloat, compresses >50% with Gzip round-trip, deduplicates via checksum, and rehydrates live crests', async () => {
+    const teams = makeMockTeams().map((t) => ({
+      ...t,
+      escudo: `https://cdn.ufro.test/crests/${t.id}.png`,
+    }));
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const baseCareer = createNewCareerState({
+      managerName: 'Sofía Paredes',
+      gender: 'Femenino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // Inject bloated base64 club crests, played AI-vs-AI match highlights/boxScore, and played user match highlights
+    const hugeFakeBase64 = `data:image/png;base64,${'A'.repeat(24_000)}`;
+    const userMatch = baseCareer.matches.find((m) => m.isUserMatch)!;
+    const aiMatch = baseCareer.matches.find((m) => !m.isUserMatch && m.competition === 'LIGA')!;
+
+    const bloatedCareer = {
+      ...baseCareer,
+      clubs: baseCareer.clubs.map((c) => ({
+        ...c,
+        escudo: hugeFakeBase64,
+      })),
+      matches: baseCareer.matches.map((m) => {
+        if (m.id === userMatch.id) {
+          return {
+            ...m,
+            played: true,
+            homeScore: 3,
+            awayScore: 1,
+            highlights: [
+              { minute: 12, period: 1, teamId: m.homeClubId, type: 'GOL', text: 'Golazo del usuario' },
+            ],
+          };
+        }
+        if (m.id === aiMatch.id) {
+          return {
+            ...m,
+            played: true,
+            homeScore: 2,
+            awayScore: 2,
+            highlights: Array.from({ length: 18 }, (_, i) => ({
+              minute: i + 1,
+              period: 1,
+              teamId: m.homeClubId,
+              type: 'GOL',
+              text: `Evento IA ${i}`,
+            })),
+            boxScore: {
+              home: {
+                possessionPct: 50,
+                shots: 10,
+                shotsOnTarget: 4,
+                saves: 2,
+                passesCompleted: 120,
+                interceptions: 8,
+                corners: 3,
+                yellowCards: 1,
+                redCards: 0,
+              },
+              away: {
+                possessionPct: 50,
+                shots: 9,
+                shotsOnTarget: 3,
+                saves: 2,
+                passesCompleted: 115,
+                interceptions: 7,
+                corners: 2,
+                yellowCards: 0,
+                redCards: 0,
+              },
+            },
+          };
+        }
+        return m;
+      }),
+    };
+
+    // 1. Compaction strips data: crests, strips AI presets, prunes AI regular match highlights/boxScore, preserves user match highlights
+    const compacted = compactCareerForStorage(bloatedCareer);
+    assert.ok(
+      compacted.clubs.every((c) => !c.escudo?.startsWith('data:')),
+      'Compacted clubs must strip inline data: base64 crests'
+    );
+    const compactedUserClub = compacted.clubs.find((c) => c.id === bloatedCareer.userClubId)!;
+    const compactedAiClub = compacted.clubs.find((c) => c.id !== bloatedCareer.userClubId)!;
+    assert.ok((compactedUserClub.tactics.presets?.length ?? 0) > 0, 'User club presets must be preserved');
+    assert.equal(compactedAiClub.tactics.presets, undefined, 'AI club presets should be stripped to save space');
+
+    const compactedUserMatch = compacted.matches.find((m) => m.id === userMatch.id)!;
+    const compactedAiMatch = compacted.matches.find((m) => m.id === aiMatch.id)!;
+    assert.equal(compactedUserMatch.highlights.length, 1, 'User match highlights must be preserved');
+    assert.equal(compactedAiMatch.highlights.length, 0, 'AI regular match highlights should be pruned');
+    assert.equal(compactedAiMatch.boxScore, undefined, 'AI regular match boxScore should be pruned');
+    assert.equal(compactedAiMatch.homeScore, 2, 'AI regular match scoreline must remain intact');
+
+    // 2. Compact slot summary excludes data: crests and preserves key slot card info
+    const summary = buildCompactSlotSummary(2, bloatedCareer, 1_700_000_000_000);
+    assert.ok(summary);
+    assert.equal(summary.slot, 2);
+    assert.equal(summary.managerName, 'Sofía Paredes');
+    assert.equal(summary.clubEscudo, undefined, 'Slot summary must omit data: base64 crest');
+    assert.ok(JSON.stringify(summary).length < 500, 'Slot summary must stay lightweight (<500B)');
+
+    // 3. Gzip encoding shrinks payload significantly and decodes losslessly with live team crest rehydration
+    const rawUncompactedSize = JSON.stringify(bloatedCareer).length;
+    const encoded = await encodeCareerForStorage(bloatedCareer);
+    assert.equal(encoded.encoding, 'gzip-base64', 'Node/modern browser runtime should use native gzip-base64');
+    assert.ok(
+      encoded.payload.length < encoded.rawByteSize * 0.5,
+      `Gzip payload (${encoded.payload.length}) must be <50% of compacted JSON (${encoded.rawByteSize})`
+    );
+    assert.ok(
+      encoded.payload.length < rawUncompactedSize * 0.2,
+      `Encoded payload (${encoded.payload.length}) must drastically shrink bloated save (${rawUncompactedSize})`
+    );
+
+    const decoded = await decodeCareerFromStorage(encoded.encoding, encoded.payload, teams);
+    assert.ok(decoded, 'Decoded career must hydrate cleanly');
+    assert.equal(decoded.id, bloatedCareer.id);
+    assert.equal(decoded.manager.name, 'Sofía Paredes');
+    assert.equal(decoded.players.length, bloatedCareer.players.length);
+    const rehydratedUserClub = decoded.clubs.find((c) => c.id === bloatedCareer.userClubId)!;
+    assert.equal(
+      rehydratedUserClub.escudo,
+      'https://cdn.ufro.test/crests/t-d1-0.png',
+      'Live team HTTPS crest must be restored automatically on hydration'
+    );
+
+    // 4. Deterministic checksum for no-op cloud sync deduplication
+    const encodedAgain = await encodeCareerForStorage(bloatedCareer);
+    assert.equal(encoded.checksum, encodedAgain.checksum, 'Identical states must yield identical checksum');
+    const modifiedCareer = { ...bloatedCareer, currentDateISO: '2027-04-12' };
+    const encodedModified = await encodeCareerForStorage(modifiedCareer);
+    assert.notEqual(encoded.checksum, encodedModified.checksum, 'Modified state must yield a new checksum');
+    assert.equal(computeSaveChecksum('abc'), computeSaveChecksum('abc'));
+    assert.notEqual(computeSaveChecksum('abc'), computeSaveChecksum('abd'));
+
+    // 5. Resilient hydration handles missing optional fields without discarding the save
+    const minimalHydrated = hydrateCareerState(
+      JSON.stringify({
+        ...compacted,
+        newsFeed: undefined,
+        threads: undefined,
+        pendingTransfers: undefined,
+      }),
+      teams
+    );
+    assert.ok(minimalHydrated, 'Resilient hydration must recover saves missing optional arrays');
+    assert.deepEqual(minimalHydrated.newsFeed, []);
+    assert.deepEqual(minimalHydrated.threads, []);
+  });
 });
+
 
 
 

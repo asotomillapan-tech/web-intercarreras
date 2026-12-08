@@ -195,6 +195,18 @@ const SCHEMA_STATEMENTS: string[] = [
     created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_dt_career_week_score ON dt_career_leaderboard(week_key, score DESC)`,
+  `CREATE TABLE IF NOT EXISTS dt_career_saves (
+    uid TEXT NOT NULL,
+    slot INTEGER NOT NULL CHECK(slot IN (1, 2, 3)),
+    career_id TEXT NOT NULL,
+    encoding TEXT NOT NULL DEFAULT 'gzip-base64',
+    checksum TEXT NOT NULL DEFAULT '',
+    byte_size INTEGER NOT NULL DEFAULT 0,
+    summary_json TEXT NOT NULL,
+    payload_data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (uid, slot)
+  )`,
 ];
 
 /**

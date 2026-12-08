@@ -3,8 +3,13 @@ import { motion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
+  Cloud,
+  CloudCheck,
+  CloudDownload,
+  CloudUpload,
   Gauge,
   HardDrive,
+  Loader2,
   MapPin,
   Megaphone,
   Palette,
@@ -37,6 +42,11 @@ interface DtSettingsTabProps {
   state: DtCareerState;
   activeSlot: DtSaveSlotIndex;
   slotSummaries: Record<DtSaveSlotIndex, DtSaveSlotSummary | null>;
+  isAuthenticated: boolean;
+  cloudSyncStatus: 'idle' | 'saving' | 'synced' | 'error';
+  lastCloudSyncAt: number | null;
+  onManualCloudSync: () => void;
+  onOpenAuth: () => void;
   onUpdateSettings: (next: DtSettings) => void;
   onSwitchSlot: (slot: DtSaveSlotIndex) => void;
   onCreateInSlot: (slot: DtSaveSlotIndex) => void;
@@ -141,6 +151,11 @@ export function DtSettingsTab({
   state,
   activeSlot,
   slotSummaries,
+  isAuthenticated,
+  cloudSyncStatus,
+  lastCloudSyncAt,
+  onManualCloudSync,
+  onOpenAuth,
   onUpdateSettings,
   onSwitchSlot,
   onCreateInSlot,
@@ -537,21 +552,69 @@ export function DtSettingsTab({
         </div>
       </form>
 
-      {/* 3-Slot Save Manager */}
+      {/* 3-Slot Save Manager (Local IndexedDB + Compressed Cloud Backup) */}
       <div className="obsidian-card rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <SectionKicker index="02" label="Ranuras de Guardado Local" />
+            <SectionKicker index="02" label="Ranuras de Guardado Local y Nube" />
             <h3 className="text-base font-medium text-white mt-1 flex items-center gap-2">
               <HardDrive className="w-4 h-4 text-[#a5b0ff]" />
               <span>3 Carreras Simultáneas (Ranura {activeSlot} activa)</span>
             </h3>
           </div>
+
+          {isAuthenticated ? (
+            <button
+              type="button"
+              id="btn-dt-cloud-sync-now"
+              disabled={cloudSyncStatus === 'saving'}
+              onClick={onManualCloudSync}
+              className="min-h-[38px] px-4 rounded-full bg-[#707ef9]/20 hover:bg-[#707ef9]/30 border border-[#707ef9]/45 text-[#dbe0ff] text-xs font-medium inline-flex items-center gap-2 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              {cloudSyncStatus === 'saving' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Respaldando en nube...</span>
+                </>
+              ) : cloudSyncStatus === 'synced' ? (
+                <>
+                  <CloudCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Guardar en la nube ahora</span>
+                </>
+              ) : (
+                <>
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>Guardar en la nube ahora</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="min-h-[38px] px-4 rounded-full bg-[#111117] hover:border-[#707ef9] border border-white/[0.14] text-zinc-200 text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Conectar Google para nube</span>
+            </button>
+          )}
         </div>
+
+        <p className="text-xs text-zinc-400">
+          {isAuthenticated
+            ? cloudSyncStatus === 'error'
+              ? 'Tu partida está segura en este dispositivo (IndexedDB). No se pudo conectar con la nube ahora; reintenta con el botón superior.'
+              : lastCloudSyncAt
+                ? `Guardado automático local (IndexedDB) y respaldo comprimido en la nube sincronizado (${new Date(lastCloudSyncAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}).`
+                : 'Guardado automático local (IndexedDB) y respaldo comprimido en la nube activos para tu cuenta Google.'
+            : 'Tus partidas se guardan automáticamente en este dispositivo con almacenamiento de alta capacidad. Conecta tu cuenta Google para respaldarlas en la nube.'}
+        </p>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {([1, 2, 3] as DtSaveSlotIndex[]).map((slotNum) => {
             const summary = slotSummaries[slotNum];
             const isCurrent = activeSlot === slotNum;
+            const status = summary?.storageStatus ?? 'local';
             return (
               <div
                 key={slotNum}
@@ -566,9 +629,21 @@ export function DtSettingsTab({
                     <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
                       Ranura {slotNum}
                     </span>
-                    {isCurrent && (
-                      <span className="text-[10px] font-mono text-emerald-300">En uso</span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {summary && status === 'synced' && (
+                        <span title="Sincronizada en la nube" className="inline-flex">
+                          <CloudCheck className="w-3 h-3 text-emerald-400" />
+                        </span>
+                      )}
+                      {summary && status === 'cloud' && (
+                        <span title="Solo en la nube" className="inline-flex">
+                          <CloudDownload className="w-3 h-3 text-[#c8ceff]" />
+                        </span>
+                      )}
+                      {isCurrent && (
+                        <span className="text-[10px] font-mono text-emerald-300">En uso</span>
+                      )}
+                    </div>
                   </div>
                   {summary ? (
                     <>
@@ -589,7 +664,7 @@ export function DtSettingsTab({
 
                 {isCurrent ? (
                   <span className="text-[11px] text-zinc-400 font-medium">
-                    Guardado automático activo
+                    {isAuthenticated ? 'Guardado local + nube' : 'Guardado local activo'}
                   </span>
                 ) : summary ? (
                   <button
@@ -597,8 +672,17 @@ export function DtSettingsTab({
                     onClick={() => onSwitchSlot(slotNum)}
                     className="min-h-[34px] px-3 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>Cambiar a esta</span>
+                    {status === 'cloud' ? (
+                      <>
+                        <CloudDownload className="w-3 h-3" />
+                        <span>Cargar de la nube</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>Cambiar a esta</span>
+                      </>
+                    )}
                   </button>
                 ) : (
                   <button

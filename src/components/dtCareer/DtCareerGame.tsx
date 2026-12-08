@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -29,7 +29,6 @@ import {
   type DtDisciplineGroup,
   type DtHubTab,
   type DtPlayer,
-  type DtPlayerRole,
   type DtSettings,
   type DtTactics,
   type DtTrainingFocus,
@@ -40,7 +39,6 @@ import {
   applyMatchResultToState,
   assignPlayerTraining,
   createNewCareerState,
-  formatCareerDateSpanish,
   prepareFarewellMatch,
   registerTransferDeal,
   simulateUntilDate,
@@ -56,7 +54,6 @@ import {
   formatClp,
   getClubAverageOvr,
   isGenericPositionText,
-  pickContrastingAwayColor,
   recalibrateCareerSaveOvrs,
   reconcileClubLineup,
   type DtValuationAwardsContext,
@@ -64,7 +61,6 @@ import {
 import {
   applyPostMatchPressReply,
   computeSeasonAwards,
-  generateMechonesTrial,
   loanPlayerToLowerDivision,
   runClubFundraiser,
   selectSeasonSponsor,
@@ -72,6 +68,21 @@ import {
   type PressTone,
 } from '../../domain/dtCareer/careerExtras';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
+import {
+  buildCompactSlotSummary,
+  type DtCompactSlotSummary,
+} from '../../domain/dtCareer/saveStorage';
+import {
+  deleteCloudCareerSlot,
+  downloadCloudCareerSlot,
+  fetchCloudCareerSlotSummaries,
+  flushCareerSlotSyncBackup,
+  loadAllLocalCareerSlotsAsync,
+  loadSyncSlotSummaries,
+  persistCareerSlotLocal,
+  uploadCareerSlotToCloud,
+  type CloudSlotMeta,
+} from '../../services/dtCareerStorage';
 import { TeamCrest } from '../TeamCrest';
 import {
   DtSetupView,
@@ -92,12 +103,7 @@ import { DtMatchdayView } from './DtMatchdayView';
 import { DtFarewellView } from './DtFarewellView';
 import { DtTotyGalaModal } from './DtTotyGalaModal';
 
-const LEGACY_STORAGE_KEY = 'ufro_dt_career_save_v1';
-const SLOT_KEYS: Record<DtSaveSlotIndex, string> = {
-  1: 'notfc_save_slot_1',
-  2: 'notfc_save_slot_2',
-  3: 'notfc_save_slot_3',
-};
+const CLOUD_SYNC_DEBOUNCE_MS = 3500;
 
 interface DtCareerGameProps {
   state: TournamentState;
@@ -106,132 +112,27 @@ interface DtCareerGameProps {
   onBackToHub: () => void;
 }
 
-function hydrateSavedCareer(raw: string | null): DtCareerState | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as DtCareerState;
-    if (!parsed || !parsed.id || !parsed.userClubId || !Array.isArray(parsed.clubs)) {
-      return null;
-    }
-    const parsedPlayers = Array.isArray(parsed.players) ? parsed.players : [];
-    const hydratedClubs = parsed.clubs.map((c) => {
-      const clubSquad = parsedPlayers.filter((p) => p.teamId === c.id);
-      const reconciledTactics =
-        parsed.disciplineGroup && clubSquad.length > 0
-          ? reconcileClubLineup(c.tactics, clubSquad, parsed.disciplineGroup)
-          : c.tactics;
-      return {
-        ...c,
-        awayColor: c.awayColor || pickContrastingAwayColor(c.primaryColor),
-        kitPattern: c.kitPattern || 'solid',
-        stadiumName: c.stadiumName || 'Cancha Principal Campus Andrés Bello',
-        fanChant: c.fanChant || `¡Vamos ${c.sigla}, orgullo de la UFRO!`,
-        tactics: reconciledTactics,
-      };
-    });
-    const uClub =
-      hydratedClubs.find((c) => c.id === parsed.userClubId) ?? hydratedClubs[0];
-    const hydrated: DtCareerState = {
-      ...parsed,
-      clubs: hydratedClubs,
-      settings: {
-        primaryColor: parsed.settings?.primaryColor ?? uClub?.primaryColor ?? '#707ef9',
-        awayColor:
-          parsed.settings?.awayColor ??
-          uClub?.awayColor ??
-          pickContrastingAwayColor(parsed.settings?.primaryColor ?? '#707ef9'),
-        kitPattern: parsed.settings?.kitPattern ?? uClub?.kitPattern ?? 'solid',
-        fanClubName: parsed.settings?.fanClubName ?? uClub?.fanClubName ?? 'Barra UFRO',
-        fanChant: parsed.settings?.fanChant ?? uClub?.fanChant ?? '¡Vamos UFRO!',
-        stadiumName:
-          parsed.settings?.stadiumName ??
-          uClub?.stadiumName ??
-          'Cancha Principal Campus Andrés Bello',
-        periodDurationSeconds: parsed.settings?.periodDurationSeconds ?? 30,
-        soundEnabled: parsed.settings?.soundEnabled ?? true,
-        defaultSimSpeed: parsed.settings?.defaultSimSpeed ?? 1,
-      },
-      fundraisers: parsed.fundraisers ?? { lastUsedByType: {}, totalRaised: 0 },
-      awardsHistory: parsed.awardsHistory ?? [],
-      totyGalaPendingYear: parsed.totyGalaPendingYear ?? null,
-      totyGalaCompletedYears: parsed.totyGalaCompletedYears ?? [],
-      activeSponsor: parsed.activeSponsor ?? null,
-      performanceClauses: parsed.performanceClauses ?? [],
-      graduationWarningSentYears: parsed.graduationWarningSentYears ?? [],
-      seasonHistory: parsed.seasonHistory ?? [],
-    };
-    if (!hydrated.mechonesTrial) {
-      hydrated.mechonesTrial = generateMechonesTrial(hydrated);
-    }
-    return hydrated;
-  } catch {
-    return null;
-  }
-}
-
-function loadAllSaveSlots(): Record<DtSaveSlotIndex, DtCareerState | null> {
-  try {
-    // Auto-migrate legacy single-save key into Slot 1 if Slot 1 is empty
-    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacyRaw && !window.localStorage.getItem(SLOT_KEYS[1])) {
-      window.localStorage.setItem(SLOT_KEYS[1], legacyRaw);
-      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
-    return {
-      1: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[1])),
-      2: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[2])),
-      3: hydrateSavedCareer(window.localStorage.getItem(SLOT_KEYS[3])),
-    };
-  } catch {
-    return { 1: null, 2: null, 3: null };
-  }
-}
-
-function persistCareerSlot(slot: DtSaveSlotIndex, career: DtCareerState | null): void {
-  try {
-    const key = SLOT_KEYS[slot];
-    if (!career) {
-      window.localStorage.removeItem(key);
-    } else {
-      window.localStorage.setItem(key, JSON.stringify(career));
-    }
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-function buildSlotSummary(
-  slot: DtSaveSlotIndex,
-  career: DtCareerState | null
-): DtSaveSlotSummary | null {
-  if (!career) return null;
-  const club = career.clubs.find((c) => c.id === career.userClubId);
-  if (!club) return null;
-  const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
-  return {
-    slot,
-    managerName: career.manager.name,
-    clubName: club.nombre,
-    clubSigla: club.sigla,
-    clubEscudo: club.escudo,
-    disciplineLabel: meta?.shortLabel ?? career.disciplineGroup,
-    seasonYear: career.seasonYear,
-    dateLabel: formatCareerDateSpanish(career.currentDateISO),
-    recordLabel: `${career.manager.totalWins}G-${career.manager.totalDraws}E-${career.manager.totalLosses}P`,
-  };
-}
-
 export function DtCareerGame({
   state,
   currentUser,
   onOpenAuth,
   onBackToHub,
 }: DtCareerGameProps) {
+  const isAuthenticated = Boolean(currentUser && currentUser.authSource === 'google');
+
+  const [syncSummaries, setSyncSummaries] = useState<
+    Record<DtSaveSlotIndex, DtCompactSlotSummary | null>
+  >(() => loadSyncSlotSummaries());
   const [savedSlots, setSavedSlots] = useState<
     Record<DtSaveSlotIndex, DtCareerState | null>
-  >(() => loadAllSaveSlots());
+  >({ 1: null, 2: null, 3: null });
+  const [localMeta, setLocalMeta] = useState<
+    Record<DtSaveSlotIndex, { updatedAt: number; checksum: string } | null>
+  >({ 1: null, 2: null, 3: null });
+  const [localLoaded, setLocalLoaded] = useState(false);
+
   const [activeSlot, setActiveSlot] = useState<DtSaveSlotIndex>(() => {
-    const initial = loadAllSaveSlots();
+    const initial = loadSyncSlotSummaries();
     if (!initial[1]) return 1;
     if (!initial[2]) return 2;
     if (!initial[3]) return 3;
@@ -246,6 +147,33 @@ export function DtCareerGame({
   } | null>(null);
   const [screen, setScreen] = useState<'setup' | 'team-select' | 'active'>('setup');
   const [manualGalaYear, setManualGalaYear] = useState<number | null>(null);
+
+  const [cloudSlotsMeta, setCloudSlotsMeta] = useState<
+    Record<DtSaveSlotIndex, CloudSlotMeta | null>
+  >({ 1: null, 2: null, 3: null });
+  const [cloudLoaded, setCloudLoaded] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'saving' | 'synced' | 'error'
+  >('idle');
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
+  const [loadingSlot, setLoadingSlot] = useState<DtSaveSlotIndex | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+
+  const careerRef = useRef<DtCareerState | null>(null);
+  const activeSlotRef = useRef<DtSaveSlotIndex>(activeSlot);
+  const userPickedSlotRef = useRef(false);
+  const lastCloudChecksumRef = useRef<Record<DtSaveSlotIndex, string | null>>({
+    1: null,
+    2: null,
+    3: null,
+  });
+  const cloudDebounceTimerRef = useRef<number | null>(null);
+  const initialCloudReconciledForUidRef = useRef<string | null>(null);
+  const liveTeamsRef = useRef(state.teams);
+  liveTeamsRef.current = state.teams;
+  activeSlotRef.current = activeSlot;
+  careerRef.current = career;
 
   const [valuationPlayers, setValuationPlayers] = useState<Player[] | null>(null);
   const [valuationAwardsSummary, setValuationAwardsSummary] =
@@ -315,11 +243,218 @@ export function DtCareerGame({
     ]
   );
 
-  // Automatically upgrade any pre-v4 saved career slot once 2026 valuation data is ready
+  // Load full local saves asynchronously from IndexedDB (+ localStorage fallback/migration)
   useEffect(() => {
-    if (!valuationLoaded) return;
+    let active = true;
+    loadAllLocalCareerSlotsAsync(liveTeamsRef.current)
+      .then((loaded) => {
+        if (!active) return;
+        setSavedSlots({
+          1: loaded[1]?.career ?? null,
+          2: loaded[2]?.career ?? null,
+          3: loaded[3]?.career ?? null,
+        });
+        setLocalMeta({
+          1: loaded[1]
+            ? { updatedAt: loaded[1].updatedAt, checksum: loaded[1].checksum }
+            : null,
+          2: loaded[2]
+            ? { updatedAt: loaded[2].updatedAt, checksum: loaded[2].checksum }
+            : null,
+          3: loaded[3]
+            ? { updatedAt: loaded[3].updatedAt, checksum: loaded[3].checksum }
+            : null,
+        });
+        setSyncSummaries({
+          1: loaded[1]?.summary ?? null,
+          2: loaded[2]?.summary ?? null,
+          3: loaded[3]?.summary ?? null,
+        });
+        if (!userPickedSlotRef.current && !careerRef.current) {
+          const firstEmpty: DtSaveSlotIndex = !loaded[1]
+            ? 1
+            : !loaded[2]
+              ? 2
+              : !loaded[3]
+                ? 3
+                : 1;
+          activeSlotRef.current = firstEmpty;
+          setActiveSlot(firstEmpty);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLocalLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const refreshCloudSlots = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setCloudSyncing(true);
+    setCloudNotice(null);
+    try {
+      const remote = await fetchCloudCareerSlotSummaries();
+      setCloudSlotsMeta(remote);
+      lastCloudChecksumRef.current = {
+        1: remote[1]?.checksum ?? null,
+        2: remote[2]?.checksum ?? null,
+        3: remote[3]?.checksum ?? null,
+      };
+      setCloudLoaded(true);
+      setCloudSyncStatus((prev) => (prev === 'error' ? 'idle' : prev));
+    } catch {
+      setCloudNotice(
+        'No se pudo sincronizar con la nube ahora; tus partidas guardadas en este dispositivo siguen disponibles.'
+      );
+      setCloudSyncStatus('error');
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setCloudSlotsMeta({ 1: null, 2: null, 3: null });
+      setCloudLoaded(false);
+      setCloudSyncStatus('idle');
+      setLastCloudSyncAt(null);
+      setCloudNotice(null);
+      lastCloudChecksumRef.current = { 1: null, 2: null, 3: null };
+      initialCloudReconciledForUidRef.current = null;
+      return;
+    }
+    void refreshCloudSlots();
+  }, [isAuthenticated, currentUser?.uid, refreshCloudSlots]);
+
+  const syncSlotToCloud = useCallback(
+    async (
+      slot: DtSaveSlotIndex,
+      targetCareer: DtCareerState,
+      updatedAt: number = Date.now(),
+      force = false
+    ) => {
+      if (!isAuthenticated) return;
+      setCloudSyncStatus('saving');
+      try {
+        const res = await uploadCareerSlotToCloud(slot, targetCareer, updatedAt);
+        if (!force && res.checksum === lastCloudChecksumRef.current[slot] && res.skipped) {
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(Date.now());
+          return;
+        }
+        lastCloudChecksumRef.current[slot] = res.checksum;
+        setCloudSlotsMeta((prev) => ({
+          ...prev,
+          [slot]: {
+            slot,
+            careerId: targetCareer.id,
+            encoding: 'gzip-base64',
+            checksum: res.checksum,
+            byteSize: res.byteSize,
+            summary: res.summary,
+            updatedAt: res.updatedAt,
+          },
+        }));
+        setLastCloudSyncAt(Date.now());
+        setCloudSyncStatus('synced');
+        setCloudNotice(null);
+      } catch {
+        setCloudSyncStatus('error');
+      }
+    },
+    [isAuthenticated]
+  );
+
+  const scheduleCloudSync = useCallback(
+    (slot: DtSaveSlotIndex, targetCareer: DtCareerState, updatedAt: number) => {
+      if (!isAuthenticated) return;
+      if (cloudDebounceTimerRef.current !== null) {
+        window.clearTimeout(cloudDebounceTimerRef.current);
+      }
+      cloudDebounceTimerRef.current = window.setTimeout(() => {
+        cloudDebounceTimerRef.current = null;
+        void syncSlotToCloud(slot, targetCareer, updatedAt);
+      }, CLOUD_SYNC_DEBOUNCE_MS);
+    },
+    [isAuthenticated, syncSlotToCloud]
+  );
+
+  // One-time per signed-in session reconciliation: upload local-only or newer local slots to cloud
+  useEffect(() => {
+    if (!isAuthenticated || !localLoaded || !cloudLoaded || !currentUser?.uid) return;
+    if (initialCloudReconciledForUidRef.current === currentUser.uid) return;
+    initialCloudReconciledForUidRef.current = currentUser.uid;
+
+    const slotsToUpload: Array<{ slot: DtSaveSlotIndex; data: DtCareerState; ts: number }> = [];
+    for (const slotNum of [1, 2, 3] as DtSaveSlotIndex[]) {
+      const localCareer = savedSlots[slotNum];
+      const localInfo = localMeta[slotNum];
+      const cloudInfo = cloudSlotsMeta[slotNum];
+      if (!localCareer) continue;
+      if (
+        !cloudInfo ||
+        (localInfo &&
+          localInfo.updatedAt > cloudInfo.updatedAt + 2000 &&
+          localInfo.checksum !== cloudInfo.checksum)
+      ) {
+        slotsToUpload.push({
+          slot: slotNum,
+          data: localCareer,
+          ts: localInfo?.updatedAt || Date.now(),
+        });
+      }
+    }
+    if (slotsToUpload.length === 0) return;
+    void (async () => {
+      for (const item of slotsToUpload) {
+        await syncSlotToCloud(item.slot, item.data, item.ts);
+      }
+    })();
+  }, [
+    isAuthenticated,
+    localLoaded,
+    cloudLoaded,
+    currentUser?.uid,
+    savedSlots,
+    localMeta,
+    cloudSlotsMeta,
+    syncSlotToCloud,
+  ]);
+
+  // Flush active save synchronously on tab close / visibility hidden + clean timer on unmount
+  useEffect(() => {
+    const flushNow = () => {
+      const current = careerRef.current;
+      if (current) {
+        flushCareerSlotSyncBackup(activeSlotRef.current, current);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (cloudDebounceTimerRef.current !== null) {
+        window.clearTimeout(cloudDebounceTimerRef.current);
+        cloudDebounceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Automatically upgrade any pre-v6 saved career slot once local saves & 2026 valuation data are ready
+  useEffect(() => {
+    if (!valuationLoaded || !localLoaded) return;
     let changed = false;
     const nextSlots: Record<DtSaveSlotIndex, DtCareerState | null> = { ...savedSlots };
+    const upgradedSlots: Array<{ slot: DtSaveSlotIndex; data: DtCareerState }> = [];
     for (const slotNum of [1, 2, 3] as DtSaveSlotIndex[]) {
       const slotCareer = savedSlots[slotNum];
       if (slotCareer && slotCareer.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
@@ -331,12 +466,27 @@ export function DtCareerGame({
           awardsContext
         );
         nextSlots[slotNum] = upgraded;
-        persistCareerSlot(slotNum, upgraded);
+        upgradedSlots.push({ slot: slotNum, data: upgraded });
         changed = true;
       }
     }
     if (changed) {
       setSavedSlots(nextSlots);
+      for (const item of upgradedSlots) {
+        const now = Date.now();
+        const summary = buildCompactSlotSummary(item.slot, item.data, now);
+        if (summary) {
+          setSyncSummaries((prev) => ({ ...prev, [item.slot]: summary }));
+        }
+        void persistCareerSlotLocal(item.slot, item.data, now).then((res) => {
+          if (res.ok) {
+            setLocalMeta((prev) => ({
+              ...prev,
+              [item.slot]: { updatedAt: res.updatedAt, checksum: res.checksum },
+            }));
+          }
+        });
+      }
     }
     if (career && career.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
       const upgraded = recalibrateCareerSaveOvrs(
@@ -346,12 +496,15 @@ export function DtCareerGame({
         state.matches,
         awardsContext
       );
+      const now = Date.now();
+      careerRef.current = upgraded;
       setCareer(upgraded);
       setSavedSlots((prev) => ({ ...prev, [activeSlot]: upgraded }));
-      persistCareerSlot(activeSlot, upgraded);
+      void persistCareerSlotLocal(activeSlot, upgraded, now);
     }
   }, [
     valuationLoaded,
+    localLoaded,
     savedSlots,
     career,
     activeSlot,
@@ -397,40 +550,256 @@ export function DtCareerGame({
     window.scrollTo({ top: 0, left: 0 });
   }, [screen, career?.phase, career?.activeTab]);
 
-  const slotSummaries = useMemo<Record<DtSaveSlotIndex, DtSaveSlotSummary | null>>(
-    () => ({
-      1: buildSlotSummary(1, savedSlots[1]),
-      2: buildSlotSummary(2, savedSlots[2]),
-      3: buildSlotSummary(3, savedSlots[3]),
-    }),
-    [savedSlots]
+  const slotSummaries = useMemo<Record<DtSaveSlotIndex, DtSaveSlotSummary | null>>(() => {
+    const teamCrestByName = new Map<string, string>();
+    const teamCrestBySigla = new Map<string, string>();
+    for (const t of state.teams) {
+      if (t.escudo) {
+        teamCrestByName.set(t.nombre.toLowerCase(), t.escudo);
+        teamCrestBySigla.set(t.sigla.toLowerCase(), t.escudo);
+      }
+    }
+
+    const resolveSlot = (slotNum: DtSaveSlotIndex): DtSaveSlotSummary | null => {
+      const localCareer = savedSlots[slotNum];
+      const localTs = localMeta[slotNum]?.updatedAt ?? syncSummaries[slotNum]?.updatedAt ?? 0;
+      const localSummary = localCareer
+        ? buildCompactSlotSummary(slotNum, localCareer, localTs)
+        : syncSummaries[slotNum];
+      const cloudMeta = cloudSlotsMeta[slotNum];
+      const cloudSummary = cloudMeta?.summary ?? null;
+
+      if (!localSummary && !cloudSummary) return null;
+
+      let chosen: DtCompactSlotSummary;
+      let storageStatus: 'synced' | 'local' | 'cloud';
+      if (localSummary && cloudSummary) {
+        const cloudTs = cloudMeta?.updatedAt ?? cloudSummary.updatedAt ?? 0;
+        chosen = cloudTs > localTs + 1500 ? cloudSummary : localSummary;
+        storageStatus = 'synced';
+      } else if (cloudSummary) {
+        chosen = cloudSummary;
+        storageStatus = 'cloud';
+      } else {
+        chosen = localSummary!;
+        storageStatus = 'local';
+      }
+
+      const hydratedEscudo =
+        chosen.clubEscudo ||
+        teamCrestByName.get(chosen.clubName.toLowerCase()) ||
+        teamCrestBySigla.get(chosen.clubSigla.toLowerCase()) ||
+        undefined;
+
+      return {
+        slot: slotNum,
+        managerName: chosen.managerName,
+        clubName: chosen.clubName,
+        clubSigla: chosen.clubSigla,
+        clubEscudo: hydratedEscudo,
+        disciplineLabel: chosen.disciplineLabel,
+        seasonYear: chosen.seasonYear,
+        dateLabel: chosen.dateLabel,
+        recordLabel: chosen.recordLabel,
+        storageStatus,
+        updatedAt: chosen.updatedAt,
+      };
+    };
+
+    return {
+      1: resolveSlot(1),
+      2: resolveSlot(2),
+      3: resolveSlot(3),
+    };
+  }, [savedSlots, localMeta, syncSummaries, cloudSlotsMeta, state.teams]);
+
+  const commitCareer = useCallback(
+    (
+      slot: DtSaveSlotIndex,
+      nextCareer: DtCareerState,
+      options?: { immediateCloud?: boolean }
+    ) => {
+      const now = Date.now();
+      careerRef.current = nextCareer;
+      activeSlotRef.current = slot;
+      setCareer(nextCareer);
+      setSavedSlots((prev) => ({ ...prev, [slot]: nextCareer }));
+
+      const nextSummary = buildCompactSlotSummary(slot, nextCareer, now);
+      if (nextSummary) {
+        setSyncSummaries((prev) => ({ ...prev, [slot]: nextSummary }));
+      }
+
+      void persistCareerSlotLocal(slot, nextCareer, now).then((res) => {
+        if (res.ok) {
+          setLocalMeta((prev) => ({
+            ...prev,
+            [slot]: { updatedAt: res.updatedAt, checksum: res.checksum },
+          }));
+        }
+      });
+
+      if (isAuthenticated) {
+        if (options?.immediateCloud) {
+          if (cloudDebounceTimerRef.current !== null) {
+            window.clearTimeout(cloudDebounceTimerRef.current);
+            cloudDebounceTimerRef.current = null;
+          }
+          void syncSlotToCloud(slot, nextCareer, now);
+        } else {
+          scheduleCloudSync(slot, nextCareer, now);
+        }
+      }
+    },
+    [isAuthenticated, scheduleCloudSync, syncSlotToCloud]
   );
 
-  const updateCareer = (updater: (prev: DtCareerState) => DtCareerState) => {
-    setCareer((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      persistCareerSlot(activeSlot, next);
-      setSavedSlots((slots) => ({ ...slots, [activeSlot]: next }));
-      return next;
-    });
+  const updateCareer = useCallback(
+    (
+      updater: (prev: DtCareerState) => DtCareerState,
+      options?: { immediateCloud?: boolean }
+    ) => {
+      const current = careerRef.current;
+      if (!current) return;
+      const next = updater(current);
+      if (next === current) return;
+      commitCareer(activeSlotRef.current, next, options);
+    },
+    [commitCareer]
+  );
+
+  const handleSelectSlot = (slot: DtSaveSlotIndex) => {
+    userPickedSlotRef.current = true;
+    activeSlotRef.current = slot;
+    setActiveSlot(slot);
   };
 
-  const handleResumeSlot = (slot: DtSaveSlotIndex) => {
-    const target = savedSlots[slot];
-    if (!target) return;
+  const handleResumeSlot = async (slot: DtSaveSlotIndex) => {
+    const localCareer = savedSlots[slot];
+    const localInfo = localMeta[slot];
+    const cloudInfo = cloudSlotsMeta[slot];
+
+    const shouldFetchCloud =
+      isAuthenticated &&
+      Boolean(cloudInfo) &&
+      (!localCareer ||
+        ((cloudInfo?.updatedAt ?? 0) > (localInfo?.updatedAt ?? 0) + 1500 &&
+          cloudInfo?.checksum !== localInfo?.checksum));
+
+    if (shouldFetchCloud) {
+      setLoadingSlot(slot);
+      setCloudNotice(null);
+      try {
+        const downloaded = await downloadCloudCareerSlot(slot, liveTeamsRef.current);
+        if (downloaded) {
+          userPickedSlotRef.current = true;
+          activeSlotRef.current = slot;
+          careerRef.current = downloaded.career;
+          setActiveSlot(slot);
+          setCareer(downloaded.career);
+          setSavedSlots((prev) => ({ ...prev, [slot]: downloaded.career }));
+          setSyncSummaries((prev) => ({ ...prev, [slot]: downloaded.meta.summary }));
+          setLocalMeta((prev) => ({
+            ...prev,
+            [slot]: {
+              updatedAt: downloaded.meta.updatedAt,
+              checksum: downloaded.meta.checksum,
+            },
+          }));
+          lastCloudChecksumRef.current[slot] = downloaded.meta.checksum;
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(Date.now());
+          void persistCareerSlotLocal(slot, downloaded.career, downloaded.meta.updatedAt);
+          setScreen('active');
+          return;
+        }
+      } catch {
+        setCloudNotice(
+          localCareer
+            ? 'No se pudo descargar la versión en la nube; cargando tu copia local.'
+            : 'No se pudo descargar la partida desde la nube. Reintenta en unos segundos.'
+        );
+      } finally {
+        setLoadingSlot(null);
+      }
+    }
+
+    let resolvedLocal = localCareer;
+    if (!resolvedLocal) {
+      setLoadingSlot(slot);
+      try {
+        const freshLocal = await loadAllLocalCareerSlotsAsync(liveTeamsRef.current);
+        const found = freshLocal[slot];
+        if (found) {
+          resolvedLocal = found.career;
+          setSavedSlots((prev) => ({ ...prev, [slot]: found.career }));
+          setSyncSummaries((prev) => ({ ...prev, [slot]: found.summary }));
+          setLocalMeta((prev) => ({
+            ...prev,
+            [slot]: { updatedAt: found.updatedAt, checksum: found.checksum },
+          }));
+        }
+      } finally {
+        setLoadingSlot(null);
+      }
+    }
+
+    if (!resolvedLocal) return;
+    userPickedSlotRef.current = true;
+    activeSlotRef.current = slot;
+    careerRef.current = resolvedLocal;
     setActiveSlot(slot);
-    setCareer(target);
+    setCareer(resolvedLocal);
     setScreen('active');
   };
 
   const handleDeleteSlot = (slot: DtSaveSlotIndex) => {
-    persistCareerSlot(slot, null);
+    if (activeSlotRef.current === slot && cloudDebounceTimerRef.current !== null) {
+      window.clearTimeout(cloudDebounceTimerRef.current);
+      cloudDebounceTimerRef.current = null;
+    }
     setSavedSlots((prev) => ({ ...prev, [slot]: null }));
-    if (activeSlot === slot && career) {
+    setSyncSummaries((prev) => ({ ...prev, [slot]: null }));
+    setLocalMeta((prev) => ({ ...prev, [slot]: null }));
+    setCloudSlotsMeta((prev) => ({ ...prev, [slot]: null }));
+    lastCloudChecksumRef.current[slot] = null;
+
+    void persistCareerSlotLocal(slot, null);
+    if (isAuthenticated) {
+      void deleteCloudCareerSlot(slot).catch(() => undefined);
+    }
+
+    if (activeSlotRef.current === slot && careerRef.current) {
+      careerRef.current = null;
       setCareer(null);
       setScreen('setup');
     }
+  };
+
+  const handleManualCloudSync = () => {
+    const current = careerRef.current;
+    if (!current || !isAuthenticated) return;
+    if (cloudDebounceTimerRef.current !== null) {
+      window.clearTimeout(cloudDebounceTimerRef.current);
+      cloudDebounceTimerRef.current = null;
+    }
+    void syncSlotToCloud(activeSlotRef.current, current, Date.now(), true);
+  };
+
+  const handleExitToHub = () => {
+    const current = careerRef.current;
+    if (current) {
+      const slot = activeSlotRef.current;
+      flushCareerSlotSyncBackup(slot, current);
+      if (isAuthenticated) {
+        if (cloudDebounceTimerRef.current !== null) {
+          window.clearTimeout(cloudDebounceTimerRef.current);
+          cloudDebounceTimerRef.current = null;
+        }
+        void syncSlotToCloud(slot, current, Date.now());
+      }
+    }
+    onBackToHub();
   };
 
   const handleContinueToTeamSelect = (draft: {
@@ -464,9 +833,8 @@ export function DtCareerGame({
       customBudget: payload.customBudget,
       customExpectations: payload.customExpectations,
     });
-    setCareer(newCareer);
-    persistCareerSlot(activeSlot, newCareer);
-    setSavedSlots((prev) => ({ ...prev, [activeSlot]: newCareer }));
+    userPickedSlotRef.current = true;
+    commitCareer(activeSlotRef.current, newCareer, { immediateCloud: true });
     setScreen('active');
   };
 
@@ -509,18 +877,21 @@ export function DtCareerGame({
     finalSim: LiveMatchSimState,
     pressTone?: PressTone
   ) => {
-    updateCareer((prev) => {
-      let updated = applyMatchResultToState(prev, matchId, finalSim);
-      if (pressTone) {
-        updated = applyPostMatchPressReply(updated, matchId, pressTone);
-      }
-      const wasFarewell = prev.farewellMatchId === matchId;
-      return {
-        ...updated,
-        phase: wasFarewell ? 'farewell' : 'hub',
-        activeMatchId: null,
-      };
-    });
+    updateCareer(
+      (prev) => {
+        let updated = applyMatchResultToState(prev, matchId, finalSim);
+        if (pressTone) {
+          updated = applyPostMatchPressReply(updated, matchId, pressTone);
+        }
+        const wasFarewell = prev.farewellMatchId === matchId;
+        return {
+          ...updated,
+          phase: wasFarewell ? 'farewell' : 'hub',
+          activeMatchId: null,
+        };
+      },
+      { immediateCloud: true }
+    );
   };
 
   const handleSaveToLeaderboard = async () => {
@@ -578,15 +949,21 @@ export function DtCareerGame({
         initialName={currentUser?.displayName || ''}
         initialCareer={currentUser?.carrera || ''}
         selectedNewSlot={activeSlot}
-        onSelectNewSlot={setActiveSlot}
+        onSelectNewSlot={handleSelectSlot}
         slotSummaries={slotSummaries}
+        isAuthenticated={isAuthenticated}
+        cloudSyncing={cloudSyncing}
+        loadingSlot={loadingSlot}
+        cloudNotice={cloudNotice}
+        onRefreshCloud={() => void refreshCloudSlots()}
+        onOpenAuth={onOpenAuth}
         leaderboard={leaderboard}
         leaderboardLoading={leaderboardLoading}
         weekKey={weekKey}
-        onResumeSlot={handleResumeSlot}
+        onResumeSlot={(slot) => void handleResumeSlot(slot)}
         onDeleteSlot={handleDeleteSlot}
         onContinueToTeamSelect={handleContinueToTeamSelect}
-        onBackToHub={onBackToHub}
+        onBackToHub={handleExitToHub}
       />
     );
   }
@@ -644,12 +1021,7 @@ export function DtCareerGame({
         }
         onQuickSimFarewellMatch={handleQuickSimUserMatch}
         onSaveCareerToLeaderboard={handleSaveToLeaderboard}
-        onStartNewCareer={() => {
-          persistCareerSlot(activeSlot, null);
-          setSavedSlots((prev) => ({ ...prev, [activeSlot]: null }));
-          setCareer(null);
-          setScreen('setup');
-        }}
+        onStartNewCareer={() => handleDeleteSlot(activeSlot)}
       />
     );
   }
@@ -678,7 +1050,7 @@ export function DtCareerGame({
             <motion.button
               type="button"
               whileTap={{ scale: 0.94 }}
-              onClick={onBackToHub}
+              onClick={handleExitToHub}
               className="w-9 h-9 rounded-full bg-[#111117] border border-white/[0.1] hover:border-white/25 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
               title="Salir a Minijuegos (progreso guardado)"
               aria-label="Salir a Minijuegos"
@@ -1102,6 +1474,11 @@ export function DtCareerGame({
             state={career}
             activeSlot={activeSlot}
             slotSummaries={slotSummaries}
+            isAuthenticated={isAuthenticated}
+            cloudSyncStatus={cloudSyncStatus}
+            lastCloudSyncAt={lastCloudSyncAt}
+            onManualCloudSync={handleManualCloudSync}
+            onOpenAuth={onOpenAuth}
             onUpdateSettings={(nextSettings: DtSettings) =>
               updateCareer((prev) => ({
                 ...prev,
@@ -1121,18 +1498,14 @@ export function DtCareerGame({
                 ),
               }))
             }
-            onSwitchSlot={(slot) => handleResumeSlot(slot)}
+            onSwitchSlot={(slot) => void handleResumeSlot(slot)}
             onCreateInSlot={(slot) => {
-              setActiveSlot(slot);
+              handleSelectSlot(slot);
+              careerRef.current = null;
               setCareer(null);
               setScreen('setup');
             }}
-            onResetCareer={() => {
-              persistCareerSlot(activeSlot, null);
-              setSavedSlots((prev) => ({ ...prev, [activeSlot]: null }));
-              setCareer(null);
-              setScreen('setup');
-            }}
+            onResetCareer={() => handleDeleteSlot(activeSlot)}
           />
         )}
           </motion.div>
