@@ -5,10 +5,15 @@ import {
   ChevronRight,
   FastForward,
   Heart,
+  HeartPulse,
+  Megaphone,
   MessageCircle,
+  Mic,
   Play,
   SkipForward,
+  Sparkles,
   Trophy,
+  Users,
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import type { DtCareerState, DtNewsPost } from '../../domain/dtCareer/types';
@@ -19,6 +24,16 @@ import {
   getNextUserMatch,
   isInTransferWindow,
 } from '../../domain/dtCareer/seasonEngine';
+import {
+  getRecoverySessionCooldownRemaining,
+  getTeamMeetingCooldownRemaining,
+  hasCompletedPreMatchPress,
+  RECOVERY_SESSION_COST_CLP,
+  type FeedReplyStance,
+  type PreMatchPressStance,
+  type TeamMeetingTone,
+} from '../../domain/dtCareer/interactionsEngine';
+import { formatClp } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE } from '../MotionPrimitives';
 
@@ -28,6 +43,21 @@ interface DtCentralTabProps {
   onPlayMatch: (matchId: string) => void;
   onQuickSimMatch: (matchId: string) => void;
   onOpenSeasonSummary: () => void;
+  onTeamMeeting?: (tone: TeamMeetingTone) => {
+    captainReply?: string;
+    summary?: string;
+    error?: string;
+  };
+  onRecoverySession?: () => { summary?: string; error?: string };
+  onPreMatchPress?: (
+    matchId: string,
+    stance: PreMatchPressStance
+  ) => { summary?: string; error?: string };
+  onToggleLike?: (postId: string) => void;
+  onReplyNewsPost?: (
+    postId: string,
+    stance: FeedReplyStance
+  ) => { effectLabel?: string; error?: string };
 }
 
 type FeedFilter = 'ALL' | DtNewsPost['type'];
@@ -38,11 +68,24 @@ export function DtCentralTab({
   onPlayMatch,
   onQuickSimMatch,
   onOpenSeasonSummary,
+  onTeamMeeting,
+  onRecoverySession,
+  onPreMatchPress,
+  onToggleLike,
+  onReplyNewsPost,
 }: DtCentralTabProps) {
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('ALL');
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
-  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [showMeetingOptions, setShowMeetingOptions] = useState(false);
+  const [showPressOptions, setShowPressOptions] = useState(false);
+  const [dtActionFeedback, setDtActionFeedback] = useState<{
+    title: string;
+    detail: string;
+    isError?: boolean;
+  } | null>(null);
+  const [showReplyPickerForId, setShowReplyPickerForId] = useState<string | null>(null);
+  const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
 
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const nextMatch = getNextUserMatch(state);
@@ -77,23 +120,44 @@ export function DtCentralTab({
       : 0;
   const activePost = filteredNews[safeNewsIdx];
 
+  const meetingCooldown = getTeamMeetingCooldownRemaining(state);
+  const recoveryCooldown = getRecoverySessionCooldownRemaining(state);
+  const canDoPreMatchPress = Boolean(
+    nextMatch &&
+      state.seasonStage !== 'FIN_TEMPORADA' &&
+      daysUntilNext !== null &&
+      daysUntilNext <= 4 &&
+      !hasCompletedPreMatchPress(state, nextMatch.id)
+  );
+  const userSquad = useMemo(
+    () => state.players.filter((p) => p.teamId === state.userClubId),
+    [state.players, state.userClubId]
+  );
+  const avgFitness =
+    userSquad.length > 0
+      ? Math.round(userSquad.reduce((acc, p) => acc + p.fitness, 0) / userSquad.length)
+      : 100;
+  const avgMorale =
+    userSquad.length > 0
+      ? Math.round(userSquad.reduce((acc, p) => acc + p.morale, 0) / userSquad.length)
+      : 75;
+
   const handleStepNews = (dir: -1 | 1) => {
     setSlideDir(dir);
     setCarouselIdx((i) => i + dir);
-  };
-
-  const toggleLike = (postId: string) => {
-    setLikedIds((prev) => ({ ...prev, [postId]: !prev[postId] }));
+    setShowReplyPickerForId(null);
+    setReplyFeedback(null);
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* LEFT: 2027 Date Hero + Next Match + Continuar / Jugar */}
+      {/* LEFT: Date Hero + Next Match + Proactive DT Actions */}
+      <div className="lg:col-span-5 space-y-5">
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
-        className="lg:col-span-5 obsidian-card rounded-3xl p-6 sm:p-8 space-y-6"
+        className="obsidian-card rounded-3xl p-6 sm:p-8 space-y-6"
       >
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
@@ -266,6 +330,184 @@ export function DtCentralTab({
           </div>
         )}
       </motion.div>
+
+      {/* Proactive DT Club & Locker-Room Actions */}
+      {state.seasonStage !== 'FIN_TEMPORADA' && (onTeamMeeting || onRecoverySession || onPreMatchPress) && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.32, delay: 0.04, ease: EDITORIAL_EASE }}
+          className="obsidian-card rounded-3xl p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
+                Interacciones del DT
+              </p>
+              <h3 className="text-sm font-medium text-white">
+                Camarín, Prensa y Kinesiología
+              </h3>
+            </div>
+            <div className="text-right font-mono text-[11px] text-zinc-400 tabular-nums">
+              <span>Moral {avgMorale}%</span> · <span>Energía {avgFitness}%</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5">
+            {canDoPreMatchPress && nextMatch && onPreMatchPress && (
+              <div className="rounded-2xl bg-[#111117] border border-[#707ef9]/35 p-3.5 space-y-2.5">
+                <button
+                  type="button"
+                  id="btn-dt-toggle-prepress"
+                  onClick={() => setShowPressOptions((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-xs font-medium text-white">
+                    <Mic className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                    <span>Rueda de prensa previa ({nextMatch.roundLabel})</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-[#c8ceff] uppercase">
+                    {showPressOptions ? 'Ocultar' : 'Declarar'}
+                  </span>
+                </button>
+                {showPressOptions && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    {(
+                      [
+                        ['respect', 'Elogiar rival', '+Dir · +Rep'],
+                        ['focused', 'Foco interno', '+Moral · +Dir'],
+                        ['heat', 'Calentar previa', '+Hinch · +Moral'],
+                      ] as Array<[PreMatchPressStance, string, string]>
+                    ).map(([stance, label, hint]) => (
+                      <button
+                        key={stance}
+                        type="button"
+                        onClick={() => {
+                          const res = onPreMatchPress(nextMatch.id, stance);
+                          setShowPressOptions(false);
+                          setDtActionFeedback({
+                            title: res.error ? 'Prensa previa' : 'Declaración publicada en @notintercarreras',
+                            detail: res.error ?? res.summary ?? '',
+                            isError: Boolean(res.error),
+                          });
+                        }}
+                        className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] px-3 py-2 text-left cursor-pointer"
+                      >
+                        <p className="text-xs font-medium text-white">{label}</p>
+                        <p className="text-[10px] font-mono text-zinc-400 mt-0.5">{hint}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onTeamMeeting && (
+              <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
+                <button
+                  type="button"
+                  id="btn-dt-toggle-meeting"
+                  disabled={meetingCooldown > 0}
+                  onClick={() => setShowMeetingOptions((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2 text-xs font-medium text-white">
+                    <Users className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Convocar reunión de camarín</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                    {meetingCooldown > 0 ? `En ${meetingCooldown}d` : showMeetingOptions ? 'Cerrar' : 'Disponible'}
+                  </span>
+                </button>
+                {showMeetingOptions && meetingCooldown === 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    {(
+                      [
+                        ['motivate', 'Motivar', '+Moral · +Hinchada'],
+                        ['demand', 'Exigir más', '+Directiva · Actitud'],
+                        ['relax', 'Distender', '+Moral · +Energía'],
+                      ] as Array<[TeamMeetingTone, string, string]>
+                    ).map(([tone, label, hint]) => (
+                      <button
+                        key={tone}
+                        type="button"
+                        onClick={() => {
+                          const res = onTeamMeeting(tone);
+                          setShowMeetingOptions(false);
+                          setDtActionFeedback({
+                            title: res.error ? 'Reunión de camarín' : `Respuesta del capitán (${res.summary})`,
+                            detail: res.error ?? res.captainReply ?? '',
+                            isError: Boolean(res.error),
+                          });
+                        }}
+                        className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] px-3 py-2 text-left cursor-pointer"
+                      >
+                        <p className="text-xs font-medium text-white">{label}</p>
+                        <p className="text-[10px] font-mono text-zinc-400 mt-0.5">{hint}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onRecoverySession && (
+              <button
+                type="button"
+                id="btn-dt-recovery-session"
+                disabled={
+                  recoveryCooldown > 0 || (userClub?.budget ?? 0) < RECOVERY_SESSION_COST_CLP
+                }
+                onClick={() => {
+                  const res = onRecoverySession();
+                  setDtActionFeedback({
+                    title: res.error ? 'Kinesiología UFRO' : 'Sesión de recuperación aplicada',
+                    detail: res.error ?? res.summary ?? '',
+                    isError: Boolean(res.error),
+                  });
+                }}
+                className="w-full rounded-2xl bg-[#111117] hover:bg-white/[0.05] disabled:opacity-50 border border-white/[0.08] p-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <HeartPulse className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-white truncate">
+                      Sesión de Kinesiología UFRO
+                    </span>
+                    <span className="block text-[10px] text-zinc-400">
+                      +10 Energía grupal · -1 día a lesionados
+                    </span>
+                  </span>
+                </span>
+                <span className="text-[11px] font-mono text-emerald-400 shrink-0 tabular-nums">
+                  {recoveryCooldown > 0 ? `En ${recoveryCooldown}d` : formatClp(RECOVERY_SESSION_COST_CLP)}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {dtActionFeedback && (
+            <div
+              className={`rounded-2xl border px-3.5 py-2.5 text-xs space-y-0.5 ${
+                dtActionFeedback.isError
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  : 'bg-[#707ef9]/15 border-[#707ef9]/35 text-zinc-100'
+              }`}
+            >
+              <p className="font-medium flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#c8ceff] shrink-0" />
+                <span>{dtActionFeedback.title}</span>
+              </p>
+              {dtActionFeedback.detail && (
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  {dtActionFeedback.detail}
+                </p>
+              )}
+            </div>
+          )}
+        </motion.div>
+      )}
+      </div>
 
       {/* RIGHT: Real-Time Visual News / Instagram / Campus Comments Feed */}
       <motion.div
@@ -468,32 +710,90 @@ export function DtCentralTab({
                   </div>
                 )}
 
-                {/* Engagement Bar */}
-                <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">
-                  <div className="flex items-center gap-4 font-mono tabular-nums">
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.88 }}
-                      onClick={() => toggleLike(activePost.id)}
-                      className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        likedIds[activePost.id]
-                          ? 'text-rose-400'
-                          : 'text-zinc-400 hover:text-rose-300'
-                      }`}
-                    >
-                      <Heart
-                        className={`w-4 h-4 ${likedIds[activePost.id] ? 'fill-current' : ''}`}
-                      />
-                      <span>{activePost.likes + (likedIds[activePost.id] ? 1 : 0)}</span>
-                    </motion.button>
-                    <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                      <MessageCircle className="w-4 h-4" />
-                      <span>{activePost.commentsCount}</span>
+                {/* Engagement Bar + Interactive DT Reply */}
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                    <div className="flex items-center gap-4 font-mono tabular-nums">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => onToggleLike?.(activePost.id)}
+                        className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          activePost.likedByDt
+                            ? 'text-rose-400'
+                            : 'text-zinc-400 hover:text-rose-300'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${activePost.likedByDt ? 'fill-current' : ''}`}
+                        />
+                        <span>{activePost.likes}</span>
+                      </motion.button>
+                      <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                        <MessageCircle className="w-4 h-4" />
+                        <span>{activePost.commentsCount}</span>
+                      </span>
+                      {onReplyNewsPost && !activePost.dtReplied && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowReplyPickerForId((prev) =>
+                              prev === activePost.id ? null : activePost.id
+                            )
+                          }
+                          className="font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#111117] hover:bg-white/[0.08] border border-white/[0.1] text-[11px] text-[#c8ceff] cursor-pointer"
+                        >
+                          <Megaphone className="w-3 h-3" />
+                          <span>Comentar como DT</span>
+                        </button>
+                      )}
+                      {activePost.dtReplied && (
+                        <span className="font-sans text-[11px] text-emerald-400">
+                          Comentaste como DT
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono tabular-nums text-zinc-500">
+                      {safeNewsIdx + 1} / {filteredNews.length}
                     </span>
                   </div>
-                  <span className="font-mono tabular-nums text-zinc-500">
-                    {safeNewsIdx + 1} / {filteredNews.length}
-                  </span>
+
+                  {showReplyPickerForId === activePost.id && !activePost.dtReplied && onReplyNewsPost && (
+                    <div className="rounded-2xl bg-[#111117] border border-[#707ef9]/35 p-3 space-y-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                        Publicar respuesta oficial en el hilo
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {(
+                          [
+                            ['thank', 'Agradecer a la barra', '+3 Hinchada'],
+                            ['back_squad', 'Respaldar plantel', '+2 Moral · +1 Hinchada'],
+                            ['banter', 'Picardía en redes', '+2 Hinchada · +1 Rep'],
+                          ] as Array<[FeedReplyStance, string, string]>
+                        ).map(([stance, label, hint]) => (
+                          <button
+                            key={stance}
+                            type="button"
+                            onClick={() => {
+                              const res = onReplyNewsPost(activePost.id, stance);
+                              setShowReplyPickerForId(null);
+                              if (res.effectLabel) setReplyFeedback(res.effectLabel);
+                            }}
+                            className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] px-3 py-2 text-left cursor-pointer"
+                          >
+                            <p className="text-xs font-medium text-white">{label}</p>
+                            <p className="text-[10px] font-mono text-zinc-400 mt-0.5">{hint}</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {replyFeedback && activePost.dtReplied && (
+                    <p className="text-[11px] font-mono text-emerald-300">
+                      Comentario publicado · {replyFeedback}
+                    </p>
+                  )}
                 </div>
               </motion.article>
             ) : (

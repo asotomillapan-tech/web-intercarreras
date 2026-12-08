@@ -51,6 +51,7 @@ import {
   maybeSendGraduationWarningThread,
   recordMatchPairChemistry,
 } from './careerExtras';
+import { maybeGenerateDynamicCampusEvent } from './interactionsEngine';
 
 const SPANISH_DAYS = [
   'DOMINGO',
@@ -1608,35 +1609,56 @@ export function applyMatchResultToState(
         nextThreads = [barraThread, ...nextThreads];
       }
 
-      if (Math.random() < 0.16 && userSquadNow.length > 0) {
-        const unlucky = userSquadNow[Math.floor(Math.random() * userSquadNow.length)];
-        const daysOut = 7 + Math.floor(Math.random() * 14);
-        const idxP = nextPlayers.findIndex((p) => p.id === unlucky.id);
-        if (idxP >= 0) {
-          nextPlayers[idxP] = {
-            ...nextPlayers[idxP],
-            injuredDaysRemaining: daysOut,
-            fitness: 45,
-          };
-          const medThread: DtChatThread = {
-            id: `thr-med-${match.id}-${unlucky.id}`,
-            senderRole: 'MEDICO',
-            senderName: 'Cuerpo Médico · Kinesiología UFRO',
-            subject: `Parte médico: ${unlucky.name}`,
-            relatedPlayerId: unlucky.id,
-            unread: true,
-            resolved: true,
-            messages: [
-              {
-                id: `m-med-${match.id}`,
-                sender: 'THEM',
-                dateISO: state.currentDateISO,
-                text: `Hola profe: tras el partido evaluamos a ${unlucky.name}. Presenta una sobrecarga muscular y estará aproximadamente ${daysOut} días de baja.`,
-              },
-            ],
-          };
-          nextThreads = [medThread, ...nextThreads];
-        }
+      const userSideMatch: 'home' | 'away' =
+        match.homeClubId === state.userClubId ? 'home' : 'away';
+      const liveInjuredEntity = simResult.entities.find(
+        (e) => e.side === userSideMatch && e.injuredOut
+      );
+      let injuredCandidate: DtPlayer | null = liveInjuredEntity
+        ? adjustedPlayers.find(
+            (p) => p.id === liveInjuredEntity.playerId && p.teamId === state.userClubId
+          ) ?? null
+        : null;
+      if (!injuredCandidate && Math.random() < 0.16 && userSquadNow.length > 0) {
+        const picked = userSquadNow[Math.floor(Math.random() * userSquadNow.length)];
+        injuredCandidate =
+          adjustedPlayers.find((p) => p.id === picked.id) ?? null;
+      }
+
+      if (injuredCandidate) {
+        const daysOut = liveInjuredEntity
+          ? 5 + Math.floor(Math.random() * 7)
+          : 7 + Math.floor(Math.random() * 14);
+        const targetId = injuredCandidate.id;
+        adjustedPlayers = adjustedPlayers.map((p) =>
+          p.id === targetId
+            ? {
+                ...p,
+                injuredDaysRemaining: Math.max(p.injuredDaysRemaining, daysOut),
+                fitness: Math.min(p.fitness, 45),
+              }
+            : p
+        );
+        const medThread: DtChatThread = {
+          id: `thr-med-${match.id}-${targetId}`,
+          senderRole: 'MEDICO',
+          senderName: 'Cuerpo Médico · Kinesiología UFRO',
+          subject: `Parte médico: ${injuredCandidate.name}`,
+          relatedPlayerId: targetId,
+          unread: true,
+          resolved: true,
+          messages: [
+            {
+              id: `m-med-${match.id}`,
+              sender: 'THEM',
+              dateISO: state.currentDateISO,
+              text: liveInjuredEntity
+                ? `Hola profe: evaluamos la molestia que sufrió ${injuredCandidate.name} durante el partido. Presenta una distensión muscular y estará aproximadamente ${daysOut} días de baja.`
+                : `Hola profe: tras el partido evaluamos a ${injuredCandidate.name}. Presenta una sobrecarga muscular y estará aproximadamente ${daysOut} días de baja.`,
+            },
+          ],
+        };
+        nextThreads = [medThread, ...nextThreads];
       }
 
       if (won) {
@@ -2675,6 +2697,9 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   if (dayOfWeek === 1 || dayOfWeek === 2) {
     nextState = maybeGenerateExamEventThread(nextState);
   }
+  if (dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 5) {
+    nextState = maybeGenerateDynamicCampusEvent(nextState);
+  }
   nextState = maybeSendGraduationWarningThread(nextState);
 
   // 5c. Pre-match Clásico hype post (1-2 days before a Clásico)
@@ -3374,6 +3399,10 @@ export function startNextSeason(
     performanceClauses: (state.performanceClauses ?? []).filter(
       (cl) => cl.seasonYear >= nextYear
     ),
+    interactionsMeta: {
+      recentEventKeys: state.interactionsMeta?.recentEventKeys ?? [],
+      preMatchPressMatchIds: [],
+    },
   };
 
   const withCarriedTransfers = executeDueTransfers(nextDraft);

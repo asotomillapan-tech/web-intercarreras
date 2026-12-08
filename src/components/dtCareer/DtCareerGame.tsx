@@ -67,6 +67,14 @@ import {
   signMechonCandidate,
   type PressTone,
 } from '../../domain/dtCareer/careerExtras';
+import {
+  applyPlayerOneOnOneTalk,
+  applyPreMatchPress,
+  applyRecoverySession,
+  applyTeamMeeting,
+  replyToNewsPostAsDt,
+  toggleNewsPostLike,
+} from '../../domain/dtCareer/interactionsEngine';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
 import {
   buildCompactSlotSummary,
@@ -850,8 +858,15 @@ export function DtCareerGame({
         const squad = prev.players.filter((p) => p.teamId === club.id);
         const list: DtPlayer[] = [];
         for (const id of club.tactics.starterIds) {
-          const found = squad.find((p) => p.id === id);
+          const found = squad.find((p) => p.id === id && p.injuredDaysRemaining === 0);
           if (found && list.length < meta.startersCount) list.push(found);
+        }
+        const sortedHealthy = [...squad]
+          .filter((p) => p.injuredDaysRemaining === 0)
+          .sort((a, b) => b.ovr - a.ovr);
+        for (const p of sortedHealthy) {
+          if (list.length >= meta.startersCount) break;
+          if (!list.some((x) => x.id === p.id)) list.push(p);
         }
         for (const p of squad) {
           if (list.length >= meta.startersCount) break;
@@ -1175,6 +1190,49 @@ export function DtCareerGame({
             onOpenSeasonSummary={() =>
               updateCareer((prev) => ({ ...prev, activeTab: 'gestion' }))
             }
+            onTeamMeeting={(tone) => {
+              let out: { captainReply?: string; summary?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = applyTeamMeeting(prev, tone);
+                out = {
+                  captainReply: res.captainReply,
+                  summary: res.summary,
+                  error: res.error,
+                };
+                return res.state;
+              });
+              return out;
+            }}
+            onRecoverySession={() => {
+              let out: { summary?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = applyRecoverySession(prev);
+                out = { summary: res.summary, error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
+            onPreMatchPress={(matchId, stance) => {
+              let out: { summary?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = applyPreMatchPress(prev, matchId, stance);
+                out = { summary: res.summary, error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
+            onToggleLike={(postId) =>
+              updateCareer((prev) => toggleNewsPostLike(prev, postId))
+            }
+            onReplyNewsPost={(postId, stance) => {
+              let out: { effectLabel?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = replyToNewsPostAsDt(prev, postId, stance);
+                out = { effectLabel: res.effectLabel, error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
           />
         )}
 
@@ -1320,6 +1378,25 @@ export function DtCareerGame({
               updateCareer((prev) => {
                 const res = signMechonCandidate(prev, candidateId);
                 out = { error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
+            onPlayerTalk={(playerId, topic) => {
+              let out: {
+                dtText?: string;
+                playerReply?: string;
+                effectLabel?: string;
+                error?: string;
+              } = {};
+              updateCareer((prev) => {
+                const res = applyPlayerOneOnOneTalk(prev, playerId, topic);
+                out = {
+                  dtText: res.dtText,
+                  playerReply: res.playerReply,
+                  effectLabel: res.effectLabel,
+                  error: res.error,
+                };
                 return res.state;
               });
               return out;

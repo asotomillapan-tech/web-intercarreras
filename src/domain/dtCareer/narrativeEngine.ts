@@ -1,4 +1,5 @@
 import {
+  DT_DISCIPLINE_GROUP_MAP,
   EXPECTATION_LABELS,
   type DtCareerState,
   type DtChatThread,
@@ -885,6 +886,8 @@ export function applyChatReplyToState(
   let updatedOfferFee = thread.transferOfferFee;
   let updatedOfferRound = thread.transferOfferRound ?? 1;
   let updatedReplyOptions = thread.replyOptions;
+  let nextManager = { ...state.manager };
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = nextClubs.find((c) => c.id === state.userClubId);
 
   // Incoming transfer offer handling (Accept / Dynamic Multi-Round Counter-Offer / Reject)
@@ -1012,7 +1015,7 @@ export function applyChatReplyToState(
             return {
               ...c,
               budget: c.budget + finalFee,
-              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
               tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
             };
           }
@@ -1021,7 +1024,7 @@ export function applyChatReplyToState(
             return {
               ...c,
               budget: Math.max(0, c.budget - finalFee),
-              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
               tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
             };
           }
@@ -1138,6 +1141,146 @@ export function applyChatReplyToState(
     } else {
       responseText = 'El jugador ya no forma parte del plantel, por lo que cerramos esta negociación.';
     }
+  } else if (chosen.effects && userClub) {
+    const fx = chosen.effects;
+    const costNeeded = fx.budgetDelta && fx.budgetDelta < 0 ? Math.abs(fx.budgetDelta) : 0;
+    const canAfford = costNeeded === 0 || userClub.budget >= costNeeded;
+
+    if (!canAfford) {
+      responseText = `Revisamos la caja del club y hoy no alcanzamos a cubrir los ${formatClp(costNeeded)} requeridos (${formatClp(userClub.budget)} disponibles). Buscaremos una alternativa austera para no descuadrar el presupuesto.`;
+      nextClubs = nextClubs.map((c) =>
+        c.id === userClub.id
+          ? {
+              ...c,
+              boardSatisfaction: Math.min(100, c.boardSatisfaction + 1),
+            }
+          : c
+      );
+    } else {
+      if (
+        fx.budgetDelta ||
+        fx.boardDelta ||
+        fx.fanDelta
+      ) {
+        nextClubs = nextClubs.map((c) =>
+          c.id === userClub.id
+            ? {
+                ...c,
+                budget: Math.max(0, c.budget + (fx.budgetDelta ?? 0)),
+                boardSatisfaction: Math.max(
+                  5,
+                  Math.min(100, c.boardSatisfaction + (fx.boardDelta ?? 0))
+                ),
+                fanSatisfaction: Math.max(
+                  5,
+                  Math.min(100, c.fanSatisfaction + (fx.fanDelta ?? 0))
+                ),
+              }
+            : c
+        );
+      }
+
+      if (fx.reputationDelta) {
+        nextManager = {
+          ...nextManager,
+          reputation: Math.max(10, Math.min(100, nextManager.reputation + fx.reputationDelta)),
+        };
+      }
+
+      const hasPlayerEffect = Boolean(
+        fx.squadMoraleDelta ||
+          fx.squadFitnessDelta ||
+          fx.playerMoraleDelta ||
+          fx.playerFitnessDelta ||
+          fx.playerOvrDelta ||
+          fx.playerInjuredDaysDelta ||
+          (fx.secondaryPlayerId && fx.secondaryPlayerMoraleDelta)
+      );
+
+      if (hasPlayerEffect) {
+        nextPlayers = nextPlayers.map((p) => {
+          if (p.teamId !== userClub.id) return p;
+          let morale = p.morale;
+          let fitness = p.fitness;
+          let ovr = p.ovr;
+          let injuredDaysRemaining = p.injuredDaysRemaining;
+
+          if (fx.squadMoraleDelta) {
+            morale = Math.max(15, Math.min(99, morale + fx.squadMoraleDelta));
+          }
+          if (fx.squadFitnessDelta) {
+            fitness = Math.max(40, Math.min(100, fitness + fx.squadFitnessDelta));
+          }
+          if (thread.relatedPlayerId && p.id === thread.relatedPlayerId) {
+            if (fx.playerMoraleDelta) {
+              morale = Math.max(15, Math.min(99, morale + fx.playerMoraleDelta));
+            }
+            if (fx.playerFitnessDelta) {
+              fitness = Math.max(40, Math.min(100, fitness + fx.playerFitnessDelta));
+            }
+            if (fx.playerOvrDelta) {
+              ovr = Math.max(45, Math.min(Math.max(p.ovr, p.potential), p.ovr + fx.playerOvrDelta));
+            }
+            if (fx.playerInjuredDaysDelta) {
+              injuredDaysRemaining = Math.max(0, injuredDaysRemaining + fx.playerInjuredDaysDelta);
+            }
+          }
+          if (fx.secondaryPlayerId && p.id === fx.secondaryPlayerId && fx.secondaryPlayerMoraleDelta) {
+            morale = Math.max(15, Math.min(99, morale + fx.secondaryPlayerMoraleDelta));
+          }
+
+          return {
+            ...p,
+            morale,
+            fitness,
+            ovr,
+            injuredDaysRemaining,
+          };
+        });
+
+        if (fx.playerOvrDelta) {
+          nextClubs = nextClubs.map((c) =>
+            c.id === userClub.id
+              ? { ...c, strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount) }
+              : c
+          );
+        }
+      }
+
+      if (fx.publishNews) {
+        const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
+        const post: DtNewsPost = {
+          id: `news-evt-${thread.id}-${chosen.id}`,
+          type: fx.publishNews.type ?? 'NOTICIA',
+          handle: '@notintercarreras',
+          authorLabel: `${userClub.nombre} · Pulso UFRO`,
+          title: fx.publishNews.title,
+          body: fx.publishNews.body,
+          dateISO: state.currentDateISO,
+          likes: 118,
+          commentsCount: 19,
+          tag: fx.publishNews.tag,
+          visualMeta: {
+            clubSigla: userClub.sigla,
+            clubEscudo: userClub.escudo,
+            clubColor: userClub.primaryColor,
+            statHighlight: fx.publishNews.statHighlight ?? `${userClub.sigla} · CAMPUS UFRO`,
+          },
+          comments: [
+            {
+              handle: fanHandle,
+              text: `Atentos a las decisiones del cuerpo técnico en ${userClub.nombre} 👀`,
+              likes: 17,
+            },
+          ],
+        };
+        nextNews = [post, ...nextNews].slice(0, 42);
+      }
+
+      responseText =
+        fx.responseText ??
+        'Recibido, profe. Tomamos nota de tu decisión y la aplicamos de inmediato en el club.';
+    }
   } else if (thread.senderRole === 'JUGADOR' && thread.relatedPlayerId) {
     const target = nextPlayers.find((p) => p.id === thread.relatedPlayerId);
     if (target) {
@@ -1187,7 +1330,7 @@ export function applyChatReplyToState(
             const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
             return {
               ...c,
-              strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
               tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
             };
           });
@@ -1291,6 +1434,7 @@ export function applyChatReplyToState(
 
   return {
     ...state,
+    manager: nextManager,
     clubs: nextClubs,
     players: nextPlayers,
     pendingTransfers: nextPendingTransfers,

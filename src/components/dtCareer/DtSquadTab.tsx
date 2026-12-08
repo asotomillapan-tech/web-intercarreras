@@ -10,6 +10,7 @@ import {
   FileSignature,
   GraduationCap,
   Hash,
+  MessageCircle,
   Minus,
   Plus,
   Send,
@@ -33,6 +34,10 @@ import {
 } from '../../domain/dtCareer/clubValuation';
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
 import { getGraduatingPlayers } from '../../domain/dtCareer/careerExtras';
+import {
+  getPlayerTalkCooldownRemaining,
+  type PlayerTalkTopic,
+} from '../../domain/dtCareer/interactionsEngine';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 
 interface DtSquadTabProps {
@@ -58,6 +63,15 @@ interface DtSquadTabProps {
   onReleasePlayer: (playerId: string) => void;
   onLoanPlayer?: (playerId: string) => { message: string; error?: string };
   onSignMechon: (candidateId: string) => { error?: string };
+  onPlayerTalk?: (
+    playerId: string,
+    topic: PlayerTalkTopic
+  ) => {
+    dtText?: string;
+    playerReply?: string;
+    effectLabel?: string;
+    error?: string;
+  };
 }
 
 type SquadViewMode = 'estado' | 'estadisticas' | 'contrato';
@@ -96,14 +110,21 @@ export function DtSquadTab({
   onReleasePlayer,
   onLoanPlayer,
   onSignMechon,
+  onPlayerTalk,
 }: DtSquadTabProps) {
   const [viewMode, setViewMode] = useState<SquadViewMode>('estado');
   const [sortKey, setSortKey] = useState<SquadSortKey>('ovr');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<
-    'menu' | 'training' | 'dorsal' | 'renew'
+    'menu' | 'talk' | 'training' | 'dorsal' | 'renew'
   >('menu');
+  const [talkResult, setTalkResult] = useState<{
+    dtText?: string;
+    playerReply?: string;
+    effectLabel?: string;
+    error?: string;
+  } | null>(null);
   const [loanFeedback, setLoanFeedback] = useState<{ text: string; isError?: boolean } | null>(
     null
   );
@@ -229,7 +250,7 @@ export function DtSquadTab({
     });
   }, [state.players, state.userClubId, sortKey, sortDir, meta.sportType]);
 
-  const avgOvr = getClubAverageOvr(state.players, state.userClubId);
+  const avgOvr = getClubAverageOvr(state.players, state.userClubId, meta.startersCount);
   const externalsCount = userClub
     ? squad.filter((p) => p.career !== userClub.carrera).length
     : 0;
@@ -271,6 +292,7 @@ export function DtSquadTab({
   const openPlayerModal = (p: DtPlayer) => {
     setSelectedPlayerId(p.id);
     setActiveAction('menu');
+    setTalkResult(null);
     setTrainingFocus(p.training.focus === 'NINGUNO' ? 'DEFINICION' : p.training.focus);
     setTargetPos(positions.find((pos) => pos !== p.position) ?? positions[0]);
     setDorsalInput(p.dorsal);
@@ -1040,6 +1062,28 @@ export function DtSquadTab({
 
                 {activeAction === 'menu' && (
                   <div className="grid grid-cols-1 gap-2.5">
+                    {onPlayerTalk && (
+                      <button
+                        type="button"
+                        id="btn-dt-open-player-talk"
+                        onClick={() => {
+                          setTalkResult(null);
+                          setActiveAction('talk');
+                        }}
+                        className="min-h-[46px] rounded-xl bg-[#707ef9]/15 hover:bg-[#707ef9]/25 border border-[#707ef9]/40 px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5 text-sm text-white">
+                          <MessageCircle className="w-4 h-4 text-[#c8ceff]" />
+                          <span>Charla 1 a 1 en privado</span>
+                        </span>
+                        <span className="text-xs font-mono text-[#c8ceff] tabular-nums">
+                          {getPlayerTalkCooldownRemaining(state, selectedPlayer.id) > 0
+                            ? `En ${getPlayerTalkCooldownRemaining(state, selectedPlayer.id)}d`
+                            : 'Disponible'}
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => setActiveAction('training')}
@@ -1152,6 +1196,111 @@ export function DtSquadTab({
                           </button>
                         )}
                       </>
+                    )}
+                  </div>
+                )}
+
+                {activeAction === 'talk' && onPlayerTalk && (
+                  <div className="space-y-4">
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      Conversa directamente con {selectedPlayer.name} sobre su rendimiento, estado anímico o rol en el plantel.
+                    </p>
+
+                    {talkResult ? (
+                      <div className="space-y-3">
+                        {talkResult.error ? (
+                          <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200">
+                            {talkResult.error}
+                          </div>
+                        ) : (
+                          <>
+                            <div className="space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3.5">
+                              {talkResult.dtText && (
+                                <div className="flex justify-end">
+                                  <div className="max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs bg-[#707ef9] text-white leading-relaxed">
+                                    {talkResult.dtText}
+                                  </div>
+                                </div>
+                              )}
+                              {talkResult.playerReply && (
+                                <div className="flex justify-start">
+                                  <div className="max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs bg-[#14141c] border border-white/[0.08] text-zinc-200 leading-relaxed">
+                                    {talkResult.playerReply}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                            {talkResult.effectLabel && (
+                              <p className="text-xs font-mono text-emerald-300">
+                                Impacto: {talkResult.effectLabel}
+                              </p>
+                            )}
+                          </>
+                        )}
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction('menu')}
+                            className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                          >
+                            Volver al perfil
+                          </button>
+                        </div>
+                      </div>
+                    ) : getPlayerTalkCooldownRemaining(state, selectedPlayer.id) > 0 ? (
+                      <div className="space-y-3">
+                        <div className="rounded-xl bg-[#111117] border border-white/[0.08] px-4 py-3 text-xs text-zinc-300">
+                          Ya conversaste en privado con {selectedPlayer.name} recientemente. Podrás volver a hablar en{' '}
+                          <span className="font-mono text-[#c8ceff]">
+                            {getPlayerTalkCooldownRemaining(state, selectedPlayer.id)} día(s)
+                          </span>
+                          .
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction('menu')}
+                            className="min-h-[40px] px-4 rounded-full border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                          >
+                            Volver
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(
+                            [
+                              ['praise', 'Elogiar rendimiento', 'Sube moral, ideal en racha'],
+                              ['support', 'Dar respaldo y confianza', 'Alivia inquietud o lesión'],
+                              ['demand', 'Exigir más intensidad', 'Desafío (riesgo si está bajo)'],
+                              ['motivate', 'Motivar para el partido', 'Enchufa para la próxima fecha'],
+                            ] as Array<[PlayerTalkTopic, string, string]>
+                          ).map(([topic, label, hint]) => (
+                            <button
+                              key={topic}
+                              type="button"
+                              onClick={() => {
+                                const res = onPlayerTalk(selectedPlayer.id, topic);
+                                setTalkResult(res);
+                              }}
+                              className="min-h-[54px] rounded-xl bg-[#111117] hover:bg-white/[0.06] border border-white/[0.1] hover:border-[#707ef9] px-3.5 py-2.5 text-left cursor-pointer"
+                            >
+                              <p className="text-xs font-medium text-white">{label}</p>
+                              <p className="text-[10px] text-zinc-400 mt-0.5">{hint}</p>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction('menu')}
+                            className="min-h-[40px] px-4 rounded-full border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                          >
+                            Volver
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}

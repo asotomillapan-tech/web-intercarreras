@@ -2197,7 +2197,7 @@ export function loanPlayerToLowerDivision(
       const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
       return {
         ...c,
-        strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+        strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
         tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
       };
     }

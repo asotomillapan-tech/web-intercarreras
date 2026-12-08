@@ -92,6 +92,20 @@ import {
   encodeCareerForStorage,
   hydrateCareerState,
 } from './saveStorage';
+import {
+  applyPlayerOneOnOneTalk,
+  applyPreMatchPress,
+  applyRecoverySession,
+  applyTeamMeeting,
+  getPlayerTalkCooldownRemaining,
+  getRecoverySessionCooldownRemaining,
+  getTeamMeetingCooldownRemaining,
+  hasCompletedPreMatchPress,
+  maybeGenerateDynamicCampusEvent,
+  RECOVERY_SESSION_COST_CLP,
+  replyToNewsPostAsDt,
+  toggleNewsPostLike,
+} from './interactionsEngine';
 
 function makeMockTeams(): Team[] {
   const careers = [
@@ -2482,7 +2496,233 @@ describe('DT Career Domain Engine', () => {
     assert.deepEqual(minimalHydrated.newsFeed, []);
     assert.deepEqual(minimalHydrated.threads, []);
   });
+
+  it('fixes halftime talk overwriting post-match injuries and resolves dynamic multi-role campus dilemmas across all 7 roles', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let state = createNewCareerState({
+      managerName: 'Valentina Muñoz',
+      gender: 'Femenino',
+      career: 'Kinesiología',
+      facultad: 'Facultad de Medicina',
+      disciplineGroup: 'f7-h',
+      clubs: clubs.map((c) => ({ ...c, budget: 500_000 })),
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    // 1. Regression test: Halftime talk + live in-match injury must persist injury onto state.players
+    const firstMatch = state.matches.find((m) => m.isUserMatch)!;
+    const homeClub = state.clubs.find((c) => c.id === firstMatch.homeClubId)!;
+    const awayClub = state.clubs.find((c) => c.id === firstMatch.awayClubId)!;
+    const userSide: 'home' | 'away' = homeClub.id === state.userClubId ? 'home' : 'away';
+    const homeStarters = state.players.filter((p) => p.teamId === homeClub.id).slice(0, 7);
+    const awayStarters = state.players.filter((p) => p.teamId === awayClub.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: firstMatch,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 10,
+      allowDraw: true,
+    });
+    sim = { ...sim, status: 'PERIOD_BREAK', period: 1, halftimeTalkUsed: false };
+    sim = applyHalftimeTalk(sim, userSide, 'MOTIVATE'); // applies non-zero talkMoraleDelta
+    const userEnt = sim.entities.find((e) => e.side === userSide)!;
+    sim = {
+      ...sim,
+      entities: sim.entities.map((e) =>
+        e.playerId === userEnt.playerId ? { ...e, injuredOut: true } : e
+      ),
+    };
+    sim = finishLiveMatchInstantly(sim, homeClub, awayClub, () => 0.45, false);
+
+    state = applyMatchResultToState(state, firstMatch.id, sim);
+    const injuredAfter = state.players.find((p) => p.id === userEnt.playerId)!;
+    assert.ok(
+      injuredAfter.injuredDaysRemaining >= 5,
+      `Injured player must keep injuredDaysRemaining after halftime talk, got ${injuredAfter.injuredDaysRemaining}`
+    );
+    assert.ok(
+      state.threads.some((t) => t.senderRole === 'MEDICO' && t.relatedPlayerId === userEnt.playerId),
+      'Medical report thread must be generated for the injured player'
+    );
+
+    // 2. Dynamic multi-role dilemmas: MEDICO fast-track reduces injury days & deducts budget
+    const preMedDays = injuredAfter.injuredDaysRemaining;
+    const preMedBudget = state.clubs.find((c) => c.id === state.userClubId)!.budget;
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'MEDICAL_FAST_TRACK');
+    const medThread = state.threads.find((t) => t.id.startsWith('thr-evt-medfast-'))!;
+    assert.ok(medThread && medThread.senderRole === 'MEDICO');
+    state = applyChatReplyToState(state, medThread.id, 'med-fast');
+    assert.equal(
+      state.players.find((p) => p.id === userEnt.playerId)!.injuredDaysRemaining,
+      Math.max(0, preMedDays - 4),
+      'Fast-track medical option must shorten injury days by 4'
+    );
+    assert.equal(
+      state.clubs.find((c) => c.id === state.userClubId)!.budget,
+      preMedBudget - 25_000
+    );
+
+    // 3. CAPITAN asado dilemma publishes news & boosts squad morale
+    const preAsadoMorale = state.players.find((p) => p.teamId === state.userClubId)!.morale;
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'CAPTAIN_ASADO');
+    const asadoThread = state.threads.find((t) => t.id.startsWith('thr-evt-asado-'))!;
+    assert.equal(asadoThread.senderRole, 'CAPITAN');
+    state = applyChatReplyToState(state, asadoThread.id, 'asado-fund');
+    const postAsadoMorale = state.players.find((p) => p.teamId === state.userClubId)!.morale;
+    assert.ok(postAsadoMorale >= Math.min(99, preAsadoMorale + 1), 'Funding captain asado must boost squad morale');
+    assert.ok(
+      state.newsFeed.some((n) => n.tag === 'CAMARÍN'),
+      'Captain asado option with publishNews must create a campus news post'
+    );
+
+    // 4. DIRECTIVA video analysis dilemma boosts board & reputation
+    const preRep = state.manager.reputation;
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'BOARD_VIDEO_ANALYSIS');
+    const boardThread = state.threads.find((t) => t.id.startsWith('thr-evt-video-'))!;
+    assert.equal(boardThread.senderRole, 'DIRECTIVA');
+    state = applyChatReplyToState(state, boardThread.id, 'video-approve');
+    assert.equal(state.manager.reputation, Math.min(100, preRep + 2));
+
+    // 5. ARBITROS & COORDINACION dilemmas resolve cleanly
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'REFEREE_CONTROVERSY');
+    const refThread = state.threads.find((t) => t.id.startsWith('thr-evt-ref-'))!;
+    assert.equal(refThread.senderRole, 'ARBITROS');
+    state = applyChatReplyToState(state, refThread.id, 'ref-apologize');
+    assert.equal(state.threads.find((t) => t.id === refThread.id)!.resolved, true);
+
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'COORD_TEMUCO_RAIN');
+    const rainThread = state.threads.find((t) => t.id.startsWith('thr-evt-rain-'))!;
+    assert.equal(rainThread.senderRole, 'COORDINACION');
+    state = applyChatReplyToState(state, rainThread.id, 'rain-grit');
+    assert.equal(state.threads.find((t) => t.id === rainThread.id)!.resolved, true);
+
+    // 6. PLAYER_MENTORSHIP grants +1 OVR to young prospect
+    const youngster = state.players.find((p) => p.teamId === state.userClubId && p.id !== state.clubs.find((c) => c.id === state.userClubId)?.tactics.captainId)!;
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === youngster.id
+          ? { ...p, age: 19, ovr: 68, potential: 78, injuredDaysRemaining: 0 }
+          : p
+      ),
+    };
+    state = maybeGenerateDynamicCampusEvent(state, () => 0.1, 'PLAYER_MENTORSHIP');
+    const mentorThread = state.threads.find((t) => t.id.startsWith('thr-evt-mentor-'))!;
+    assert.ok(mentorThread && mentorThread.senderRole === 'JUGADOR');
+    const mentorTargetId = mentorThread.relatedPlayerId!;
+    const ovrBeforeMentor = state.players.find((p) => p.id === mentorTargetId)!.ovr;
+    state = applyChatReplyToState(state, mentorThread.id, 'mentor-approve');
+    assert.equal(
+      state.players.find((p) => p.id === mentorTargetId)!.ovr,
+      ovrBeforeMentor + 1,
+      'Approving mentorship must grow prospect OVR by +1'
+    );
+  });
+
+  it('supports proactive DT interactions: team meetings, UFRO kinesiology recovery, pre-match press, 1-on-1 player talks, and persistent social feed replies', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let state = createNewCareerState({
+      managerName: 'Diego Fuentes',
+      gender: 'Masculino',
+      career: 'Derecho',
+      facultad: 'Facultad de Ciencias Jurídicas y Empresariales',
+      disciplineGroup: 'f7-h',
+      clubs: clubs.map((c) => ({ ...c, budget: 300_000 })),
+      players: players.map((p) =>
+        p.teamId === 't-d1-0' ? { ...p, morale: 62, fitness: 75 } : p
+      ),
+      selectedClubId: 't-d1-0',
+    });
+
+    // 1. Team meeting boosts squad morale & triggers cooldown
+    const meetRes = applyTeamMeeting(state, 'motivate');
+    assert.equal(meetRes.error, undefined);
+    assert.ok(meetRes.captainReply);
+    state = meetRes.state;
+    assert.ok(getTeamMeetingCooldownRemaining(state) > 0, 'Team meeting must activate cooldown');
+    const avgMoraleAfterMeet =
+      state.players
+        .filter((p) => p.teamId === state.userClubId)
+        .reduce((a, p) => a + p.morale, 0) /
+      state.players.filter((p) => p.teamId === state.userClubId).length;
+    assert.ok(avgMoraleAfterMeet >= 68, `Team meeting should lift squad morale, got ${avgMoraleAfterMeet}`);
+    assert.ok(applyTeamMeeting(state, 'relax').error, 'Back-to-back team meeting must be blocked by cooldown');
+
+    // 2. UFRO Kinesiology recovery session restores fitness & charges cost
+    const budgetBeforeRec = state.clubs.find((c) => c.id === state.userClubId)!.budget;
+    const recRes = applyRecoverySession(state);
+    assert.equal(recRes.error, undefined);
+    state = recRes.state;
+    assert.equal(
+      state.clubs.find((c) => c.id === state.userClubId)!.budget,
+      budgetBeforeRec - RECOVERY_SESSION_COST_CLP
+    );
+    assert.ok(
+      state.players.filter((p) => p.teamId === state.userClubId).every((p) => p.fitness >= 85),
+      'Recovery session must restore +10 fitness across squad'
+    );
+    assert.ok(getRecoverySessionCooldownRemaining(state) > 0);
+
+    // 3. Pre-match press publishes headline & prevents duplicate per match
+    const nextMatch = state.matches.find((m) => m.isUserMatch && !m.played)!;
+    const pressRes = applyPreMatchPress(state, nextMatch.id, 'heat');
+    assert.equal(pressRes.error, undefined);
+    state = pressRes.state;
+    assert.equal(hasCompletedPreMatchPress(state, nextMatch.id), true);
+    assert.ok(state.newsFeed.some((n) => n.id === `news-prepress-${nextMatch.id}`));
+    assert.ok(applyPreMatchPress(state, nextMatch.id, 'respect').error);
+
+    // 4. 1-on-1 Player talk updates morale, clears wantToLeave, and respects per-player cooldown
+    const targetPlayer = state.players.find((p) => p.teamId === state.userClubId)!;
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === targetPlayer.id ? { ...p, morale: 50, wantToLeave: true } : p
+      ),
+    };
+    const talkRes = applyPlayerOneOnOneTalk(state, targetPlayer.id, 'support');
+    assert.equal(talkRes.error, undefined);
+    assert.ok(talkRes.playerReply);
+    state = talkRes.state;
+    const updatedTarget = state.players.find((p) => p.id === targetPlayer.id)!;
+    assert.ok(updatedTarget.morale >= 60, 'Supportive 1-on-1 talk must boost player morale');
+    assert.equal(updatedTarget.wantToLeave, false, 'Supportive 1-on-1 talk must clear wantToLeave');
+    assert.ok(getPlayerTalkCooldownRemaining(state, targetPlayer.id) > 0);
+
+    // 5. Social feed persistent like & official DT comment reply
+    const firstPost = state.newsFeed[0];
+    const likesBefore = firstPost.likes;
+    state = toggleNewsPostLike(state, firstPost.id);
+    assert.equal(state.newsFeed[0].likedByDt, true);
+    assert.equal(state.newsFeed[0].likes, likesBefore + 1);
+    state = toggleNewsPostLike(state, firstPost.id);
+    assert.equal(state.newsFeed[0].likedByDt, false);
+    assert.equal(state.newsFeed[0].likes, likesBefore);
+
+    const fansBefore = state.clubs.find((c) => c.id === state.userClubId)!.fanSatisfaction;
+    const replyRes = replyToNewsPostAsDt(state, firstPost.id, 'thank');
+    assert.equal(replyRes.error, undefined);
+    state = replyRes.state;
+    assert.equal(state.newsFeed[0].dtReplied, true);
+    assert.ok(
+      (state.newsFeed[0].comments ?? []).some((c) => c.handle.startsWith('@dt')),
+      'DT reply must append an official @dt comment to the post'
+    );
+    assert.equal(
+      state.clubs.find((c) => c.id === state.userClubId)!.fanSatisfaction,
+      Math.min(100, fansBefore + 3)
+    );
+    assert.ok(replyToNewsPostAsDt(state, firstPost.id, 'banter').error, 'Second DT reply to same post must be blocked');
+  });
 });
+
 
 
 

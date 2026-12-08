@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -53,6 +53,7 @@ export function DtNotificationsTab({
   onMarkRead,
   onReply,
 }: DtNotificationsTabProps) {
+  const [inboxFilter, setInboxFilter] = useState<'ALL' | 'PENDING' | 'OFFERS'>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(
     state.threads[0]?.id ?? null
   );
@@ -60,8 +61,37 @@ export function DtNotificationsTab({
   const [customCounterByThread, setCustomCounterByThread] = useState<Record<string, number>>({});
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+
+  const pendingCount = useMemo(
+    () => state.threads.filter((t) => !t.resolved && Boolean(t.replyOptions?.length)).length,
+    [state.threads]
+  );
+  const offersCount = useMemo(
+    () => state.threads.filter((t) => Boolean(t.transferOfferClubId && t.transferOfferFee)).length,
+    [state.threads]
+  );
+
+  const visibleThreads = useMemo(() => {
+    if (inboxFilter === 'PENDING') {
+      return state.threads.filter((t) => !t.resolved && Boolean(t.replyOptions?.length));
+    }
+    if (inboxFilter === 'OFFERS') {
+      return state.threads.filter((t) => Boolean(t.transferOfferClubId && t.transferOfferFee));
+    }
+    return state.threads;
+  }, [state.threads, inboxFilter]);
+
   const activeThread =
-    state.threads.find((t) => t.id === selectedId) ?? state.threads[0] ?? null;
+    visibleThreads.find((t) => t.id === selectedId) ?? visibleThreads[0] ?? null;
+
+  // Auto-mark visible thread as read on desktop so top unread messages clear their badge automatically
+  useEffect(() => {
+    if (!activeThread || !activeThread.unread) return;
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      onMarkRead(activeThread.id);
+    }
+  }, [activeThread?.id, activeThread?.unread, onMarkRead]);
 
   const handleSelectThread = (id: string) => {
     setSelectedId(id);
@@ -100,25 +130,53 @@ export function DtNotificationsTab({
           mobileShowChat ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-white">Bandeja de Mensajes</p>
-            <p className="text-[11px] text-zinc-500">
-              Ofertas, directiva, barra, plantel y médicos
-            </p>
+        <div className="px-5 py-3.5 border-b border-white/[0.08] space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-white">Bandeja de Mensajes</p>
+              <p className="text-[11px] text-zinc-500">
+                Ofertas, directiva, barra, plantel y médicos
+              </p>
+            </div>
+            <span className="text-xs font-mono text-zinc-400 tabular-nums">
+              {visibleThreads.length}
+            </span>
           </div>
-          <span className="text-xs font-mono text-zinc-400 tabular-nums">
-            {state.threads.length}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                ['ALL', 'Todas', state.threads.length],
+                ['PENDING', 'Por responder', pendingCount],
+                ['OFFERS', 'Ofertas', offersCount],
+              ] as Array<['ALL' | 'PENDING' | 'OFFERS', string, number]>
+            ).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setInboxFilter(key)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                  inboxFilter === key
+                    ? 'bg-white text-[#050507]'
+                    : 'bg-[#111117] text-zinc-400 hover:text-white border border-white/[0.06]'
+                }`}
+              >
+                {label} <span className="font-mono opacity-75 ml-0.5 tabular-nums">{count}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="divide-y divide-white/[0.06] overflow-y-auto max-h-[540px]">
-          {state.threads.length === 0 ? (
+          {visibleThreads.length === 0 ? (
             <div className="p-8 text-center text-xs text-zinc-500">
-              No tienes notificaciones pendientes.
+              {inboxFilter === 'PENDING'
+                ? 'No tienes decisiones pendientes por responder.'
+                : inboxFilter === 'OFFERS'
+                  ? 'No hay ofertas de traspaso en tu bandeja.'
+                  : 'No tienes notificaciones pendientes.'}
             </div>
           ) : (
-            state.threads.map((t) => {
+            visibleThreads.map((t) => {
               const roleMeta = getRoleMeta(t.senderRole);
               const Icon = roleMeta.icon;
               const isSelected = activeThread?.id === t.id;
@@ -423,6 +481,13 @@ export function DtNotificationsTab({
                         const isAccept = opt.tone === 'accept-offer' || opt.tone === 'exam-allow';
                         const isCounter = opt.tone === 'counter-offer' || opt.tone === 'exam-hybrid';
                         const isReject = opt.tone === 'reject-offer' || opt.tone === 'exam-demand';
+                        const costNeeded =
+                          opt.effects?.budgetDelta && opt.effects.budgetDelta < 0
+                            ? Math.abs(opt.effects.budgetDelta)
+                            : 0;
+                        const lacksBudget = Boolean(
+                          costNeeded > 0 && userClub && userClub.budget < costNeeded
+                        );
                         const toneClass = isAccept
                           ? 'bg-emerald-500/15 border-emerald-400/40 hover:border-emerald-300 text-emerald-50'
                           : isCounter
@@ -447,16 +512,27 @@ export function DtNotificationsTab({
                             }
                             className={`text-left min-h-[46px] rounded-xl px-4 py-3 border transition-colors cursor-pointer ${toneClass}`}
                           >
-                            <p className="text-xs font-medium flex items-center gap-1.5">
-                              {isAccept && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                              {isCounter && <TrendingUp className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />}
-                              {isReject && <X className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
-                              <span>
-                                {opt.tone === 'counter-offer'
-                                  ? `Contraofertar (${formatClp(currentCustomCounter)})`
-                                  : opt.label}
-                              </span>
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-medium flex items-center gap-1.5">
+                                {isAccept && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                {isCounter && <TrendingUp className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />}
+                                {isReject && <X className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                                <span>
+                                  {opt.tone === 'counter-offer'
+                                    ? `Contraofertar (${formatClp(currentCustomCounter)})`
+                                    : opt.label}
+                                </span>
+                              </p>
+                              {opt.effectHint && (
+                                <span
+                                  className={`text-[10px] font-mono tabular-nums ${
+                                    lacksBudget ? 'text-rose-300' : 'text-[#c8ceff]'
+                                  }`}
+                                >
+                                  {lacksBudget ? `Sin caja (${formatClp(costNeeded)})` : opt.effectHint}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2">
                               “{opt.previewText}”
                             </p>
@@ -471,8 +547,7 @@ export function DtNotificationsTab({
                     <span>
                       {isTransferOfferThread
                         ? 'Negociación de traspaso finalizada.'
-                        : activeThread.senderRole === 'JUGADOR' ||
-                            activeThread.senderRole === 'BARRA'
+                        : activeThread.messages.some((m) => m.sender === 'DT')
                           ? 'Conversación respondida y cerrada.'
                           : 'Mensaje informativo oficial (no requiere respuesta).'}
                     </span>

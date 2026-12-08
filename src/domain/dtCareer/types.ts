@@ -303,6 +303,29 @@ export type DtSenderRole =
   | 'ARBITROS'
   | 'MEDICO';
 
+export interface DtChatReplyEffects {
+  budgetDelta?: number;
+  boardDelta?: number;
+  fanDelta?: number;
+  reputationDelta?: number;
+  squadMoraleDelta?: number;
+  squadFitnessDelta?: number;
+  playerMoraleDelta?: number;
+  playerFitnessDelta?: number;
+  playerOvrDelta?: number;
+  playerInjuredDaysDelta?: number;
+  secondaryPlayerId?: string;
+  secondaryPlayerMoraleDelta?: number;
+  responseText?: string;
+  publishNews?: {
+    type?: 'NOTICIA' | 'INSTAGRAM' | 'COMENTARIO';
+    title: string;
+    body: string;
+    tag: string;
+    statHighlight?: string;
+  };
+}
+
 export interface DtChatReplyOption {
   id: string;
   label: string;
@@ -319,6 +342,10 @@ export interface DtChatReplyOption {
     | 'exam-hybrid'
     | 'exam-demand';
   previewText: string;
+  /** Short consequence badge shown on the option button (e.g., "+8 Moral · -$20.000"). */
+  effectHint?: string;
+  /** Structured gameplay consequences resolved across all 7 sender roles. */
+  effects?: DtChatReplyEffects;
 }
 
 export interface DtChatMessage {
@@ -373,6 +400,8 @@ export interface DtNewsPost {
   tag: string;
   visualMeta?: DtNewsVisualMeta;
   comments?: DtNewsComment[];
+  likedByDt?: boolean;
+  dtReplied?: boolean;
 }
 
 export interface DtPendingTransfer {
@@ -648,6 +677,17 @@ export interface DtCareerState {
   seasonHistory?: DtSeasonHistoryEntry[];
   /** Lifetime Hall of Fame career records across seasons. */
   careerRecords?: DtCareerRecords;
+  /** Cooldowns & tracking for dynamic campus dilemmas, locker-room talks, and press reactions. */
+  interactionsMeta?: DtInteractionsMeta;
+}
+
+export interface DtInteractionsMeta {
+  lastDilemmaISO?: string;
+  recentEventKeys?: string[];
+  lastTeamMeetingISO?: string;
+  lastRecoverySessionISO?: string;
+  lastPlayerTalkByPlayerId?: Record<string, string>;
+  preMatchPressMatchIds?: string[];
 }
 
 export type DtSponsorGoalType =
