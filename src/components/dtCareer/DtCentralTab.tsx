@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
+  Clock,
   FastForward,
+  Flame,
+  Handshake,
   Heart,
   HeartPulse,
   Megaphone,
@@ -14,9 +18,14 @@ import {
   Sparkles,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
-import type { DtCareerState, DtNewsPost } from '../../domain/dtCareer/types';
+import type {
+  DtCareerState,
+  DtNewsPost,
+  DtWeeklyTrainingLoad,
+} from '../../domain/dtCareer/types';
 import {
   computeStandings,
   diffDaysISO,
@@ -29,6 +38,7 @@ import {
   getTeamMeetingCooldownRemaining,
   hasCompletedPreMatchPress,
   RECOVERY_SESSION_COST_CLP,
+  WEEKLY_LOAD_META,
   type FeedReplyStance,
   type PreMatchPressStance,
   type TeamMeetingTone,
@@ -58,6 +68,12 @@ interface DtCentralTabProps {
     postId: string,
     stance: FeedReplyStance
   ) => { effectLabel?: string; error?: string };
+  onSetWeeklyLoad?: (load: DtWeeklyTrainingLoad) => void;
+  onResolveDeadlineDeal?: (
+    dealId: string,
+    accept: boolean
+  ) => { message?: string; error?: string };
+  onDismissDeadlineDay?: () => void;
 }
 
 type FeedFilter = 'ALL' | DtNewsPost['type'];
@@ -73,6 +89,9 @@ export function DtCentralTab({
   onPreMatchPress,
   onToggleLike,
   onReplyNewsPost,
+  onSetWeeklyLoad,
+  onResolveDeadlineDeal,
+  onDismissDeadlineDay,
 }: DtCentralTabProps) {
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('ALL');
   const [carouselIdx, setCarouselIdx] = useState(0);
@@ -86,6 +105,10 @@ export function DtCentralTab({
   } | null>(null);
   const [showReplyPickerForId, setShowReplyPickerForId] = useState<string | null>(null);
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
+  const [deadlineFeedback, setDeadlineFeedback] = useState<{
+    text: string;
+    isError?: boolean;
+  } | null>(null);
 
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const nextMatch = getNextUserMatch(state);
@@ -142,6 +165,15 @@ export function DtCentralTab({
       ? Math.round(userSquad.reduce((acc, p) => acc + p.morale, 0) / userSquad.length)
       : 75;
 
+  const activePromises = useMemo(
+    () => (state.promises ?? []).filter((p) => p.status === 'ACTIVE'),
+    [state.promises]
+  );
+  const currentLoad: DtWeeklyTrainingLoad = state.weeklyTrainingLoad ?? 'EQUILIBRADA';
+  const currentLoadMeta = WEEKLY_LOAD_META[currentLoad];
+  const activeDeadline =
+    state.deadlineDay && !state.deadlineDay.dismissed ? state.deadlineDay : null;
+
   const handleStepNews = (dir: -1 | 1) => {
     setSlideDir(dir);
     setCarouselIdx((i) => i + dir);
@@ -150,6 +182,142 @@ export function DtCentralTab({
   };
 
   return (
+    <div className="space-y-6">
+      {/* TRANSFER DEADLINE DAY LIVE EVENT BANNER */}
+      {activeDeadline && (
+        <motion.section
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
+          className="rounded-3xl bg-gradient-to-br from-amber-500/15 via-[#121016] to-[#0a0a0f] border border-amber-400/45 p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-amber-300 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5" />
+                <span>EN VIVO · DÍA DE CIERRE DE MERCADO {activeDeadline.seasonYear}</span>
+              </p>
+              <h3 className="text-lg sm:text-xl font-medium text-white">
+                Últimas horas de la ventana · Ofertas relámpago
+              </h3>
+              <p className="text-xs text-zinc-300">
+                Cada operación que aceptes se ejecuta al instante antes de que la ventana cierre hoy a medianoche.
+              </p>
+            </div>
+            {onDismissDeadlineDay && (
+              <button
+                type="button"
+                id="btn-dt-dismiss-deadline"
+                onClick={onDismissDeadlineDay}
+                className="min-h-[36px] px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cerrar aviso</span>
+              </button>
+            )}
+          </div>
+
+          {deadlineFeedback && (
+            <div
+              className={`rounded-2xl border px-4 py-2.5 text-xs ${
+                deadlineFeedback.isError
+                  ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                  : 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+              }`}
+            >
+              {deadlineFeedback.text}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {activeDeadline.deals.map((deal) => (
+              <div
+                key={deal.id}
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+                  deal.resolved
+                    ? 'bg-[#0b0b10]/70 border-white/[0.06] opacity-70'
+                    : 'bg-[#0d0d14] border-amber-400/30'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-amber-300">
+                      {deal.kind === 'FLASH_BID'
+                        ? 'Oferta Relámpago'
+                        : deal.kind === 'FLASH_SWAP'
+                          ? 'Trueque Exprés'
+                          : 'Ganga -25%'}
+                    </span>
+                    <span
+                      className={`text-xs font-mono font-semibold tabular-nums ${
+                        deal.cashDeltaClp >= 0 ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {deal.cashDeltaClp > 0
+                        ? `+${formatClp(deal.cashDeltaClp)}`
+                        : deal.cashDeltaClp < 0
+                          ? `-${formatClp(Math.abs(deal.cashDeltaClp))}`
+                          : '$0 CLP'}
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-white leading-snug">{deal.title}</p>
+                  <p className="text-xs text-zinc-400 leading-relaxed">{deal.subtitle}</p>
+                  <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
+                    {deal.incomingPlayerName && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200">
+                        Llega: {deal.incomingPlayerName} ({deal.incomingPlayerPos} · {deal.incomingPlayerOvr})
+                      </span>
+                    )}
+                    {deal.outgoingPlayerName && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/30 text-rose-200">
+                        Sale: {deal.outgoingPlayerName} ({deal.outgoingPlayerPos} · {deal.outgoingPlayerOvr})
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {deal.resolved ? (
+                  <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-zinc-400 pt-1">
+                    {deal.outcome === 'ACCEPTED' ? '✓ Operación concretada' : '✕ Propuesta rechazada'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onResolveDeadlineDeal) return;
+                        const res = onResolveDeadlineDeal(deal.id, true);
+                        setDeadlineFeedback({
+                          text: res.error ?? res.message ?? 'Operación concretada.',
+                          isError: Boolean(res.error),
+                        });
+                      }}
+                      className="min-h-[38px] rounded-full bg-amber-400 hover:bg-amber-300 text-[#050507] text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer"
+                    >
+                      Aceptar hoy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onResolveDeadlineDeal) return;
+                        const res = onResolveDeadlineDeal(deal.id, false);
+                        setDeadlineFeedback({
+                          text: res.error ?? res.message ?? 'Propuesta rechazada.',
+                          isError: Boolean(res.error),
+                        });
+                      }}
+                      className="min-h-[38px] rounded-full bg-[#161620] hover:bg-white/[0.1] border border-white/[0.1] text-zinc-200 text-xs font-medium px-3 py-1.5 transition-colors cursor-pointer"
+                    >
+                      Rechazar
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </motion.section>
+      )}
+
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* LEFT: Date Hero + Next Match + Proactive DT Actions */}
       <div className="lg:col-span-5 space-y-5">
@@ -505,6 +673,98 @@ export function DtCentralTab({
               )}
             </div>
           )}
+
+          {/* Weekly Squad Training Load Control */}
+          {onSetWeeklyLoad && (
+            <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-white flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                  <span>Carga semanal del plantel</span>
+                </p>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {currentLoadMeta.shortLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['REGENERATIVA', 'EQUILIBRADA', 'ALTA'] as DtWeeklyTrainingLoad[]).map(
+                  (loadId) => {
+                    const lm = WEEKLY_LOAD_META[loadId];
+                    const active = currentLoad === loadId;
+                    return (
+                      <button
+                        key={loadId}
+                        type="button"
+                        id={`btn-dt-load-${loadId.toLowerCase()}`}
+                        onClick={() => onSetWeeklyLoad(loadId)}
+                        className={`min-h-[36px] rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? loadId === 'ALTA'
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                              : loadId === 'REGENERATIVA'
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                : 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                            : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {lm.shortLabel}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-snug">
+                {currentLoadMeta.desc} ({currentLoadMeta.tags.join(' · ')})
+              </p>
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {/* Active Player Promises Tracker */}
+      {activePromises.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.32, delay: 0.06, ease: EDITORIAL_EASE }}
+          className="obsidian-card rounded-3xl p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-white flex items-center gap-1.5">
+              <Handshake className="w-4 h-4 text-amber-300" />
+              <span>Promesas de minutos activas</span>
+            </p>
+            <span className="text-[10px] font-mono text-amber-300 tabular-nums">
+              {activePromises.length} vigente(s)
+            </span>
+          </div>
+          <div className="space-y-2">
+            {activePromises.map((pr) => {
+              const target = pr.targetStarts > 0 ? pr.targetStarts : pr.targetAppearances;
+              const delivered = pr.targetStarts > 0 ? pr.deliveredStarts : pr.deliveredAppearances;
+              const unit = pr.targetStarts > 0 ? 'tit.' : 'part.';
+              const daysLeft = Math.max(0, diffDaysISO(state.currentDateISO, pr.deadlineISO));
+              return (
+                <div
+                  key={pr.id}
+                  className="rounded-2xl bg-[#111117] border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white truncate">{pr.playerName}</p>
+                    <p className="text-[11px] text-zinc-400 truncate">{pr.label}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-xs font-mono font-semibold text-[#c8ceff] tabular-nums">
+                      {delivered}/{target} {unit}
+                    </p>
+                    <p className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                      {daysLeft}d restantes
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </motion.div>
       )}
       </div>
@@ -768,7 +1028,13 @@ export function DtCentralTab({
                           [
                             ['thank', 'Agradecer a la barra', '+3 Hinchada'],
                             ['back_squad', 'Respaldar plantel', '+2 Moral · +1 Hinchada'],
-                            ['banter', 'Picardía en redes', '+2 Hinchada · +1 Rep'],
+                            [
+                              'banter',
+                              activePost.rivalClubId ? 'Responder al DT rival' : 'Picardía en redes',
+                              activePost.rivalClubId
+                                ? '+4 Hinch · +3 Moral · Rivalidad'
+                                : '+2 Hinchada · +1 Rep',
+                            ],
                           ] as Array<[FeedReplyStance, string, string]>
                         ).map(([stance, label, hint]) => (
                           <button
@@ -781,7 +1047,12 @@ export function DtCentralTab({
                             }}
                             className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] px-3 py-2 text-left cursor-pointer"
                           >
-                            <p className="text-xs font-medium text-white">{label}</p>
+                            <p className="text-xs font-medium text-white flex items-center gap-1">
+                              {stance === 'banter' && activePost.rivalClubId && (
+                                <Flame className="w-3 h-3 text-amber-400 shrink-0" />
+                              )}
+                              <span>{label}</span>
+                            </p>
                             <p className="text-[10px] font-mono text-zinc-400 mt-0.5">{hint}</p>
                           </button>
                         ))}
@@ -826,6 +1097,7 @@ export function DtCentralTab({
           ))}
         </div>
       </motion.div>
+    </div>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   Dumbbell,
   FileSignature,
   GraduationCap,
+  Handshake,
   Hash,
   MessageCircle,
   Minus,
@@ -23,6 +24,7 @@ import {
   type DtCareerState,
   type DtPlayer,
   type DtPlayerRole,
+  type DtPromiseType,
   type DtTrainingFocus,
 } from '../../domain/dtCareer/types';
 import {
@@ -35,7 +37,9 @@ import {
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
 import { getGraduatingPlayers } from '../../domain/dtCareer/careerExtras';
 import {
+  getActivePromiseForPlayer,
   getPlayerTalkCooldownRemaining,
+  PROMISE_TYPE_META,
   type PlayerTalkTopic,
 } from '../../domain/dtCareer/interactionsEngine';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
@@ -72,6 +76,10 @@ interface DtSquadTabProps {
     effectLabel?: string;
     error?: string;
   };
+  onCreatePromise?: (
+    playerId: string,
+    type: DtPromiseType
+  ) => { playerReply?: string; error?: string };
 }
 
 type SquadViewMode = 'estado' | 'estadisticas' | 'contrato';
@@ -111,14 +119,19 @@ export function DtSquadTab({
   onLoanPlayer,
   onSignMechon,
   onPlayerTalk,
+  onCreatePromise,
 }: DtSquadTabProps) {
   const [viewMode, setViewMode] = useState<SquadViewMode>('estado');
   const [sortKey, setSortKey] = useState<SquadSortKey>('ovr');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<
-    'menu' | 'talk' | 'training' | 'dorsal' | 'renew'
+    'menu' | 'talk' | 'promise' | 'training' | 'dorsal' | 'renew'
   >('menu');
+  const [promiseResult, setPromiseResult] = useState<{
+    playerReply?: string;
+    error?: string;
+  } | null>(null);
   const [talkResult, setTalkResult] = useState<{
     dtText?: string;
     playerReply?: string;
@@ -694,6 +707,23 @@ export function DtSquadTab({
                           Entrenando: {p.training.focus.replace('_', ' ')} ({p.training.weeksRemaining} sem.)
                         </p>
                       )}
+                      {(() => {
+                        const activePr = getActivePromiseForPlayer(state, p.id);
+                        if (!activePr) return null;
+                        const tgt =
+                          activePr.targetStarts > 0
+                            ? activePr.targetStarts
+                            : activePr.targetAppearances;
+                        const done =
+                          activePr.targetStarts > 0
+                            ? activePr.deliveredStarts
+                            : activePr.deliveredAppearances;
+                        return (
+                          <p className="text-[10px] text-amber-300 mt-0.5 font-mono">
+                            Promesa: {activePr.label} ({done}/{tgt})
+                          </p>
+                        );
+                      })()}
                     </td>
 
                     {viewMode === 'estado' && (() => {
@@ -1084,6 +1114,36 @@ export function DtSquadTab({
                       </button>
                     )}
 
+                    {onCreatePromise && (
+                      <button
+                        type="button"
+                        id="btn-dt-open-player-promise"
+                        onClick={() => {
+                          setPromiseResult(null);
+                          setActiveAction('promise');
+                        }}
+                        className="min-h-[46px] rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/35 px-4 py-3 text-left flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5 text-sm text-white">
+                          <Handshake className="w-4 h-4 text-amber-300" />
+                          <span>Promesa de minutos / titularidad</span>
+                        </span>
+                        <span className="text-xs font-mono text-amber-200 tabular-nums">
+                          {(() => {
+                            const ap = getActivePromiseForPlayer(state, selectedPlayer.id);
+                            if (!ap) return 'Acordar';
+                            const tgt =
+                              ap.targetStarts > 0 ? ap.targetStarts : ap.targetAppearances;
+                            const done =
+                              ap.targetStarts > 0
+                                ? ap.deliveredStarts
+                                : ap.deliveredAppearances;
+                            return `Activa (${done}/${tgt})`;
+                          })()}
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => setActiveAction('training')}
@@ -1199,6 +1259,102 @@ export function DtSquadTab({
                     )}
                   </div>
                 )}
+
+                {activeAction === 'promise' && onCreatePromise && (() => {
+                  const activePr = getActivePromiseForPlayer(state, selectedPlayer.id);
+                  return (
+                    <div className="space-y-4">
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        Compromete minutos reales con {selectedPlayer.name}. Cumplir la palabra sube su moral, tu reputación y potencia su crecimiento; romperla genera conflicto en el camarín.
+                      </p>
+
+                      {promiseResult ? (
+                        <div className="space-y-3">
+                          {promiseResult.error ? (
+                            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200">
+                              {promiseResult.error}
+                            </div>
+                          ) : (
+                            <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/30 px-4 py-3 text-xs text-emerald-100 leading-relaxed">
+                              "{promiseResult.playerReply}"
+                            </div>
+                          )}
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setActiveAction('menu')}
+                              className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                            >
+                              Volver al perfil
+                            </button>
+                          </div>
+                        </div>
+                      ) : activePr ? (
+                        <div className="space-y-3">
+                          <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-4 space-y-1.5 text-xs">
+                            <p className="font-semibold text-amber-200">
+                              Promesa vigente: {activePr.label}
+                            </p>
+                            <p className="text-zinc-300 font-mono">
+                              Avance:{' '}
+                              {activePr.targetStarts > 0
+                                ? `${activePr.deliveredStarts}/${activePr.targetStarts} titularidades`
+                                : `${activePr.deliveredAppearances}/${activePr.targetAppearances} partidos`}{' '}
+                              · Fecha límite: {activePr.deadlineISO}
+                            </p>
+                          </div>
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setActiveAction('menu')}
+                              className="min-h-[40px] px-5 rounded-full bg-white text-[#050507] text-xs font-medium cursor-pointer"
+                            >
+                              Volver
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {(
+                            ['NEXT_MATCH_START', 'STARTER_STREAK', 'KEY_MINUTES'] as DtPromiseType[]
+                          ).map((pType) => {
+                            const pm = PROMISE_TYPE_META[pType];
+                            return (
+                              <button
+                                key={pType}
+                                type="button"
+                                onClick={() => {
+                                  const res = onCreatePromise(selectedPlayer.id, pType);
+                                  setPromiseResult(res);
+                                }}
+                                className="w-full rounded-xl bg-[#111117] hover:bg-amber-500/15 border border-white/[0.1] hover:border-amber-400/45 p-3.5 text-left transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-medium text-white">{pm.label}</p>
+                                  <span className="text-[10px] font-mono text-amber-300">
+                                    +7 Moral inicial
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                                  {pm.desc}
+                                </p>
+                              </button>
+                            );
+                          })}
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setActiveAction('menu')}
+                              className="min-h-[38px] px-4 rounded-full bg-[#111117] border border-white/[0.1] text-xs text-zinc-300 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {activeAction === 'talk' && onPlayerTalk && (
                   <div className="space-y-4">

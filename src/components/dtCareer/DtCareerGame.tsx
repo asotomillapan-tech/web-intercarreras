@@ -72,7 +72,11 @@ import {
   applyPreMatchPress,
   applyRecoverySession,
   applyTeamMeeting,
+  createPlayerPromise,
+  dismissDeadlineDay,
   replyToNewsPostAsDt,
+  resolveDeadlineDayDeal,
+  setWeeklyTrainingLoad,
   toggleNewsPostLike,
 } from '../../domain/dtCareer/interactionsEngine';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
@@ -1233,6 +1237,21 @@ export function DtCareerGame({
               });
               return out;
             }}
+            onSetWeeklyLoad={(load) =>
+              updateCareer((prev) => setWeeklyTrainingLoad(prev, load))
+            }
+            onResolveDeadlineDeal={(dealId, accept) => {
+              let out: { message?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = resolveDeadlineDayDeal(prev, dealId, accept);
+                out = { message: res.message, error: res.error };
+                return res.state;
+              });
+              return out;
+            }}
+            onDismissDeadlineDay={() =>
+              updateCareer((prev) => dismissDeadlineDay(prev))
+            }
           />
         )}
 
@@ -1397,6 +1416,15 @@ export function DtCareerGame({
                   effectLabel: res.effectLabel,
                   error: res.error,
                 };
+                return res.state;
+              });
+              return out;
+            }}
+            onCreatePromise={(playerId, type) => {
+              let out: { playerReply?: string; error?: string } = {};
+              updateCareer((prev) => {
+                const res = createPlayerPromise(prev, playerId, type);
+                out = { playerReply: res.playerReply, error: res.error };
                 return res.state;
               });
               return out;

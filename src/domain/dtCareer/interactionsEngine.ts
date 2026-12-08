@@ -2,10 +2,22 @@ import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
   type DtChatThread,
+  type DtClub,
+  type DtDeadlineDayDeal,
+  type DtDeadlineDayState,
+  type DtMatch,
   type DtNewsPost,
   type DtPlayer,
+  type DtPlayerPromise,
+  type DtPromiseType,
+  type DtWeeklyTrainingLoad,
 } from './types';
-import { formatClp, getPlayerFormInfo } from './clubValuation';
+import {
+  formatClp,
+  getClubAverageOvr,
+  getPlayerFormInfo,
+  reconcileClubLineup,
+} from './clubValuation';
 
 export type TeamMeetingTone = 'motivate' | 'demand' | 'relax';
 export type PreMatchPressStance = 'respect' | 'heat' | 'focused';
@@ -26,6 +38,24 @@ function parseISO(iso: string): Date {
 function daysBetween(fromISO: string | undefined, toISO: string): number {
   if (!fromISO) return 999;
   return Math.round((parseISO(toISO).getTime() - parseISO(fromISO).getTime()) / 86_400_000);
+}
+
+function addDaysISO(iso: string, days: number): string {
+  const dt = parseISO(iso);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
 }
 
 function slugifyHandle(text: string, fallback: string): string {
@@ -1202,6 +1232,71 @@ export function applyPreMatchPress(
     summary = '+4 Moral · +3 Directiva · +2 Hinchada';
   }
 
+  const rivalDt = rivalClub ? getRivalDtProfile(rivalClub) : null;
+  const rivalComments = [
+    {
+      handle: fanHandle,
+      text: fanComment,
+      likes: 26,
+    },
+  ];
+  let heatDelta = 0;
+  let extraRivalPost: DtNewsPost | null = null;
+
+  if (rivalClub && rivalDt) {
+    if (stance === 'heat') {
+      heatDelta = 20;
+      rivalComments.push({
+        handle: rivalDt.handle,
+        text: `Que hable todo lo que quiera ${state.manager.name}. En la cancha ${rivalClub.sigla} responde jugando 🔥`,
+        likes: 31,
+      });
+      extraRivalPost = {
+        id: `news-rival-reply-${match.id}`,
+        type: 'NOTICIA',
+        handle: '@notintercarreras',
+        authorLabel: `Réplica DT Rival · ${rivalClub.sigla}`,
+        title: `${rivalDt.name} (${rivalClub.sigla}) le contesta a ${state.manager.name}: "Veremos quién manda en cancha"`,
+        body: `El entrenador de ${rivalClub.nombre} no tardó en responder los dichos de ${userClub.nombre} antes de ${match.roundLabel}: "Las palabras no ganan partidos en el Campus Andrés Bello. Que se preparen".`,
+        dateISO: state.currentDateISO,
+        likes: 158,
+        commentsCount: 34,
+        tag: 'RIVALIDAD DT',
+        rivalClubId: rivalClub.id,
+        rivalDtName: rivalDt.name,
+        visualMeta: {
+          clubSigla: rivalClub.sigla,
+          clubEscudo: rivalClub.escudo,
+          clubColor: rivalClub.primaryColor,
+          rivalSigla: userClub.sigla,
+          rivalEscudo: userClub.escudo,
+          statHighlight: `DUELO DE DTs · ${rivalClub.sigla} vs ${userClub.sigla}`,
+        },
+        comments: [
+          {
+            handle: slugifyHandle(rivalClub.fanClubName, rivalClub.sigla),
+            text: `¡Con todo profe ${rivalDt.shortName}! A callar bocas este partido 🏟️`,
+            likes: 22,
+          },
+        ],
+      };
+    } else if (stance === 'respect') {
+      heatDelta = -5;
+      rivalComments.push({
+        handle: rivalDt.handle,
+        text: `Se agradece el respeto, colega. ${userClub.nombre} también tiene un gran grupo, será un partidazo 👏`,
+        likes: 19,
+      });
+    } else {
+      heatDelta = 6;
+      rivalComments.push({
+        handle: rivalDt.handle,
+        text: `Nosotros también hicimos la tarea táctica. Nos vemos en el pitazo inicial 👀`,
+        likes: 15,
+      });
+    }
+  }
+
   const pressPost: DtNewsPost = {
     id: `news-prepress-${match.id}`,
     type: 'NOTICIA',
@@ -1211,8 +1306,10 @@ export function applyPreMatchPress(
     body,
     dateISO: state.currentDateISO,
     likes: 132,
-    commentsCount: 21,
+    commentsCount: 21 + rivalComments.length,
     tag: 'PREVIA DT',
+    rivalClubId: rivalClub?.id,
+    rivalDtName: rivalDt?.name,
     visualMeta: {
       clubSigla: userClub.sigla,
       clubEscudo: userClub.escudo,
@@ -1221,17 +1318,22 @@ export function applyPreMatchPress(
       rivalEscudo: rivalClub?.escudo,
       statHighlight: `PREVIA ${match.roundLabel.toUpperCase()}`,
     },
-    comments: [
-      {
-        handle: fanHandle,
-        text: fanComment,
-        likes: 26,
-      },
-    ],
+    comments: rivalComments,
   };
 
+  const prevHeatMap = state.interactionsMeta?.rivalHeatByClubId ?? {};
+  const nextHeatMap =
+    rivalClub && heatDelta !== 0
+      ? {
+          ...prevHeatMap,
+          [rivalClub.id]: Math.max(0, Math.min(100, (prevHeatMap[rivalClub.id] ?? 0) + heatDelta)),
+        }
+      : prevHeatMap;
+
+  const addedPosts = extraRivalPost ? [extraRivalPost, pressPost] : [pressPost];
+
   return {
-    summary,
+    summary: extraRivalPost ? `${summary} · ¡DT rival respondió en redes!` : summary,
     state: {
       ...state,
       manager: {
@@ -1252,13 +1354,14 @@ export function applyPreMatchPress(
           ? { ...p, morale: Math.max(15, Math.min(99, p.morale + moraleDelta)) }
           : p
       ),
-      newsFeed: [pressPost, ...state.newsFeed].slice(0, 42),
+      newsFeed: [...addedPosts, ...state.newsFeed].slice(0, 42),
       interactionsMeta: {
         ...(state.interactionsMeta ?? {}),
         preMatchPressMatchIds: [
           ...(state.interactionsMeta?.preMatchPressMatchIds ?? []),
           match.id,
         ].slice(-30),
+        rivalHeatByClubId: nextHeatMap,
       },
     },
   };
@@ -1429,6 +1532,13 @@ export function replyToNewsPostAsDt(
   let repDelta = 0;
   let effectLabel = '';
 
+  const rivalClub = post.rivalClubId
+    ? state.clubs.find((c) => c.id === post.rivalClubId)
+    : undefined;
+  const rivalDt = rivalClub ? getRivalDtProfile(rivalClub) : null;
+  let rivalHeatDelta = 0;
+  let rivalCounterComment: { handle: string; text: string; likes: number } | null = null;
+
   if (stance === 'thank') {
     commentText = `¡Gracias por el aguante constante a ${userClub.fanClubName} y a toda la carrera! Seguimos trabajando paso a paso 💪`;
     fanDelta = 3;
@@ -1439,31 +1549,52 @@ export function replyToNewsPostAsDt(
     fanDelta = 1;
     effectLabel = '+2 Moral del plantel · +1 Hinchada';
   } else {
-    commentText = `Que siga hablando la cancha en el Campus Andrés Bello... ${userClub.sigla} siempre da pelea 🔥`;
-    fanDelta = 2;
+    commentText = rivalClub
+      ? `Mucho micrófono desde ${rivalClub.sigla}... En el Campus Andrés Bello manda ${userClub.sigla} 🔥`
+      : `Que siga hablando la cancha en el Campus Andrés Bello... ${userClub.sigla} siempre da pelea 🔥`;
+    fanDelta = rivalClub ? 4 : 2;
+    moraleDelta = rivalClub ? 3 : 0;
     repDelta = 1;
-    effectLabel = '+2 Hinchada · +1 Reputación';
+    rivalHeatDelta = rivalClub ? 15 : 0;
+    effectLabel = rivalClub
+      ? '+4 Hinchada · +3 Moral · +1 Reputación · ¡Rivalidad encendida!'
+      : '+2 Hinchada · +1 Reputación';
+    if (rivalClub && rivalDt) {
+      rivalCounterComment = {
+        handle: rivalDt.handle,
+        text: `Guardado este comentario, ${state.manager.name}. Nos vemos en la cancha con ${rivalClub.sigla} 👀🔥`,
+        likes: 21,
+      };
+    }
   }
-
-  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
-  void meta;
 
   const nextFeed: DtNewsPost[] = state.newsFeed.map((p) => {
     if (p.id !== postId) return p;
+    const added = rivalCounterComment
+      ? [
+          { handle: dtHandle, text: commentText, likes: 14 },
+          rivalCounterComment,
+        ]
+      : [{ handle: dtHandle, text: commentText, likes: 12 }];
     return {
       ...p,
       dtReplied: true,
-      commentsCount: p.commentsCount + 1,
-      comments: [
-        ...(p.comments ?? []),
-        {
-          handle: dtHandle,
-          text: commentText,
-          likes: 12,
-        },
-      ],
+      commentsCount: p.commentsCount + added.length,
+      comments: [...(p.comments ?? []), ...added],
     };
   });
+
+  const prevHeatMap = state.interactionsMeta?.rivalHeatByClubId ?? {};
+  const nextHeatMap =
+    rivalClub && rivalHeatDelta !== 0
+      ? {
+          ...prevHeatMap,
+          [rivalClub.id]: Math.max(
+            0,
+            Math.min(100, (prevHeatMap[rivalClub.id] ?? 0) + rivalHeatDelta)
+          ),
+        }
+      : prevHeatMap;
 
   return {
     effectLabel,
@@ -1490,6 +1621,1072 @@ export function replyToNewsPostAsDt(
                 : p
             )
           : state.players,
+      interactionsMeta:
+        rivalClub && rivalHeatDelta !== 0
+          ? {
+              ...(state.interactionsMeta ?? {}),
+              rivalHeatByClubId: nextHeatMap,
+            }
+          : state.interactionsMeta,
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 5. WEEKLY SQUAD TRAINING LOAD (REGENERATIVA / EQUILIBRADA / ALTA)
+// ---------------------------------------------------------------------------
+
+export const WEEKLY_LOAD_META: Record<
+  DtWeeklyTrainingLoad,
+  {
+    id: DtWeeklyTrainingLoad;
+    label: string;
+    shortLabel: string;
+    desc: string;
+    tags: string[];
+    dailyFitnessRecovery: number;
+    overloadRiskMultiplier: number;
+  }
+> = {
+  REGENERATIVA: {
+    id: 'REGENERATIVA',
+    label: 'Carga Regenerativa',
+    shortLabel: 'Regenerativa',
+    desc: 'Prioriza recuperación física y estudio en semanas de certámenes o fechas seguidas.',
+    tags: ['+6 Energía/día', '-50% riesgo sobrecarga', 'Ritmo suave'],
+    dailyFitnessRecovery: 6,
+    overloadRiskMultiplier: 0.5,
+  },
+  EQUILIBRADA: {
+    id: 'EQUILIBRADA',
+    label: 'Carga Equilibrada',
+    shortLabel: 'Equilibrada',
+    desc: 'Balance estándar UFRO entre intensidad táctica, físico y recuperación.',
+    tags: ['+4 Energía/día', 'Riesgo normal', 'Progreso estándar'],
+    dailyFitnessRecovery: 4,
+    overloadRiskMultiplier: 1.0,
+  },
+  ALTA: {
+    id: 'ALTA',
+    label: 'Alta Intensidad',
+    shortLabel: 'Alta',
+    desc: 'Acelera entrenamientos especiales y potencia atributos físicos a cambio de mayor desgaste.',
+    tags: ['+Bonus atributos', '+2 Energía/día', '+Riesgo si físico <68%'],
+    dailyFitnessRecovery: 2,
+    overloadRiskMultiplier: 1.45,
+  },
+};
+
+export function setWeeklyTrainingLoad(
+  state: DtCareerState,
+  load: DtWeeklyTrainingLoad
+): DtCareerState {
+  return {
+    ...state,
+    weeklyTrainingLoad: load,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 6. PLAYER PROMISES WITH REAL TRACKING & CONSEQUENCES
+// ---------------------------------------------------------------------------
+
+export const PROMISE_TYPE_META: Record<
+  DtPromiseType,
+  {
+    id: DtPromiseType;
+    label: string;
+    shortLabel: string;
+    desc: string;
+    daysWindow: number;
+    targetStarts: number;
+    targetAppearances: number;
+  }
+> = {
+  NEXT_MATCH_START: {
+    id: 'NEXT_MATCH_START',
+    label: 'Titular en el próximo partido',
+    shortLabel: 'Titular próximo partido',
+    desc: 'Comprometes darle la titularidad en la siguiente fecha (plazo 14 días).',
+    daysWindow: 14,
+    targetStarts: 1,
+    targetAppearances: 1,
+  },
+  STARTER_STREAK: {
+    id: 'STARTER_STREAK',
+    label: '2 titularidades este mes',
+    shortLabel: '2 titularidades (30d)',
+    desc: 'Prometes incluirlo desde el arranque en al menos 2 partidos dentro de 30 días.',
+    daysWindow: 30,
+    targetStarts: 2,
+    targetAppearances: 2,
+  },
+  KEY_MINUTES: {
+    id: 'KEY_MINUTES',
+    label: 'Sumar minutos en 3 partidos',
+    shortLabel: 'Minutos en 3 partidos',
+    desc: 'Prometes darle rodaje real (titular o ingreso) en 3 partidos en los próximos 35 días.',
+    daysWindow: 35,
+    targetStarts: 0,
+    targetAppearances: 3,
+  },
+};
+
+export function getActivePromiseForPlayer(
+  state: DtCareerState,
+  playerId: string
+): DtPlayerPromise | undefined {
+  return (state.promises ?? []).find(
+    (pr) => pr.playerId === playerId && pr.status === 'ACTIVE'
+  );
+}
+
+export function createPlayerPromise(
+  state: DtCareerState,
+  playerId: string,
+  type: DtPromiseType
+): {
+  state: DtCareerState;
+  promise?: DtPlayerPromise;
+  playerReply?: string;
+  error?: string;
+} {
+  const player = state.players.find(
+    (p) => p.id === playerId && p.teamId === state.userClubId
+  );
+  if (!player) return { state, error: 'Jugador no encontrado en tu plantel.' };
+  if (player.injuredDaysRemaining > 7) {
+    return {
+      state,
+      error: `${player.name} está lesionado por ${player.injuredDaysRemaining} días; espera a que esté cerca de volver para prometerle minutos.`,
+    };
+  }
+  const existing = getActivePromiseForPlayer(state, playerId);
+  if (existing) {
+    return {
+      state,
+      error: `Ya tienes una promesa activa con ${player.name}: "${existing.label}".`,
+    };
+  }
+
+  const meta = PROMISE_TYPE_META[type];
+  const promise: DtPlayerPromise = {
+    id: `prom-${player.id}-${state.currentDateISO}-${type}`,
+    playerId: player.id,
+    playerName: player.name,
+    type,
+    label: meta.label,
+    createdAtISO: state.currentDateISO,
+    deadlineISO: addDaysISO(state.currentDateISO, meta.daysWindow),
+    targetStarts: meta.targetStarts,
+    deliveredStarts: 0,
+    targetAppearances: meta.targetAppearances,
+    deliveredAppearances: 0,
+    status: 'ACTIVE',
+  };
+
+  const playerReply =
+    type === 'NEXT_MATCH_START'
+      ? `¡De lujo, profe! Me preparo al 100% para salir de titular el próximo partido y responder a tu confianza.`
+      : type === 'STARTER_STREAK'
+        ? `Me deja tranquilo escucharlo directo de usted, profe. Voy a demostrar en cancha por qué merezco esas titularidades.`
+        : `Perfecto, profe. Aprovecharé cada minuto que me toque entrar para aportar al equipo.`;
+
+  return {
+    promise,
+    playerReply,
+    state: {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === player.id
+          ? {
+              ...p,
+              morale: Math.min(99, p.morale + 7),
+              wantToLeave: false,
+            }
+          : p
+      ),
+      promises: [promise, ...(state.promises ?? [])].slice(0, 30),
+    },
+  };
+}
+
+export function evaluatePromisesAfterMatch(
+  state: DtCareerState,
+  match: DtMatch,
+  starterIdsPlayed: string[],
+  appearedIds: string[]
+): DtCareerState {
+  if (!match.isUserMatch || match.competition === 'DESPEDIDA') return state;
+  const activePromises = (state.promises ?? []).filter((p) => p.status === 'ACTIVE');
+  if (activePromises.length === 0) return state;
+
+  const starterSet = new Set(starterIdsPlayed);
+  const appearedSet = new Set(appearedIds);
+  let nextPlayers = [...state.players];
+  let nextThreads = [...state.threads];
+  let nextManager = { ...state.manager };
+  let changed = false;
+
+  const nextPromises = (state.promises ?? []).map((pr) => {
+    if (pr.status !== 'ACTIVE') return pr;
+    const player = nextPlayers.find(
+      (p) => p.id === pr.playerId && p.teamId === state.userClubId
+    );
+    if (!player) {
+      changed = true;
+      return { ...pr, status: 'KEPT' as const, resolvedAtISO: state.currentDateISO };
+    }
+
+    const didStart = starterSet.has(pr.playerId);
+    const didAppear = didStart || appearedSet.has(pr.playerId);
+    if (!didStart && !didAppear) return pr;
+
+    changed = true;
+    const deliveredStarts = pr.deliveredStarts + (didStart ? 1 : 0);
+    const deliveredAppearances = pr.deliveredAppearances + (didAppear ? 1 : 0);
+
+    const fulfilled =
+      deliveredStarts >= pr.targetStarts &&
+      deliveredAppearances >= pr.targetAppearances;
+
+    if (!fulfilled) {
+      return { ...pr, deliveredStarts, deliveredAppearances };
+    }
+
+    // Promise KEPT! Reward morale, reputation, and optional OVR spark
+    const ovrBoost = player.ovr < player.potential ? 1 : 0;
+    nextPlayers = nextPlayers.map((p) =>
+      p.id === player.id
+        ? {
+            ...p,
+            morale: Math.min(99, p.morale + 14),
+            wantToLeave: false,
+            ovr: Math.min(p.potential, p.ovr + ovrBoost),
+          }
+        : p
+    );
+    nextManager = {
+      ...nextManager,
+      reputation: Math.min(100, nextManager.reputation + 2),
+    };
+    const keptThread: DtChatThread = {
+      id: `thr-prom-kept-${pr.id}`,
+      senderRole: 'JUGADOR',
+      senderName: `${player.name} (${player.position})`,
+      subject: `¡Promesa cumplida! (${pr.label})`,
+      relatedPlayerId: player.id,
+      unread: true,
+      resolved: true,
+      messages: [
+        {
+          id: `m-pk-${pr.id}`,
+          sender: 'THEM',
+          dateISO: state.currentDateISO,
+          text: `Profe, quería agradecerle por cumplir su palabra (${pr.label}). Me siento con toda la confianza del mundo en el plantel${ovrBoost ? ' y siento que subí mi nivel (+1 OVR)' : ''}.`,
+        },
+      ],
+    };
+    nextThreads = [keptThread, ...nextThreads].slice(0, 45);
+
+    return {
+      ...pr,
+      deliveredStarts,
+      deliveredAppearances,
+      status: 'KEPT' as const,
+      resolvedAtISO: state.currentDateISO,
+    };
+  });
+
+  if (!changed) return state;
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const nextClubs = state.clubs.map((c) =>
+    c.id === state.userClubId
+      ? { ...c, strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount) }
+      : c
+  );
+
+  return {
+    ...state,
+    players: nextPlayers,
+    clubs: nextClubs,
+    threads: nextThreads,
+    manager: nextManager,
+    promises: nextPromises,
+  };
+}
+
+export function evaluateExpiredPromisesOnDay(state: DtCareerState): DtCareerState {
+  const promises = state.promises ?? [];
+  const hasDue = promises.some(
+    (pr) => pr.status === 'ACTIVE' && state.currentDateISO > pr.deadlineISO
+  );
+  if (!hasDue) return state;
+
+  let nextPlayers = [...state.players];
+  let nextThreads = [...state.threads];
+  let nextManager = { ...state.manager };
+  let anyBroken = false;
+
+  const nextPromises = promises.map((pr) => {
+    if (pr.status !== 'ACTIVE' || state.currentDateISO <= pr.deadlineISO) return pr;
+    const player = nextPlayers.find(
+      (p) => p.id === pr.playerId && p.teamId === state.userClubId
+    );
+    if (!player) {
+      return { ...pr, status: 'KEPT' as const, resolvedAtISO: state.currentDateISO };
+    }
+    // Fair rule: if the player is currently injured, extend deadline 10 days instead of breaking
+    if (player.injuredDaysRemaining > 0) {
+      return {
+        ...pr,
+        deadlineISO: addDaysISO(state.currentDateISO, 10),
+      };
+    }
+
+    anyBroken = true;
+    nextPlayers = nextPlayers.map((p) =>
+      p.id === player.id
+        ? {
+            ...p,
+            morale: Math.max(15, p.morale - 18),
+            wantToLeave: true,
+            transferListed: true,
+          }
+        : p
+    );
+    nextManager = {
+      ...nextManager,
+      reputation: Math.max(10, nextManager.reputation - 3),
+    };
+    const brokenThread: DtChatThread = {
+      id: `thr-prom-broken-${pr.id}`,
+      senderRole: 'JUGADOR',
+      senderName: `${player.name} (${player.position})`,
+      subject: `Promesa incumplida: ${pr.label}`,
+      relatedPlayerId: player.id,
+      unread: true,
+      resolved: false,
+      messages: [
+        {
+          id: `m-pb-${pr.id}`,
+          sender: 'THEM',
+          dateISO: state.currentDateISO,
+          text: `Profe, pasó el plazo y no cumplió con lo que acordamos (${pr.label}). Me siento pasado a llevar en el camarín y quiero que escuchen ofertas por mí.`,
+        },
+      ],
+      replyOptions: [
+        {
+          id: `pb-apologize-${pr.id}`,
+          label: 'Pedir disculpas y recuperar la relación',
+          tone: 'friendly',
+          previewText:
+            'Tienes razón en molestarte, se me complicó la rotación. Te pido disculpas y vamos a corregir esto juntos.',
+          effectHint: '+10 Moral jugador · Baja tensión',
+          effects: {
+            playerMoraleDelta: 10,
+            squadMoraleDelta: 1,
+            responseText:
+              'Aprecio que al menos dé la cara, profe. Ojalá esta vez las palabras se vean en la formación.',
+          },
+        },
+        {
+          id: `pb-firm-${pr.id}`,
+          label: 'Defender las decisiones tácticas del club',
+          tone: 'firm',
+          previewText:
+            'El equipo siempre está por sobre los nombres propios. El puesto se gana semana a semana en la cancha.',
+          effectHint: '+2 Directiva · -5 Moral jugador',
+          effects: {
+            boardDelta: 2,
+            playerMoraleDelta: -5,
+            responseText:
+              'Entiendo su postura, profe, pero mantengo mi decisión de escuchar ofertas en el mercado.',
+          },
+        },
+      ],
+    };
+    nextThreads = [brokenThread, ...nextThreads].slice(0, 45);
+
+    return {
+      ...pr,
+      status: 'BROKEN' as const,
+      resolvedAtISO: state.currentDateISO,
+    };
+  });
+
+  if (anyBroken) {
+    // Minor locker-room ripple when a promise is broken
+    nextPlayers = nextPlayers.map((p) =>
+      p.teamId === state.userClubId
+        ? { ...p, morale: Math.max(15, p.morale - 3) }
+        : p
+    );
+  }
+
+  return {
+    ...state,
+    players: nextPlayers,
+    threads: nextThreads,
+    manager: nextManager,
+    promises: nextPromises,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. RIVAL DT BANTER & RIVALRIES IN @notintercarreras
+// ---------------------------------------------------------------------------
+
+const RIVAL_DT_FIRST_NAMES = [
+  'Rodrigo',
+  'Camila',
+  'Matías',
+  'Fernanda',
+  'Sebastián',
+  'Valentina',
+  'Cristián',
+  'Javiera',
+  'Gonzalo',
+  'Catalina',
+  'Felipe',
+  'Antonia',
+];
+
+const RIVAL_DT_LAST_NAMES = [
+  'Alarcón',
+  'Fuentes',
+  'Sandoval',
+  'Riquelme',
+  'Jara',
+  'Carrasco',
+  'Muñoz',
+  'Paredes',
+  'Vera',
+  'Mellado',
+  'Sepúlveda',
+  'Navarrete',
+];
+
+export interface RivalDtProfile {
+  name: string;
+  shortName: string;
+  handle: string;
+  style: 'provocador' | 'estratega' | 'respetuoso';
+}
+
+export function getRivalDtProfile(club: DtClub): RivalDtProfile {
+  const seed = hashSeed(`dt-${club.id}-${club.nombre}`);
+  const first = RIVAL_DT_FIRST_NAMES[seed % RIVAL_DT_FIRST_NAMES.length];
+  const last = RIVAL_DT_LAST_NAMES[Math.floor(seed / 7) % RIVAL_DT_LAST_NAMES.length];
+  const styles: RivalDtProfile['style'][] = ['provocador', 'estratega', 'respetuoso'];
+  const style = styles[seed % styles.length];
+  return {
+    name: `DT ${first} ${last}`,
+    shortName: last,
+    handle: slugifyHandle(`dt.${club.sigla}`, 'dt.rival'),
+    style,
+  };
+}
+
+export function maybeGenerateRivalDtPreMatchPost(state: DtCareerState): DtCareerState {
+  if (state.seasonStage === 'FIN_TEMPORADA') return state;
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  const upcoming = state.matches.find((m) => {
+    if (!m.isUserMatch || m.played) return false;
+    const d = daysBetween(state.currentDateISO, m.dateISO);
+    return d >= 1 && d <= 3;
+  });
+  if (!upcoming) return state;
+
+  const alreadySent = state.interactionsMeta?.rivalBanterMatchIds ?? [];
+  if (alreadySent.includes(upcoming.id)) return state;
+
+  const rivalId =
+    upcoming.homeClubId === userClub.id ? upcoming.awayClubId : upcoming.homeClubId;
+  const rivalClub = state.clubs.find((c) => c.id === rivalId);
+  if (!rivalClub) return state;
+
+  const currentHeat = state.interactionsMeta?.rivalHeatByClubId?.[rivalClub.id] ?? 0;
+  const isBigMatch =
+    Boolean(upcoming.isClassic) ||
+    upcoming.competition === 'PLAYOFFS' ||
+    upcoming.competition === 'FINAL_FOUR' ||
+    upcoming.competition === 'COPA_FACULTAD' ||
+    upcoming.competition === 'INTERFACULTAD' ||
+    currentHeat >= 15 ||
+    hashSeed(`${upcoming.id}-${state.seasonYear}`) % 100 < 35;
+
+  if (!isBigMatch) return state;
+
+  const rivalDt = getRivalDtProfile(rivalClub);
+  let title = '';
+  let body = '';
+
+  if (upcoming.isClassic || currentHeat >= 20 || rivalDt.style === 'provocador') {
+    title = `¡Se calienta la previa! ${rivalDt.name} (${rivalClub.sigla}) desafía a ${state.manager.name}`;
+    body = `"Conocemos perfecto cómo juega ${userClub.nombre} y ya les encontramos los espacios. En ${upcoming.roundLabel} vamos a salir a pasarles por encima", advirtió ${rivalDt.name} en la antesala del choque.`;
+  } else if (rivalDt.style === 'estratega') {
+    title = `Duelo de pizarras: ${rivalDt.name} analiza a ${userClub.sigla} antes de ${upcoming.roundLabel}`;
+    body = `"Estudiamos el esquema de ${state.manager.name} toda la semana. Si cortamos su circuito de pases, ${rivalClub.nombre} se queda con los puntos en el Campus Andrés Bello", declaró el DT rival.`;
+  } else {
+    title = `${rivalDt.name} (${rivalClub.sigla}): "Enfrentar al ${userClub.sigla} de ${state.manager.name} exige perfección"`;
+    body = `"Sabemos que ${userClub.nombre} viene trabajando serio, pero ${rivalClub.nombre} tiene hambre de protagonismo en ${upcoming.roundLabel}. Será una linda prueba", señaló el técnico de ${rivalClub.sigla}.`;
+  }
+
+  const post: DtNewsPost = {
+    id: `news-rival-dt-pre-${upcoming.id}`,
+    type: 'NOTICIA',
+    handle: '@notintercarreras',
+    authorLabel: `Declaración Rival · ${rivalDt.name}`,
+    title,
+    body,
+    dateISO: state.currentDateISO,
+    likes: 164 + (upcoming.isClassic ? 80 : 0),
+    commentsCount: 28,
+    tag: 'RIVALIDAD DT',
+    rivalClubId: rivalClub.id,
+    rivalDtName: rivalDt.name,
+    visualMeta: {
+      clubSigla: rivalClub.sigla,
+      clubEscudo: rivalClub.escudo,
+      clubColor: rivalClub.primaryColor,
+      rivalSigla: userClub.sigla,
+      rivalEscudo: userClub.escudo,
+      statHighlight: `PREVIA ${rivalClub.sigla} vs ${userClub.sigla}`,
+    },
+    comments: [
+      {
+        handle: rivalDt.handle,
+        text: `Todo listo por acá con ${rivalClub.sigla}. A dejarlo todo en cancha 💪`,
+        likes: 24,
+      },
+      {
+        handle: slugifyHandle(userClub.fanClubName, userClub.sigla),
+        text: `Profe ${state.manager.name}, respóndale en la cancha (y acá en comentarios 👀) 🔥`,
+        likes: 33,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    newsFeed: [post, ...state.newsFeed].slice(0, 42),
+    interactionsMeta: {
+      ...(state.interactionsMeta ?? {}),
+      rivalBanterMatchIds: [...alreadySent, upcoming.id].slice(-40),
+    },
+  };
+}
+
+export function maybeGenerateRivalDtPostMatchPost(
+  state: DtCareerState,
+  match: DtMatch,
+  won: boolean,
+  draw: boolean
+): DtNewsPost | null {
+  if (!match.isUserMatch || match.competition === 'DESPEDIDA') return null;
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const rivalId =
+    match.homeClubId === state.userClubId ? match.awayClubId : match.homeClubId;
+  const rivalClub = state.clubs.find((c) => c.id === rivalId);
+  if (!userClub || !rivalClub) return null;
+
+  const heat = state.interactionsMeta?.rivalHeatByClubId?.[rivalClub.id] ?? 0;
+  const hadPreBanter =
+    (state.interactionsMeta?.rivalBanterMatchIds ?? []).includes(match.id) ||
+    (state.interactionsMeta?.preMatchPressMatchIds ?? []).includes(match.id);
+  if (heat < 15 && !hadPreBanter) return null;
+
+  const rivalDt = getRivalDtProfile(rivalClub);
+  const score = `${match.homeScore}-${match.awayScore}`;
+
+  const title = won
+    ? `${rivalDt.name} (${rivalClub.sigla}) tras caer ante ${userClub.sigla}: "${heat >= 20 ? 'Habrá revancha' : 'Nos superaron en los detalles'}"`
+    : draw
+      ? `${rivalDt.name} valora el empate ${score} frente a ${state.manager.name}: "Quedó todo abierto"`
+      : `¡Golpe en el duelo de DTs! ${rivalDt.name} festeja el triunfo de ${rivalClub.sigla} ante ${userClub.sigla}`;
+
+  const body = won
+    ? `Luego de la previa caliente, ${userClub.nombre} se impuso en la cancha (${score}). "${state.manager.name} nos ganó el duelo hoy, pero el campeonato es largo y en el próximo cruce vamos con todo", declaró ${rivalDt.name}.`
+    : draw
+      ? `Partido tenso y parejo (${score}) entre ${userClub.nombre} y ${rivalClub.nombre}. "${state.manager.name} planteó un juego bravo, pero demostramos que no le tememos a nadie", comentó ${rivalDt.name}.`
+      : `${rivalClub.nombre} se quedó con el duelo (${score}) y ${rivalDt.name} no se guardó nada: "En la semana hablaron bastante, pero en el Campus Andrés Bello mandó ${rivalClub.sigla}".`;
+
+  return {
+    id: `news-rival-dt-post-${match.id}`,
+    type: 'NOTICIA',
+    handle: '@notintercarreras',
+    authorLabel: `Post-Partido · ${rivalDt.name}`,
+    title,
+    body,
+    dateISO: state.currentDateISO,
+    likes: 194,
+    commentsCount: 37,
+    tag: 'RIVALIDAD DT',
+    rivalClubId: rivalClub.id,
+    rivalDtName: rivalDt.name,
+    visualMeta: {
+      clubSigla: won ? userClub.sigla : rivalClub.sigla,
+      clubEscudo: won ? userClub.escudo : rivalClub.escudo,
+      clubColor: won ? userClub.primaryColor : rivalClub.primaryColor,
+      rivalSigla: won ? rivalClub.sigla : userClub.sigla,
+      rivalEscudo: won ? rivalClub.escudo : userClub.escudo,
+      scoreLabel: score,
+      statHighlight: won ? `DUELO GANADO POR ${userClub.sigla}` : draw ? 'EMPATE TENSO' : `GOLPE DE ${rivalClub.sigla}`,
+    },
+    comments: [
+      {
+        handle: rivalDt.handle,
+        text: won
+          ? `Felicitaciones a ${userClub.sigla} por hoy. Nos vemos en la vuelta.`
+          : `Gran victoria del equipo. ¡Vamos ${rivalClub.sigla}! 🔥`,
+        likes: 27,
+      },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 8. TRANSFER DEADLINE DAY (DÍA DE CIERRE DE VENTANA)
+// ---------------------------------------------------------------------------
+
+export function triggerDeadlineDayEvent(state: DtCareerState): DtCareerState {
+  const triggered = state.interactionsMeta?.triggeredDeadlineYears ?? [];
+  if (triggered.includes(state.seasonYear)) return state;
+  if (state.seasonStage === 'FIN_TEMPORADA') return state;
+
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+  const otherClubs = state.clubs.filter((c) => c.id !== userClub.id);
+  if (otherClubs.length === 0) return state;
+
+  const deals: DtDeadlineDayDeal[] = [];
+  const usedOutgoingIds = new Set<string>();
+  const usedIncomingIds = new Set<string>();
+
+  // 1. FLASH BID: Urgent +20% premium offer for a marketable user player
+  if (userSquad.length > meta.startersCount + 1) {
+    const bidCandidate =
+      [...userSquad]
+        .filter((p) => p.injuredDaysRemaining === 0)
+        .sort((a, b) => {
+          const scoreA = (a.transferListed ? 35 : 0) + a.ovr;
+          const scoreB = (b.transferListed ? 35 : 0) + b.ovr;
+          return scoreB - scoreA;
+        })[0] ?? null;
+
+    const buyer = [...otherClubs]
+      .sort((a, b) => b.budget - a.budget)[0];
+
+    if (bidCandidate && buyer) {
+      usedOutgoingIds.add(bidCandidate.id);
+      const premiumFee = Math.max(
+        60_000,
+        Math.round((bidCandidate.marketValue * 1.22) / 5_000) * 5_000
+      );
+      deals.push({
+        id: `dd-bid-${state.seasonYear}-${bidCandidate.id}`,
+        kind: 'FLASH_BID',
+        title: `Oferta relámpago por ${bidCandidate.name}`,
+        subtitle: `${buyer.nombre} sube un +22% su oferta sobre la hora para llevárselo hoy antes del cierre.`,
+        otherClubId: buyer.id,
+        otherClubName: buyer.nombre,
+        otherClubSigla: buyer.sigla,
+        otherClubEscudo: buyer.escudo,
+        outgoingPlayerId: bidCandidate.id,
+        outgoingPlayerName: bidCandidate.name,
+        outgoingPlayerOvr: bidCandidate.ovr,
+        outgoingPlayerPos: bidCandidate.position,
+        cashDeltaClp: premiumFee,
+        resolved: false,
+      });
+    }
+  }
+
+  // 2. FLASH SWAP: Urgent player-for-player swap (+ cash balance)
+  const swapOutCandidate =
+    userSquad.find(
+      (p) => !usedOutgoingIds.has(p.id) && p.injuredDaysRemaining === 0 && p.ovr >= 62
+    ) ?? null;
+
+  if (swapOutCandidate) {
+    const swapPartner = otherClubs.find((c) => {
+      const cSquad = state.players.filter((p) => p.teamId === c.id);
+      return cSquad.some(
+        (p) =>
+          !usedIncomingIds.has(p.id) &&
+          p.ovr >= swapOutCandidate.ovr - 2 &&
+          p.ovr <= swapOutCandidate.ovr + 4
+      );
+    });
+    if (swapPartner) {
+      const swapIn = state.players
+        .filter(
+          (p) =>
+            p.teamId === swapPartner.id &&
+            !usedIncomingIds.has(p.id) &&
+            p.ovr >= swapOutCandidate.ovr - 2 &&
+            p.ovr <= swapOutCandidate.ovr + 4
+        )
+        .sort((a, b) => b.ovr - a.ovr)[0];
+
+      if (swapIn) {
+        usedOutgoingIds.add(swapOutCandidate.id);
+        usedIncomingIds.add(swapIn.id);
+        const cashDiff = Math.round(((swapOutCandidate.marketValue - swapIn.marketValue) * 0.6) / 5_000) * 5_000;
+        // Never force negative cash larger than user budget
+        const safeCashDelta =
+          cashDiff < 0 && Math.abs(cashDiff) > userClub.budget ? 0 : cashDiff;
+        deals.push({
+          id: `dd-swap-${state.seasonYear}-${swapOutCandidate.id}-${swapIn.id}`,
+          kind: 'FLASH_SWAP',
+          title: `Trueque de último minuto con ${swapPartner.sigla}`,
+          subtitle: `Intercambio directo: ${swapIn.name} (${swapIn.position}, OVR ${swapIn.ovr}) llega por ${swapOutCandidate.name} (${swapOutCandidate.position}, OVR ${swapOutCandidate.ovr}).`,
+          otherClubId: swapPartner.id,
+          otherClubName: swapPartner.nombre,
+          otherClubSigla: swapPartner.sigla,
+          otherClubEscudo: swapPartner.escudo,
+          outgoingPlayerId: swapOutCandidate.id,
+          outgoingPlayerName: swapOutCandidate.name,
+          outgoingPlayerOvr: swapOutCandidate.ovr,
+          outgoingPlayerPos: swapOutCandidate.position,
+          incomingPlayerId: swapIn.id,
+          incomingPlayerName: swapIn.name,
+          incomingPlayerOvr: swapIn.ovr,
+          incomingPlayerPos: swapIn.position,
+          cashDeltaClp: safeCashDelta,
+          resolved: false,
+        });
+      }
+    }
+  }
+
+  // 3. BARGAIN SIGNING: Discounted (-25%) immediate signing if user has room & budget
+  if (userSquad.length < meta.maxSquadSize) {
+    const curExternals = userSquad.filter((p) => p.isExternal).length;
+    const curUfro = userSquad.filter((p) => p.isSeleccionadoUfro).length;
+    const bargainTarget = state.players
+      .filter((p) => {
+        if (p.teamId === userClub.id || usedIncomingIds.has(p.id)) return false;
+        const wouldBeExternal = p.career !== userClub.carrera;
+        if (wouldBeExternal && curExternals >= meta.maxExternals) return false;
+        if (p.isSeleccionadoUfro && curUfro >= meta.maxUfroSelected) return false;
+        const discounted = Math.max(
+          35_000,
+          Math.round((p.marketValue * 0.75) / 5_000) * 5_000
+        );
+        return discounted <= userClub.budget && p.ovr >= Math.max(64, userClub.strengthOvr - 4);
+      })
+      .sort((a, b) => b.ovr - a.ovr)[0];
+
+    if (bargainTarget) {
+      const originClub = state.clubs.find((c) => c.id === bargainTarget.teamId);
+      const bargainFee =
+        bargainTarget.teamId === 'FREE_AGENT'
+          ? 20_000
+          : Math.max(35_000, Math.round((bargainTarget.marketValue * 0.75) / 5_000) * 5_000);
+      deals.push({
+        id: `dd-bargain-${state.seasonYear}-${bargainTarget.id}`,
+        kind: 'BARGAIN_SIGNING',
+        title: `Ganga de cierre: ${bargainTarget.name} (-25%)`,
+        subtitle: originClub
+          ? `${originClub.nombre} libera a ${bargainTarget.name} (${bargainTarget.position}, OVR ${bargainTarget.ovr}) con descuento exprés solo por hoy.`
+          : `Agente libre destacado (${bargainTarget.position}, OVR ${bargainTarget.ovr}) listo para firmar hoy mismo por prima mínima.`,
+        otherClubId: originClub?.id ?? 'FREE_AGENT',
+        otherClubName: originClub?.nombre ?? 'Agente Libre UFRO',
+        otherClubSigla: originClub?.sigla ?? 'LIBRE',
+        otherClubEscudo: originClub?.escudo,
+        incomingPlayerId: bargainTarget.id,
+        incomingPlayerName: bargainTarget.name,
+        incomingPlayerOvr: bargainTarget.ovr,
+        incomingPlayerPos: bargainTarget.position,
+        cashDeltaClp: -bargainFee,
+        resolved: false,
+      });
+    }
+  }
+
+  if (deals.length === 0) return state;
+
+  const deadlineDay: DtDeadlineDayState = {
+    seasonYear: state.seasonYear,
+    dateISO: state.currentDateISO,
+    deals,
+    dismissed: false,
+  };
+
+  const ddNews: DtNewsPost = {
+    id: `news-deadline-day-${state.seasonYear}`,
+    type: 'INSTAGRAM',
+    handle: '@notintercarreras',
+    authorLabel: 'ESPECIAL CIERRE DE MERCADO · EN VIVO',
+    title: `¡DEADLINE DAY UFRO ${state.seasonYear}! Últimas horas antes del cierre`,
+    body: `Explotan los teléfonos en el Campus Andrés Bello: ${userClub.nombre} tiene ${deals.length} operación(es) relámpago sobre la mesa antes de que la ventana cierre a medianoche.`,
+    dateISO: state.currentDateISO,
+    likes: 286,
+    commentsCount: 52,
+    tag: 'CIERRE MERCADO',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: '#f59e0b',
+      statHighlight: `DEADLINE DAY · ${deals.length} OFERTAS EN VIVO`,
+    },
+    comments: [
+      {
+        handle: slugifyHandle(userClub.fanClubName, userClub.sigla),
+        text: `¡ATENTO PROFE! Revise las ofertas de cierre antes de avanzar el día 🚨💸`,
+        likes: 41,
+      },
+    ],
+  };
+
+  const ddThread: DtChatThread = {
+    id: `thr-deadline-day-${state.seasonYear}`,
+    senderRole: 'COORDINACION',
+    senderName: 'Mesa de Traspasos UFRO · En Vivo',
+    subject: `¡Día de Cierre de Mercado! ${deals.length} ofertas urgentes`,
+    unread: true,
+    resolved: true,
+    messages: [
+      {
+        id: `m-dd-${state.seasonYear}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `Profe, hoy cierra definitivamente la ventana de traspasos ${state.seasonYear}. Tienes ${deals.length} propuestas relámpago activas en el panel de Cierre de Mercado en Central. Todo acuerdo aceptado hoy se ejecuta al instante.`,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    deadlineDay,
+    newsFeed: [ddNews, ...state.newsFeed].slice(0, 42),
+    threads: [ddThread, ...state.threads].slice(0, 45),
+    interactionsMeta: {
+      ...(state.interactionsMeta ?? {}),
+      triggeredDeadlineYears: [...triggered, state.seasonYear],
+    },
+  };
+}
+
+export function resolveDeadlineDayDeal(
+  state: DtCareerState,
+  dealId: string,
+  accept: boolean
+): { state: DtCareerState; message?: string; error?: string } {
+  const dd = state.deadlineDay;
+  if (!dd) return { state, error: 'No hay un evento de Cierre de Mercado activo.' };
+  const deal = dd.deals.find((d) => d.id === dealId);
+  if (!deal || deal.resolved) return { state, error: 'Esta operación ya fue resuelta.' };
+
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return { state, error: 'Club no encontrado.' };
+
+  if (!accept) {
+    return {
+      message: `Propuesta rechazada: ${deal.title}.`,
+      state: {
+        ...state,
+        deadlineDay: {
+          ...dd,
+          deals: dd.deals.map((d) =>
+            d.id === dealId ? { ...d, resolved: true, outcome: 'REJECTED' } : d
+          ),
+        },
+      },
+    };
+  }
+
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  if (deal.cashDeltaClp < 0 && userClub.budget < Math.abs(deal.cashDeltaClp)) {
+    return {
+      state,
+      error: `Presupuesto insuficiente (necesitas ${formatClp(Math.abs(deal.cashDeltaClp))}).`,
+    };
+  }
+
+  let nextPlayers = [...state.players];
+  let nextClubs = [...state.clubs];
+  const pickFreeDorsal = (clubId: string, preferred: number) => {
+    const used = new Set(nextPlayers.filter((p) => p.teamId === clubId).map((p) => p.dorsal));
+    let d = preferred;
+    while (used.has(d)) d = (d % 99) + 1;
+    return d;
+  };
+
+  const otherClub = nextClubs.find((c) => c.id === deal.otherClubId);
+  let headlineTitle = '';
+  let headlineBody = '';
+
+  if (deal.kind === 'FLASH_BID' && deal.outgoingPlayerId && otherClub) {
+    const outP = nextPlayers.find(
+      (p) => p.id === deal.outgoingPlayerId && p.teamId === userClub.id
+    );
+    if (!outP) return { state, error: 'El jugador ya no pertenece a tu plantel.' };
+    const nextDorsal = pickFreeDorsal(otherClub.id, outP.dorsal);
+    nextPlayers = nextPlayers.map((p) =>
+      p.id === outP.id
+        ? {
+            ...p,
+            teamId: otherClub.id,
+            dorsal: nextDorsal,
+            isExternal: p.career !== otherClub.carrera,
+            transferListed: false,
+            wantToLeave: false,
+            morale: 84,
+          }
+        : p
+    );
+    headlineTitle = `¡BOMBAZO DE CIERRE! ${outP.name} vendido a ${otherClub.sigla} por ${formatClp(deal.cashDeltaClp)}`;
+    headlineBody = `En los últimos minutos del Deadline Day, ${userClub.nombre} aceptó la oferta relámpago de ${otherClub.nombre} por ${outP.name} (${outP.position}, OVR ${outP.ovr}).`;
+  } else if (
+    deal.kind === 'FLASH_SWAP' &&
+    deal.outgoingPlayerId &&
+    deal.incomingPlayerId &&
+    otherClub
+  ) {
+    const outP = nextPlayers.find(
+      (p) => p.id === deal.outgoingPlayerId && p.teamId === userClub.id
+    );
+    const inP = nextPlayers.find(
+      (p) => p.id === deal.incomingPlayerId && p.teamId === otherClub.id
+    );
+    if (!outP || !inP) {
+      return { state, error: 'Uno de los jugadores del trueque ya no está disponible.' };
+    }
+    const outDorsal = pickFreeDorsal(otherClub.id, outP.dorsal);
+    const inDorsal = pickFreeDorsal(userClub.id, inP.dorsal);
+    nextPlayers = nextPlayers.map((p) => {
+      if (p.id === outP.id) {
+        return {
+          ...p,
+          teamId: otherClub.id,
+          dorsal: outDorsal,
+          isExternal: p.career !== otherClub.carrera,
+          transferListed: false,
+          wantToLeave: false,
+          morale: 80,
+        };
+      }
+      if (p.id === inP.id) {
+        return {
+          ...p,
+          teamId: userClub.id,
+          dorsal: inDorsal,
+          isExternal: p.career !== userClub.carrera,
+          transferListed: false,
+          wantToLeave: false,
+          morale: 86,
+        };
+      }
+      return p;
+    });
+    headlineTitle = `¡TRUEQUE SOBRE LA HORA! ${inP.name} llega a ${userClub.sigla} por ${outP.name}`;
+    headlineBody = `Operación relámpago cerrada entre ${userClub.nombre} y ${otherClub.nombre} antes del cierre del mercado.`;
+  } else if (deal.kind === 'BARGAIN_SIGNING' && deal.incomingPlayerId) {
+    const inP = nextPlayers.find(
+      (p) => p.id === deal.incomingPlayerId && p.teamId !== userClub.id
+    );
+    if (!inP) return { state, error: 'El refuerzo ya fue fichado por otro club.' };
+    const currentUserSquad = nextPlayers.filter((p) => p.teamId === userClub.id);
+    if (currentUserSquad.length >= meta.maxSquadSize) {
+      return { state, error: `Tu plantel ya alcanzó el cupo máximo (${meta.maxSquadSize}).` };
+    }
+    const inDorsal = pickFreeDorsal(userClub.id, inP.dorsal);
+    nextPlayers = nextPlayers.map((p) =>
+      p.id === inP.id
+        ? {
+            ...p,
+            teamId: userClub.id,
+            dorsal: inDorsal,
+            isExternal: p.career !== userClub.carrera,
+            transferListed: false,
+            wantToLeave: false,
+            morale: 88,
+            contractYearsLeft: 2,
+          }
+        : p
+    );
+    headlineTitle = `¡REFUERZO DE ÚLTIMO MINUTO! ${inP.name} ficha por ${userClub.sigla}`;
+    headlineBody = `${userClub.nombre} aprovechó la ganga de cierre de mercado y aseguró a ${inP.name} (${inP.position}, OVR ${inP.ovr}) por ${formatClp(Math.abs(deal.cashDeltaClp))}.`;
+  }
+
+  // Update budgets, strengths, and reconcile lineups for involved clubs
+  nextClubs = nextClubs.map((c) => {
+    if (c.id === userClub.id) {
+      const sq = nextPlayers.filter((p) => p.teamId === c.id);
+      return {
+        ...c,
+        budget: Math.max(0, c.budget + deal.cashDeltaClp),
+        strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
+        tactics: reconcileClubLineup(c.tactics, sq, state.disciplineGroup),
+      };
+    }
+    if (otherClub && c.id === otherClub.id) {
+      const sq = nextPlayers.filter((p) => p.teamId === c.id);
+      return {
+        ...c,
+        budget: Math.max(0, c.budget - deal.cashDeltaClp),
+        strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
+        tactics: reconcileClubLineup(c.tactics, sq, state.disciplineGroup),
+      };
+    }
+    return c;
+  });
+
+  const confirmPost: DtNewsPost = {
+    id: `news-dd-done-${deal.id}`,
+    type: 'INSTAGRAM',
+    handle: '@notintercarreras',
+    authorLabel: 'CIERRE DE MERCADO · OFICIAL',
+    title: headlineTitle || `Operación cerrada: ${deal.title}`,
+    body: headlineBody || deal.subtitle,
+    dateISO: state.currentDateISO,
+    likes: 235,
+    commentsCount: 41,
+    tag: 'CIERRE MERCADO',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      rivalSigla: otherClub?.sigla,
+      rivalEscudo: otherClub?.escudo,
+      statHighlight: 'CERRADO EN DEADLINE DAY',
+    },
+  };
+
+  return {
+    message: headlineTitle || 'Operación concretada antes del cierre.',
+    state: {
+      ...state,
+      players: nextPlayers,
+      clubs: nextClubs,
+      newsFeed: [confirmPost, ...state.newsFeed].slice(0, 42),
+      deadlineDay: {
+        ...dd,
+        deals: dd.deals.map((d) =>
+          d.id === dealId ? { ...d, resolved: true, outcome: 'ACCEPTED' } : d
+        ),
+      },
+    },
+  };
+}
+
+export function dismissDeadlineDay(state: DtCareerState): DtCareerState {
+  if (!state.deadlineDay) return state;
+  return {
+    ...state,
+    deadlineDay: {
+      ...state.deadlineDay,
+      dismissed: true,
+    },
+  };
+}
+

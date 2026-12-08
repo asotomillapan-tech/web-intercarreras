@@ -25,7 +25,9 @@ import {
   PLAYER_INSTRUCTIONS_BY_SPORT,
   resolvePlayerInstruction,
 } from './tacticsCatalog';
+import type { DtCareerState } from './types';
 import {
+  advanceOneDay,
   advanceToNextEvent,
   applyMatchResultToState,
   computeLiguillaStandings,
@@ -48,6 +50,7 @@ import {
 } from './narrativeEngine';
 import {
   applyHalftimeTalk,
+  applyIndividualHalftimeTalk,
   applyLiveFormationChange,
   applyLiveInstructionChange,
   applyLivePositionSwap,
@@ -57,6 +60,7 @@ import {
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
   HALFTIME_TALK_META,
+  INDIVIDUAL_HALFTIME_TALK_META,
   isKnockoutMatch,
   isShootoutMathematicallyOver,
   quickSimMatch,
@@ -97,14 +101,22 @@ import {
   applyPreMatchPress,
   applyRecoverySession,
   applyTeamMeeting,
+  createPlayerPromise,
+  dismissDeadlineDay,
+  evaluateExpiredPromisesOnDay,
+  getActivePromiseForPlayer,
   getPlayerTalkCooldownRemaining,
   getRecoverySessionCooldownRemaining,
   getTeamMeetingCooldownRemaining,
   hasCompletedPreMatchPress,
   maybeGenerateDynamicCampusEvent,
+  maybeGenerateRivalDtPreMatchPost,
   RECOVERY_SESSION_COST_CLP,
   replyToNewsPostAsDt,
+  resolveDeadlineDayDeal,
+  setWeeklyTrainingLoad,
   toggleNewsPostLike,
+  triggerDeadlineDayEvent,
 } from './interactionsEngine';
 
 function makeMockTeams(): Team[] {
@@ -2720,6 +2732,195 @@ describe('DT Career Domain Engine', () => {
       Math.min(100, fansBefore + 3)
     );
     assert.ok(replyToNewsPostAsDt(state, firstPost.id, 'banter').error, 'Second DT reply to same post must be blocked');
+  });
+
+  it('supports v8 interactions: tracked promises, rival DT banter, individual halftime talks, weekly training load, and Deadline Day', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let state = createNewCareerState({
+      managerName: 'DT Estratega',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const userClub = state.clubs.find((c) => c.id === state.userClubId)!;
+    const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+    const starter0 = userSquad.find((p) => userClub.tactics.starterIds.includes(p.id))!;
+    const bench0 = userSquad.find((p) => !userClub.tactics.starterIds.includes(p.id))!;
+    assert.ok(starter0 && bench0);
+
+    // 1. Player Promises: create, keep via match, and break via deadline
+    const keptPromiseRes = createPlayerPromise(state, starter0.id, 'NEXT_MATCH_START');
+    assert.equal(keptPromiseRes.error, undefined);
+    assert.ok(keptPromiseRes.promise);
+    state = keptPromiseRes.state;
+    assert.ok(getActivePromiseForPlayer(state, starter0.id));
+
+    const brokenPromiseRes = createPlayerPromise(state, bench0.id, 'STARTER_STREAK');
+    assert.equal(brokenPromiseRes.error, undefined);
+    state = brokenPromiseRes.state;
+
+    // 2. Rival DT banter in pre-match press + social feed counter-reply
+    const nextMatch = state.matches.find((m) => m.isUserMatch && !m.played)!;
+    const rivalId =
+      nextMatch.homeClubId === userClub.id ? nextMatch.awayClubId : nextMatch.homeClubId;
+    const pressRes = applyPreMatchPress(state, nextMatch.id, 'heat');
+    assert.equal(pressRes.error, undefined);
+    state = pressRes.state;
+    const rivalPost = state.newsFeed.find(
+      (n) => n.tag === 'RIVALIDAD DT' && n.rivalClubId === rivalId
+    );
+    assert.ok(rivalPost, 'Heating up pre-match press must trigger an immediate rival DT reply post');
+    assert.ok((state.interactionsMeta?.rivalHeatByClubId?.[rivalId] ?? 0) >= 20);
+
+    const banterReply = replyToNewsPostAsDt(state, rivalPost!.id, 'banter');
+    assert.equal(banterReply.error, undefined);
+    state = banterReply.state;
+    assert.ok(
+      (state.interactionsMeta?.rivalHeatByClubId?.[rivalId] ?? 0) >= 35,
+      'Banter reply to rival DT post must escalate rivalry heat'
+    );
+
+    // 3. Individual Halftime Player Talks (max 2 per break, real effects + post-match morale)
+    const homeClub = state.clubs.find((c) => c.id === nextMatch.homeClubId)!;
+    const awayClub = state.clubs.find((c) => c.id === nextMatch.awayClubId)!;
+    const userSide: 'home' | 'away' = nextMatch.homeClubId === userClub.id ? 'home' : 'away';
+    const userStarters = userSquad.filter((p) => userClub.tactics.starterIds.includes(p.id)).slice(0, 7);
+    const rivalSquad = state.players.filter((p) => p.teamId === rivalId).slice(0, 7);
+    let sim = createLiveMatchSim({
+      match: nextMatch,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters: userSide === 'home' ? userStarters : rivalSquad,
+      awayStarters: userSide === 'away' ? userStarters : rivalSquad,
+      periodDurationSeconds: 20,
+      allowDraw: true,
+    });
+    sim = { ...sim, status: 'PERIOD_BREAK', period: 1 };
+    const p1 = userStarters[0];
+    const p2 = userStarters[1];
+    const p3 = userStarters[2];
+    const ratingBefore = sim.entities.find((e) => e.playerId === p1.id)!.rating;
+    sim = applyIndividualHalftimeTalk(sim, userSide, p1.id, 'CALM_CARD');
+    sim = applyIndividualHalftimeTalk(sim, userSide, p2.id, 'DEMAND_MORE');
+    // 3rd talk in same break must be ignored (max 2)
+    sim = applyIndividualHalftimeTalk(sim, userSide, p3.id, 'BACK_CONFIDENCE');
+    assert.equal(sim.individualTalksUsedInBreak?.length, 2);
+    assert.equal(sim.activeIndividualTalks?.[p1.id], 'CALM_CARD');
+    assert.equal(sim.activeIndividualTalks?.[p2.id], 'DEMAND_MORE');
+    assert.equal(sim.activeIndividualTalks?.[p3.id], undefined);
+    assert.ok(
+      sim.entities.find((e) => e.playerId === p1.id)!.rating > ratingBefore,
+      'Individual halftime talk must lift player rating'
+    );
+
+    sim = resumeNextPeriod(sim);
+    assert.equal(sim.individualTalksUsedInBreak?.length, 0, 'Break counter must reset on next period');
+    assert.equal(
+      sim.activeIndividualTalks?.[p1.id],
+      'CALM_CARD',
+      'Active individual talk effect must persist into the 2nd half'
+    );
+
+    const p1MoraleBefore = state.players.find((p) => p.id === p1.id)!.morale;
+    sim = finishLiveMatchInstantly(sim, homeClub, awayClub, () => 0.4);
+    state = applyMatchResultToState(state, nextMatch.id, sim);
+
+    // Kept promise check + individual halftime morale + post-match rival DT post
+    const resolvedKept = (state.promises ?? []).find((pr) => pr.playerId === starter0.id);
+    assert.equal(resolvedKept?.status, 'KEPT', 'Starting the player must fulfill NEXT_MATCH_START promise');
+    assert.ok(
+      state.players.find((p) => p.id === p1.id)!.morale >=
+        Math.min(99, p1MoraleBefore + INDIVIDUAL_HALFTIME_TALK_META.CALM_CARD.moraleDelta),
+      'Individual halftime talk morale must persist post-match'
+    );
+    assert.ok(
+      state.newsFeed.some((n) => n.id === `news-rival-dt-post-${nextMatch.id}`),
+      'Heated rival DT clash must produce a post-match rival DT reaction post'
+    );
+
+    // Expire bench0's promise and verify broken promise penalties
+    state = {
+      ...state,
+      currentDateISO: '2027-06-20',
+      players: state.players.map((p) =>
+        p.id === bench0.id ? { ...p, injuredDaysRemaining: 0, morale: 70 } : p
+      ),
+    };
+    state = evaluateExpiredPromisesOnDay(state);
+    const resolvedBroken = (state.promises ?? []).find((pr) => pr.playerId === bench0.id);
+    assert.equal(resolvedBroken?.status, 'BROKEN');
+    const brokenBench = state.players.find((p) => p.id === bench0.id)!;
+    assert.equal(brokenBench.wantToLeave, true);
+    assert.ok(brokenBench.morale < 60);
+
+    // 4. Weekly Squad Training Load (REGENERATIVA vs ALTA recovery delta)
+    const fatiguedState: DtCareerState = {
+      ...state,
+      currentDateISO: '2027-04-06', // Tuesday (non-exam)
+      players: state.players.map((p) =>
+        p.id === starter0.id ? { ...p, fitness: 70, injuredDaysRemaining: 0 } : p
+      ),
+    };
+    const regenDay = advanceOneDay(setWeeklyTrainingLoad(fatiguedState, 'REGENERATIVA'), false);
+    const highDay = advanceOneDay(setWeeklyTrainingLoad(fatiguedState, 'ALTA'), false);
+    const fitRegen = regenDay.players.find((p) => p.id === starter0.id)!.fitness;
+    const fitHigh = highDay.players.find((p) => p.id === starter0.id)!.fitness;
+    assert.equal(fitRegen, 76, 'REGENERATIVA load must recover +6 fitness/day');
+    assert.equal(fitHigh, 72, 'ALTA load must recover +2 fitness/day');
+
+    // Also verify pre-match rival DT post generation helper works cleanly
+    const upcoming2 = state.matches.find((m) => m.isUserMatch && !m.played);
+    if (upcoming2) {
+      const preDate = upcoming2.dateISO;
+      const [y, m, d] = preDate.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d - 1));
+      const dayBefore = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+      const withForcedHeat: DtCareerState = {
+        ...state,
+        currentDateISO: dayBefore,
+        interactionsMeta: {
+          ...(state.interactionsMeta ?? {}),
+          rivalHeatByClubId: {
+            [upcoming2.homeClubId === userClub.id ? upcoming2.awayClubId : upcoming2.homeClubId]: 30,
+          },
+        },
+      };
+      const withPrePost = maybeGenerateRivalDtPreMatchPost(withForcedHeat);
+      assert.ok(withPrePost.newsFeed.some((n) => n.id === `news-rival-dt-pre-${upcoming2.id}`));
+    }
+
+    // 5. Transfer Deadline Day: trigger, execute deal immediately, and dismiss
+    let ddState: DtCareerState = {
+      ...state,
+      seasonStage: 'VENTANA_TRASPASOS',
+      currentDateISO: state.transferWindowEndISO,
+      clubs: state.clubs.map((c) =>
+        c.id === userClub.id ? { ...c, budget: 600_000 } : c
+      ),
+    };
+    ddState = triggerDeadlineDayEvent(ddState);
+    assert.ok(ddState.deadlineDay, 'Deadline Day must trigger on transferWindowEndISO');
+    assert.ok(ddState.deadlineDay!.deals.length >= 1, 'Deadline Day must offer at least 1 urgent deal');
+    const firstDeal = ddState.deadlineDay!.deals[0];
+    const budgetBeforeDeal = ddState.clubs.find((c) => c.id === userClub.id)!.budget;
+    const dealRes = resolveDeadlineDayDeal(ddState, firstDeal.id, true);
+    assert.equal(dealRes.error, undefined);
+    ddState = dealRes.state;
+    const resolvedDeal = ddState.deadlineDay!.deals.find((d) => d.id === firstDeal.id)!;
+    assert.equal(resolvedDeal.resolved, true);
+    assert.equal(resolvedDeal.outcome, 'ACCEPTED');
+    const budgetAfterDeal = ddState.clubs.find((c) => c.id === userClub.id)!.budget;
+    assert.equal(budgetAfterDeal, Math.max(0, budgetBeforeDeal + firstDeal.cashDeltaClp));
+
+    ddState = dismissDeadlineDay(ddState);
+    assert.equal(ddState.deadlineDay?.dismissed, true);
   });
 });
 

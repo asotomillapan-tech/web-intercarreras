@@ -10,6 +10,7 @@ import {
   type DtNewsPost,
   type DtPendingTransfer,
   type DtPlayer,
+  type DtPlayerPromise,
   type DtPlayerRole,
 } from './types';
 import {
@@ -880,6 +881,7 @@ export function applyChatReplyToState(
   let nextClubs = [...state.clubs];
   let nextNews = [...state.newsFeed];
   let nextPendingTransfers = [...state.pendingTransfers];
+  let nextPromises: DtPlayerPromise[] = [...(state.promises ?? [])];
   let responseText = 'Entendido, profe. Quedo atento a las próximas decisiones.';
   let dtMessageText = chosen.previewText;
   let keepThreadOpen = false;
@@ -1290,8 +1292,36 @@ export function applyChatReplyToState(
             ? { ...p, morale: Math.min(98, p.morale + 14), wantToLeave: false }
             : p
         );
-        responseText =
-          'Gracias por la confianza, profe. Voy a entrenar el doble para responder en la cancha.';
+        // When the DT promises minutes in a minutes-concern thread, create a real tracked promise
+        const alreadyHasPromise = nextPromises.some(
+          (pr) => pr.playerId === target.id && pr.status === 'ACTIVE'
+        );
+        if (thread.id.startsWith('thr-mins-') && !alreadyHasPromise) {
+          const [y, m, d] = state.currentDateISO.split('-').map(Number);
+          const dt = new Date(Date.UTC(y || 2027, (m || 1) - 1, d || 1));
+          dt.setUTCDate(dt.getUTCDate() + 30);
+          const deadlineISO = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+          const newPromise: DtPlayerPromise = {
+            id: `prom-inbox-${target.id}-${state.currentDateISO}`,
+            playerId: target.id,
+            playerName: target.name,
+            type: 'STARTER_STREAK',
+            label: '2 titularidades este mes',
+            createdAtISO: state.currentDateISO,
+            deadlineISO,
+            targetStarts: 2,
+            deliveredStarts: 0,
+            targetAppearances: 2,
+            deliveredAppearances: 0,
+            status: 'ACTIVE',
+          };
+          nextPromises = [newPromise, ...nextPromises].slice(0, 30);
+          responseText =
+            'Gracias por la confianza, profe. Tomo tu palabra (2 titularidades este mes) y voy a entrenar el doble para responder en cancha.';
+        } else {
+          responseText =
+            'Gracias por la confianza, profe. Voy a entrenar el doble para responder en la cancha.';
+        }
       } else if (chosen.tone === 'angry') {
         nextPlayers = nextPlayers.map((p) =>
           p.id === target.id
@@ -1438,6 +1468,7 @@ export function applyChatReplyToState(
     clubs: nextClubs,
     players: nextPlayers,
     pendingTransfers: nextPendingTransfers,
+    promises: nextPromises,
     threads: nextThreads,
     newsFeed: nextNews,
   };

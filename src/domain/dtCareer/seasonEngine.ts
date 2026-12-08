@@ -41,7 +41,11 @@ import {
   buildInitialThreads,
   buildPostMatchNews,
 } from './narrativeEngine';
-import { quickSimMatch, type LiveMatchSimState } from './matchSimEngine';
+import {
+  INDIVIDUAL_HALFTIME_TALK_META,
+  quickSimMatch,
+  type LiveMatchSimState,
+} from './matchSimEngine';
 import {
   computeSeasonAwards,
   evaluatePerformanceClauses,
@@ -51,7 +55,15 @@ import {
   maybeSendGraduationWarningThread,
   recordMatchPairChemistry,
 } from './careerExtras';
-import { maybeGenerateDynamicCampusEvent } from './interactionsEngine';
+import {
+  WEEKLY_LOAD_META,
+  evaluateExpiredPromisesOnDay,
+  evaluatePromisesAfterMatch,
+  maybeGenerateDynamicCampusEvent,
+  maybeGenerateRivalDtPostMatchPost,
+  maybeGenerateRivalDtPreMatchPost,
+  triggerDeadlineDayEvent,
+} from './interactionsEngine';
 
 const SPANISH_DAYS = [
   'DOMINGO',
@@ -1473,17 +1485,21 @@ export function applyMatchResultToState(
     return c;
   });
 
-  // Persist halftime talk morale impact for user squad after the match
+  // Persist team + individual halftime talk morale impact for user squad after the match
   let adjustedPlayers = nextPlayers;
   if (match.isUserMatch) {
     const userSide: 'home' | 'away' = match.homeClubId === state.userClubId ? 'home' : 'away';
     const talkMoraleDelta = simResult.activeHalftimeEffect?.[userSide]?.moraleDelta ?? 0;
-    if (talkMoraleDelta !== 0) {
-      adjustedPlayers = nextPlayers.map((p) =>
-        p.teamId === state.userClubId
-          ? { ...p, morale: Math.max(15, Math.min(99, p.morale + talkMoraleDelta)) }
-          : p
-      );
+    const indTalks = simResult.activeIndividualTalks ?? {};
+    if (talkMoraleDelta !== 0 || Object.keys(indTalks).length > 0) {
+      adjustedPlayers = nextPlayers.map((p) => {
+        if (p.teamId !== state.userClubId) return p;
+        const indType = indTalks[p.id];
+        const indDelta = indType ? INDIVIDUAL_HALFTIME_TALK_META[indType].moraleDelta : 0;
+        const totalDelta = talkMoraleDelta + indDelta;
+        if (totalDelta === 0) return p;
+        return { ...p, morale: Math.max(15, Math.min(99, p.morale + totalDelta)) };
+      });
     }
   }
   let nextManager = { ...state.manager };
@@ -1563,7 +1579,12 @@ export function applyMatchResultToState(
       );
 
       const pmNews = buildPostMatchNews(updatedMatch, homeClub, awayClub, state.userClubId);
-      nextNews = [...pmNews, ...nextNews].slice(0, 42);
+      const rivalPostMatch = maybeGenerateRivalDtPostMatchPost(state, updatedMatch, won, draw);
+      nextNews = [
+        ...(rivalPostMatch ? [rivalPostMatch] : []),
+        ...pmNews,
+        ...nextNews,
+      ].slice(0, 42);
 
       if (!won && !draw && Math.random() < 0.55) {
         const fanFav = [...userSquadNow].sort((a, b) => b.ovr - a.ovr)[0];
@@ -1619,7 +1640,9 @@ export function applyMatchResultToState(
             (p) => p.id === liveInjuredEntity.playerId && p.teamId === state.userClubId
           ) ?? null
         : null;
-      if (!injuredCandidate && Math.random() < 0.16 && userSquadNow.length > 0) {
+      const loadMeta = WEEKLY_LOAD_META[state.weeklyTrainingLoad ?? 'EQUILIBRADA'];
+      const overloadProb = 0.16 * loadMeta.overloadRiskMultiplier;
+      if (!injuredCandidate && Math.random() < overloadProb && userSquadNow.length > 0) {
         const picked = userSquadNow[Math.floor(Math.random() * userSquadNow.length)];
         injuredCandidate =
           adjustedPlayers.find((p) => p.id === picked.id) ?? null;
@@ -1794,7 +1817,18 @@ export function applyMatchResultToState(
 
   const withPlayoffs = advanceCompletedPlayoffRounds(baseUpdated);
   if (!match.isUserMatch) return withPlayoffs;
-  return evaluatePerformanceClauses(evaluateSponsorProgress(withPlayoffs));
+  const userStarterIdsPlayed =
+    match.homeClubId === state.userClubId ? homeStarterIdsPlayed : awayStarterIdsPlayed;
+  const userSubIdsPlayed = Array.from(subMinuteBonus.keys()).filter((pid) =>
+    adjustedPlayers.some((p) => p.id === pid && p.teamId === state.userClubId)
+  );
+  const withPromises = evaluatePromisesAfterMatch(
+    withPlayoffs,
+    updatedMatch,
+    userStarterIdsPlayed,
+    [...userStarterIdsPlayed, ...userSubIdsPlayed]
+  );
+  return evaluatePerformanceClauses(evaluateSponsorProgress(withPromises));
 }
 
 /**
@@ -2475,17 +2509,27 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   const dayOfWeek = parseISODate(nextDateISO).getUTCDay();
   const monthNum = parseISODate(nextDateISO).getUTCMonth() + 1;
 
-  // 1. Heal injuries, recover fitness, weekly training & late-semester academic dip
+  // 1. Heal injuries, recover fitness (respecting weeklyTrainingLoad for user club), weekly training & late-semester academic dip
+  const userLoad = state.weeklyTrainingLoad ?? 'EQUILIBRADA';
+  const userLoadMeta = WEEKLY_LOAD_META[userLoad];
   const nextPlayers = state.players.map((p) => {
+    const isUserPlayer = p.teamId === state.userClubId;
     const injuredDaysRemaining = Math.max(0, p.injuredDaysRemaining - 1);
-    let fitness = Math.min(100, p.fitness + (injuredDaysRemaining === 0 ? 4 : 1));
+    const dailyRecovery =
+      injuredDaysRemaining === 0
+        ? isUserPlayer
+          ? userLoadMeta.dailyFitnessRecovery
+          : 4
+        : 1;
+    let fitness = Math.min(100, p.fitness + dailyRecovery);
     let ovr = p.ovr;
     let position = p.position;
     let training = p.training;
     let attributes = p.attributes;
 
     if (dayOfWeek === 1 && (monthNum === 6 || monthNum === 11)) {
-      fitness = Math.max(62, fitness - 4);
+      const academicDip = isUserPlayer && userLoad === 'REGENERATIVA' ? 2 : 4;
+      fitness = Math.max(62, fitness - academicDip);
     }
 
     if (dayOfWeek === 1 && training.focus !== 'NINGUNO' && training.weeksRemaining > 0) {
@@ -2493,42 +2537,43 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       if (rem <= 0) {
         const curAttrs = ensurePlayerAttributes(p, meta.sportType);
         const cap = (v: number) => Math.max(35, Math.min(97, Math.round(v)));
+        const highLoadExtra = isUserPlayer && userLoad === 'ALTA' ? 1 : 0;
         if (training.focus === 'CAMBIO_POSICION' && training.targetPosition) {
           position = training.targetPosition;
           const targetBase = generatePlayerAttributes(meta.sportType, position, ovr, p.id.length * 131 + ovr);
           attributes = {
-            pace: cap((curAttrs.pace + targetBase.pace) / 2),
+            pace: cap((curAttrs.pace + targetBase.pace) / 2 + highLoadExtra),
             shooting: cap((curAttrs.shooting + targetBase.shooting) / 2),
             passing: cap((curAttrs.passing + targetBase.passing) / 2),
             dribbling: cap((curAttrs.dribbling + targetBase.dribbling) / 2),
             defending: cap((curAttrs.defending + targetBase.defending) / 2),
-            physical: cap((curAttrs.physical + targetBase.physical) / 2),
+            physical: cap((curAttrs.physical + targetBase.physical) / 2 + highLoadExtra),
           };
         } else {
           ovr = Math.min(p.potential, p.ovr + 1);
           if (training.focus === 'DEFINICION') {
             attributes = {
               ...curAttrs,
-              shooting: cap(curAttrs.shooting + 3),
+              shooting: cap(curAttrs.shooting + 3 + highLoadExtra),
               dribbling: cap(curAttrs.dribbling + 1),
             };
           } else if (training.focus === 'PASE_VISION') {
             attributes = {
               ...curAttrs,
-              passing: cap(curAttrs.passing + 3),
+              passing: cap(curAttrs.passing + 3 + highLoadExtra),
               dribbling: cap(curAttrs.dribbling + 1),
             };
           } else if (training.focus === 'DEFENSA') {
             attributes = {
               ...curAttrs,
-              defending: cap(curAttrs.defending + 3),
+              defending: cap(curAttrs.defending + 3 + highLoadExtra),
               physical: cap(curAttrs.physical + 1),
             };
           } else if (training.focus === 'FISICO') {
             attributes = {
               ...curAttrs,
-              physical: cap(curAttrs.physical + 3),
-              pace: cap(curAttrs.pace + 2),
+              physical: cap(curAttrs.physical + 3 + highLoadExtra),
+              pace: cap(curAttrs.pace + 2 + highLoadExtra),
             };
           }
         }
@@ -2536,6 +2581,25 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       } else {
         training = { ...training, weeksRemaining: rem };
       }
+    }
+
+    // High-intensity Monday sharpness boost for fit user players (outside exam months)
+    if (
+      isUserPlayer &&
+      userLoad === 'ALTA' &&
+      dayOfWeek === 1 &&
+      monthNum !== 6 &&
+      monthNum !== 11 &&
+      injuredDaysRemaining === 0 &&
+      fitness >= 76 &&
+      p.ovr < p.potential
+    ) {
+      const curAttrs = ensurePlayerAttributes(p, meta.sportType);
+      attributes = {
+        ...curAttrs,
+        physical: Math.min(95, curAttrs.physical + 1),
+      };
+      fitness = Math.max(60, fitness - 3);
     }
 
     return {
@@ -2588,9 +2652,19 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
 
   if (
     nextState.seasonStage === 'VENTANA_TRASPASOS' &&
+    nextDateISO === nextState.transferWindowEndISO
+  ) {
+    nextState = triggerDeadlineDayEvent(nextState);
+  }
+
+  if (
+    nextState.seasonStage === 'VENTANA_TRASPASOS' &&
     nextDateISO > nextState.transferWindowEndISO
   ) {
-    nextState = scheduleAllDivisionsSecondSemester(nextState);
+    nextState = scheduleAllDivisionsSecondSemester({
+      ...nextState,
+      deadlineDay: null,
+    });
   }
 
   // 4. UFRO National Selection events & >4 Seleccionados rule check
@@ -2700,6 +2774,8 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   if (dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 5) {
     nextState = maybeGenerateDynamicCampusEvent(nextState);
   }
+  nextState = evaluateExpiredPromisesOnDay(nextState);
+  nextState = maybeGenerateRivalDtPreMatchPost(nextState);
   nextState = maybeSendGraduationWarningThread(nextState);
 
   // 5c. Pre-match Clásico hype post (1-2 days before a Clásico)
@@ -2960,6 +3036,13 @@ export function advanceToNextEvent(state: DtCareerState): DtCareerState {
       return cur;
     }
     if (cur.currentDateISO === cur.transferWindowStartISO) return cur;
+    if (
+      cur.deadlineDay &&
+      !cur.deadlineDay.dismissed &&
+      cur.currentDateISO === cur.transferWindowEndISO
+    ) {
+      return cur;
+    }
   }
   return cur;
 }
@@ -3402,7 +3485,15 @@ export function startNextSeason(
     interactionsMeta: {
       recentEventKeys: state.interactionsMeta?.recentEventKeys ?? [],
       preMatchPressMatchIds: [],
+      rivalHeatByClubId: state.interactionsMeta?.rivalHeatByClubId ?? {},
+      rivalBanterMatchIds: [],
+      triggeredDeadlineYears: state.interactionsMeta?.triggeredDeadlineYears ?? [],
     },
+    deadlineDay: null,
+    promises:
+      targetClubId === state.userClubId
+        ? (state.promises ?? []).filter((pr) => pr.status !== 'ACTIVE')
+        : [],
   };
 
   const withCarriedTransfers = executeDueTransfers(nextDraft);

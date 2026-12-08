@@ -402,6 +402,8 @@ export interface DtNewsPost {
   comments?: DtNewsComment[];
   likedByDt?: boolean;
   dtReplied?: boolean;
+  rivalClubId?: string;
+  rivalDtName?: string;
 }
 
 export interface DtPendingTransfer {
@@ -679,6 +681,64 @@ export interface DtCareerState {
   careerRecords?: DtCareerRecords;
   /** Cooldowns & tracking for dynamic campus dilemmas, locker-room talks, and press reactions. */
   interactionsMeta?: DtInteractionsMeta;
+  /** Weekly squad training load intensity balancing fitness recovery, injury risk, and development. */
+  weeklyTrainingLoad?: DtWeeklyTrainingLoad;
+  /** Active and historical DT promises made to individual players (minutes/starts). */
+  promises?: DtPlayerPromise[];
+  /** Interactive Transfer Deadline Day live offers on the final day of the transfer window. */
+  deadlineDay?: DtDeadlineDayState | null;
+}
+
+export type DtWeeklyTrainingLoad = 'REGENERATIVA' | 'EQUILIBRADA' | 'ALTA';
+
+export type DtPromiseType = 'NEXT_MATCH_START' | 'STARTER_STREAK' | 'KEY_MINUTES';
+
+export interface DtPlayerPromise {
+  id: string;
+  playerId: string;
+  playerName: string;
+  type: DtPromiseType;
+  label: string;
+  createdAtISO: string;
+  deadlineISO: string;
+  targetStarts: number;
+  deliveredStarts: number;
+  targetAppearances: number;
+  deliveredAppearances: number;
+  status: 'ACTIVE' | 'KEPT' | 'BROKEN';
+  resolvedAtISO?: string;
+}
+
+export type DtDeadlineDayDealKind = 'FLASH_BID' | 'FLASH_SWAP' | 'BARGAIN_SIGNING';
+
+export interface DtDeadlineDayDeal {
+  id: string;
+  kind: DtDeadlineDayDealKind;
+  title: string;
+  subtitle: string;
+  otherClubId: string;
+  otherClubName: string;
+  otherClubSigla: string;
+  otherClubEscudo?: string;
+  outgoingPlayerId?: string;
+  outgoingPlayerName?: string;
+  outgoingPlayerOvr?: number;
+  outgoingPlayerPos?: string;
+  incomingPlayerId?: string;
+  incomingPlayerName?: string;
+  incomingPlayerOvr?: number;
+  incomingPlayerPos?: string;
+  /** Cash impact for user club: positive = user receives CLP, negative = user pays CLP. */
+  cashDeltaClp: number;
+  resolved: boolean;
+  outcome?: 'ACCEPTED' | 'REJECTED';
+}
+
+export interface DtDeadlineDayState {
+  seasonYear: number;
+  dateISO: string;
+  deals: DtDeadlineDayDeal[];
+  dismissed?: boolean;
 }
 
 export interface DtInteractionsMeta {
@@ -688,6 +748,9 @@ export interface DtInteractionsMeta {
   lastRecoverySessionISO?: string;
   lastPlayerTalkByPlayerId?: Record<string, string>;
   preMatchPressMatchIds?: string[];
+  rivalHeatByClubId?: Record<string, number>;
+  rivalBanterMatchIds?: string[];
+  triggeredDeadlineYears?: number[];
 }
 
 export type DtSponsorGoalType =

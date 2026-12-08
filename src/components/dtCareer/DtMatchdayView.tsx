@@ -42,6 +42,7 @@ import {
 } from '../../domain/dtCareer/types';
 import {
   applyHalftimeTalk,
+  applyIndividualHalftimeTalk,
   applyLiveFormationChange,
   applyLiveInstructionChange,
   applyLivePositionSwap,
@@ -53,6 +54,7 @@ import {
   finishPenaltyShootoutInstantly,
   getTacticalPitchLayout,
   HALFTIME_TALK_META,
+  INDIVIDUAL_HALFTIME_TALK_META,
   isKnockoutMatch,
   resumeNextPeriod,
   rollMatchWeather,
@@ -61,6 +63,7 @@ import {
   TOUCHLINE_SHOUT_META,
   WEATHER_META,
   type HalftimeTalkType,
+  type IndividualHalftimeTalkType,
   type LiveMatchSimState,
   type SimEntity,
 } from '../../domain/dtCareer/matchSimEngine';
@@ -155,6 +158,7 @@ export function DtMatchdayView({
   const [simSpeed, setSimSpeed] = useState<1 | 2>(state.settings.defaultSimSpeed ?? 1);
   const [soundOn, setSoundOn] = useState<boolean>(state.settings.soundEnabled ?? true);
   const [selectedPressTone, setSelectedPressTone] = useState<PressTone | null>(null);
+  const [selectedIndTalkPlayerId, setSelectedIndTalkPlayerId] = useState<string | null>(null);
   const prevAudioSnapRef = useRef<{
     totalScore: number;
     status: LiveMatchSimState['status'];
@@ -409,12 +413,24 @@ export function DtMatchdayView({
   const handleContinueNextPeriod = () => {
     if (!sim) return;
     if (soundOn) playMatchWhistle('short');
+    setSelectedIndTalkPlayerId(null);
     setSim(resumeNextPeriod(sim));
   };
 
   const handleHalftimeTalk = (talk: HalftimeTalkType) => {
     if (!sim || sim.halftimeTalkUsed) return;
     setSim((prev) => (prev ? applyHalftimeTalk(prev, userSide, talk) : prev));
+  };
+
+  const handleIndividualHalftimeTalk = (
+    playerId: string,
+    talk: IndividualHalftimeTalkType
+  ) => {
+    if (!sim || sim.status !== 'PERIOD_BREAK') return;
+    setSim((prev) =>
+      prev ? applyIndividualHalftimeTalk(prev, userSide, playerId, talk) : prev
+    );
+    setSelectedIndTalkPlayerId(null);
   };
 
   const reconcilePreMatchTasks = (
@@ -2062,6 +2078,139 @@ export function DtMatchdayView({
                       );
                     })}
                   </div>
+
+                  {/* Individual Halftime Player Talks (up to 2 players per break) */}
+                  {(() => {
+                    const usedIndIds = sim.individualTalksUsedInBreak ?? [];
+                    const userPitchEntities = sim.entities
+                      .filter((e) => e.side === userSide && !e.sentOff && !e.injuredOut)
+                      .sort((a, b) => {
+                        const urgA =
+                          (a.yellowCards ? 100 : 0) +
+                          (a.rating < 6.4 ? 40 : 0) +
+                          (a.fitness < 70 ? 20 : 0);
+                        const urgB =
+                          (b.yellowCards ? 100 : 0) +
+                          (b.rating < 6.4 ? 40 : 0) +
+                          (b.fitness < 70 ? 20 : 0);
+                        return urgB - urgA;
+                      });
+                    const chosenIndEntity = userPitchEntities.find(
+                      (e) => e.playerId === selectedIndTalkPlayerId
+                    );
+
+                    return (
+                      <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-medium text-white flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Charla individual 1 a 1 en camarín</span>
+                          </p>
+                          <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                            {usedIndIds.length}/2 jugadores hablados
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {userPitchEntities.map((ent) => {
+                            const alreadySpoken = usedIndIds.includes(ent.playerId);
+                            const isSelected = selectedIndTalkPlayerId === ent.playerId;
+                            const isDisabled = alreadySpoken || usedIndIds.length >= 2;
+                            const hasYellow = (ent.yellowCards ?? 0) > 0;
+                            const lowRating = ent.rating < 6.4;
+                            const tired = ent.fitness < 70;
+                            const appliedType = sim.activeIndividualTalks?.[ent.playerId];
+                            return (
+                              <button
+                                key={ent.playerId}
+                                type="button"
+                                disabled={isDisabled}
+                                onClick={() =>
+                                  setSelectedIndTalkPlayerId((cur) =>
+                                    cur === ent.playerId ? null : ent.playerId
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                  isSelected
+                                    ? 'bg-emerald-500/20 border-emerald-400 text-white'
+                                    : alreadySpoken
+                                      ? 'bg-[#707ef9]/15 border-[#707ef9]/40 text-[#c8ceff] opacity-85'
+                                      : 'bg-[#111117] border-white/[0.09] text-zinc-200 hover:border-white/25 disabled:opacity-40'
+                                }`}
+                              >
+                                <span className="font-mono text-[10px] text-zinc-400">
+                                  #{ent.dorsal}
+                                </span>
+                                <span className="truncate max-w-[110px]">
+                                  {ent.name.split(' ')[0]}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                                  {ent.rating.toFixed(1)}
+                                </span>
+                                {hasYellow && (
+                                  <span className="w-2 h-2.5 rounded-[2px] bg-amber-400 inline-block shrink-0" title="Amonestado" />
+                                )}
+                                {!hasYellow && lowRating && (
+                                  <span className="text-[9px] font-mono text-rose-300">Bajo</span>
+                                )}
+                                {!hasYellow && !lowRating && tired && (
+                                  <span className="text-[9px] font-mono text-amber-300">{Math.round(ent.fitness)}%</span>
+                                )}
+                                {appliedType && (
+                                  <span className="text-[9px] font-mono text-emerald-300">
+                                    ✓ {INDIVIDUAL_HALFTIME_TALK_META[appliedType].shortLabel}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {chosenIndEntity && usedIndIds.length < 2 && (
+                          <div className="rounded-xl bg-[#0c0c12] border border-emerald-500/30 p-3 space-y-2">
+                            <p className="text-[11px] text-zinc-300">
+                              Hablar en privado con{' '}
+                              <span className="text-white font-medium">{chosenIndEntity.name}</span>
+                              {(chosenIndEntity.yellowCards ?? 0) > 0
+                                ? ' (tiene amarilla)'
+                                : chosenIndEntity.rating < 6.4
+                                  ? ' (bajo rating en el 1° tiempo)'
+                                  : ''}
+                              :
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {(
+                                [
+                                  'CALM_CARD',
+                                  'DEMAND_MORE',
+                                  'BACK_CONFIDENCE',
+                                ] as IndividualHalftimeTalkType[]
+                              ).map((tType) => {
+                                const indMeta = INDIVIDUAL_HALFTIME_TALK_META[tType];
+                                return (
+                                  <button
+                                    key={tType}
+                                    type="button"
+                                    onClick={() =>
+                                      handleIndividualHalftimeTalk(chosenIndEntity.playerId, tType)
+                                    }
+                                    className="rounded-lg bg-[#14141d] hover:bg-emerald-500/15 border border-white/[0.09] hover:border-emerald-400/50 p-2.5 text-left transition-colors cursor-pointer"
+                                  >
+                                    <p className="text-[11px] font-medium text-white">
+                                      {indMeta.label}
+                                    </p>
+                                    <p className="text-[10px] font-mono text-emerald-300/90 mt-1">
+                                      {indMeta.impactTags.slice(0, 2).join(' · ')}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </motion.div>
               )}
             </AnimatePresence>

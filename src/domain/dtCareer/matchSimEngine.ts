@@ -112,6 +112,67 @@ export const HALFTIME_TALK_META: Record<
   },
 };
 
+export type IndividualHalftimeTalkType = 'CALM_CARD' | 'DEMAND_MORE' | 'BACK_CONFIDENCE';
+
+export interface DtIndividualHalftimeEffect {
+  type: IndividualHalftimeTalkType;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  impactTags: string[];
+  moraleDelta: number;
+  fitnessDelta: number;
+  ratingDelta: number;
+  passBonus: number;
+  shotBonus: number;
+  foulRiskMult: number;
+}
+
+export const INDIVIDUAL_HALFTIME_TALK_META: Record<
+  IndividualHalftimeTalkType,
+  DtIndividualHalftimeEffect
+> = {
+  CALM_CARD: {
+    type: 'CALM_CARD',
+    label: 'Cabeza fría / Cuidar amarilla',
+    shortLabel: 'Cabeza fría',
+    desc: 'Pide templanza y marca inteligente para evitar faltas innecesarias o una segunda amarilla.',
+    impactTags: ['-75% riesgo tarjeta', '+5 Energía', '+Pases seguros'],
+    moraleDelta: 2,
+    fitnessDelta: 5,
+    ratingDelta: 0.2,
+    passBonus: 0.025,
+    shotBonus: 0,
+    foulRiskMult: 0.25,
+  },
+  DEMAND_MORE: {
+    type: 'DEMAND_MORE',
+    label: 'Exigir protagonismo',
+    shortLabel: 'Más protagonismo',
+    desc: 'Desafía al jugador a pedir la pelota y desequilibrar en el complemento.',
+    impactTags: ['+Remate y peligro', '+0.35 Rating', '-3 Energía'],
+    moraleDelta: 2,
+    fitnessDelta: -3,
+    ratingDelta: 0.35,
+    passBonus: 0.015,
+    shotBonus: 0.065,
+    foulRiskMult: 1.1,
+  },
+  BACK_CONFIDENCE: {
+    type: 'BACK_CONFIDENCE',
+    label: 'Respaldar y dar confianza',
+    shortLabel: 'Respaldo total',
+    desc: 'Quita presión a un jugador en bajo nivel o cansado para que vuelva a soltarse.',
+    impactTags: ['+5 Moral', '+8 Energía', '+Precisión general'],
+    moraleDelta: 5,
+    fitnessDelta: 8,
+    ratingDelta: 0.3,
+    passBonus: 0.03,
+    shotBonus: 0.035,
+    foulRiskMult: 0.85,
+  },
+};
+
 export interface WeatherMeta {
   id: DtWeatherType;
   label: string;
@@ -358,6 +419,10 @@ export interface LiveMatchSimState {
     home: DtHalftimeEffect | null;
     away: DtHalftimeEffect | null;
   };
+  /** Individual halftime player talks active for the current match (keyed by playerId). */
+  activeIndividualTalks?: Record<string, IndividualHalftimeTalkType>;
+  /** Player IDs spoken to individually during the current period break (max 2 per break). */
+  individualTalksUsedInBreak?: string[];
   homeChemistry?: { score: number; ovrBonus: number; passBonus: number };
   awayChemistry?: { score: number; ovrBonus: number; passBonus: number };
   weather: DtWeatherType;
@@ -1673,7 +1738,12 @@ export function stepLiveMatchSim(
         possessionSide === 'home'
           ? (sim.homeChemistry?.passBonus ?? 0)
           : (sim.awayChemistry?.passBonus ?? 0);
-      const talkShotEdge = (ownTalkFx?.shotBonus ?? 0) - (oppTalkFx?.markOppBonus ?? 0);
+      const shooterIndTalk = sim.activeIndividualTalks?.[shooter.playerId];
+      const shooterIndShotBonus = shooterIndTalk
+        ? INDIVIDUAL_HALFTIME_TALK_META[shooterIndTalk].shotBonus
+        : 0;
+      const talkShotEdge =
+        (ownTalkFx?.shotBonus ?? 0) + shooterIndShotBonus - (oppTalkFx?.markOppBonus ?? 0);
 
       const baseSuccess =
         sim.sportType === 'futbol7'
@@ -1763,11 +1833,16 @@ export function stepLiveMatchSim(
         (defendClub.tactics.mentality === 'Ofensiva' ? 0.02 : 0) +
         (oppShout === 'PRESS_HIGH' ? 0.045 : 0) +
         (oppTalkFx?.pressBonus ?? 0);
+      const ownerIndTalk = sim.activeIndividualTalks?.[owner.playerId];
+      const ownerIndPassBonus = ownerIndTalk
+        ? INDIVIDUAL_HALFTIME_TALK_META[ownerIndTalk].passBonus
+        : 0;
       const ballSafetyBonus =
         -(ownerFx?.passBonus ?? 0) * 0.2 -
         (ownerPassAttr - 65) * 0.0025 -
         (ownShout === 'SLOW_TEMPO' ? 0.045 : 0) -
         (ownTalkFx?.passBonus ?? 0) -
+        ownerIndPassBonus -
         ownChemPass -
         weatherMeta.passMod +
         (ownerFx?.longDistribution ? 0.03 : 0);
@@ -1819,13 +1894,18 @@ export function stepLiveMatchSim(
         }, weightedPool[0]);
 
         // Foul, Yellow/Red card, Direct Free Kick & Regular-time Penalty check in Fútbol 7
+        const interceptorIndTalk = sim.activeIndividualTalks?.[interceptor.playerId];
+        const interceptorFoulMult = interceptorIndTalk
+          ? INDIVIDUAL_HALFTIME_TALK_META[interceptorIndTalk].foulRiskMult
+          : 1;
         const foulRoll = sim.sportType === 'futbol7' ? rng() : 1;
         const foulThreshold = clamp(
-          0.11 +
+          (0.11 +
             (oppShout === 'PRESS_HIGH' ? 0.04 : 0) +
             (oppTalkFx?.foulMod ?? 0) +
-            (sim.weather === 'LLUVIA' ? 0.03 : 0),
-          0.04,
+            (sim.weather === 'LLUVIA' ? 0.03 : 0)) *
+            interceptorFoulMult,
+          0.015,
           0.26
         );
 
@@ -1839,8 +1919,9 @@ export function stepLiveMatchSim(
 
           // Card check (Yellow, 2nd Yellow = Red, or rare straight Red)
           const cardRoll = rng();
+          const cardThreshold = clamp(0.34 * interceptorFoulMult, 0.08, 0.42);
           let cardTag = '';
-          if (cardRoll < 0.34) {
+          if (cardRoll < cardThreshold) {
             const prevYellows = interceptor.yellowCards ?? 0;
             const straightRed = cardRoll < 0.035 && oppPlayers.length > 5;
             if (straightRed || (prevYellows >= 1 && oppPlayers.length > 5)) {
@@ -2484,6 +2565,56 @@ export function applyHalftimeTalk(
   };
 }
 
+export function applyIndividualHalftimeTalk(
+  sim: LiveMatchSimState,
+  userSide: 'home' | 'away',
+  playerId: string,
+  talkType: IndividualHalftimeTalkType
+): LiveMatchSimState {
+  if (sim.status !== 'PERIOD_BREAK') return sim;
+  const usedInBreak = sim.individualTalksUsedInBreak ?? [];
+  if (usedInBreak.length >= 2 || usedInBreak.includes(playerId)) return sim;
+
+  const target = sim.entities.find(
+    (e) => e.playerId === playerId && e.side === userSide && !e.sentOff && !e.injuredOut
+  );
+  if (!target) return sim;
+
+  const meta = INDIVIDUAL_HALFTIME_TALK_META[talkType] ?? INDIVIDUAL_HALFTIME_TALK_META.BACK_CONFIDENCE;
+  const updatedEntities = sim.entities.map((e) =>
+    e.playerId === playerId
+      ? {
+          ...e,
+          fitness: Math.max(35, Math.min(100, e.fitness + meta.fitnessDelta)),
+          rating: Math.min(10, Number((e.rating + meta.ratingDelta).toFixed(1))),
+        }
+      : e
+  );
+
+  const talkHighlight: DtMatchHighlight = {
+    minute: Math.max(1, Math.round(sim.period * sim.periodDurationSeconds * 0.45)),
+    period: sim.period,
+    teamId: userSide,
+    playerId: target.playerId,
+    playerName: target.name,
+    type: 'TALK',
+    points: 0,
+    text: `Charla 1 a 1 con ${target.name} (${meta.shortLabel}): ${meta.impactTags.join(' · ')}.`,
+  };
+
+  return {
+    ...sim,
+    entities: updatedEntities,
+    activeIndividualTalks: {
+      ...(sim.activeIndividualTalks ?? {}),
+      [playerId]: talkType,
+    },
+    individualTalksUsedInBreak: [...usedInBreak, playerId],
+    highlights: [talkHighlight, ...sim.highlights].slice(0, 35),
+    lastBanner: `Charla individual con ${target.name}: "${meta.label}" (${meta.impactTags.join(' · ')}).`,
+  };
+}
+
 export function resumeNextPeriod(sim: LiveMatchSimState): LiveMatchSimState {
   if (sim.status !== 'PERIOD_BREAK') return sim;
   const nextPeriod = sim.period + 1;
@@ -2514,6 +2645,7 @@ export function resumeNextPeriod(sim: LiveMatchSimState): LiveMatchSimState {
     goalEvent: null,
     saveFlash: null,
     halftimeTalkUsed: false,
+    individualTalksUsedInBreak: [],
     lastBanner: `¡Arranca el periodo ${nextPeriod}!`,
   };
 }
