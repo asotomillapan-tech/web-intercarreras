@@ -334,6 +334,12 @@ export interface DtCareerAwardsSummary {
   positionAwardCounts: Record<string, number>;
   matchMvpCounts: Record<string, number>;
   customTotyCardPlayerIds: string[];
+  /** Exact current age in years derived server-side from registered fechaNacimiento (without exposing DOB PII). */
+  playerAgesById: Record<string, number>;
+  /** Official TOTY 2026 winning slot positionKey per winning playerId (e.g. 'arquero', 'defensa', 'armador'). */
+  totyWinnerPositionsByPlayerId: Record<string, string>;
+  /** Primary community-voted positionKey from TOTY ballots & Position Awards for non-winning voted players. */
+  totyVotedPositionsByPlayerId: Record<string, string>;
 }
 
 export async function fetchDtCareerValuationContext(): Promise<{
@@ -354,6 +360,9 @@ export async function fetchDtCareerValuationContext(): Promise<{
       positionAwardCounts: res.awardsSummary?.positionAwardCounts ?? {},
       matchMvpCounts: res.awardsSummary?.matchMvpCounts ?? {},
       customTotyCardPlayerIds: res.awardsSummary?.customTotyCardPlayerIds ?? [],
+      playerAgesById: res.awardsSummary?.playerAgesById ?? {},
+      totyWinnerPositionsByPlayerId: res.awardsSummary?.totyWinnerPositionsByPlayerId ?? {},
+      totyVotedPositionsByPlayerId: res.awardsSummary?.totyVotedPositionsByPlayerId ?? {},
     },
   };
 }

@@ -102,6 +102,80 @@ export function stripPlayerPii(player: Player): Player {
   };
 }
 
+/**
+ * Computes exact integer age in years from a registered `fechaNacimiento` string,
+ * supporting ISO (`YYYY-MM-DD`, `YYYY-MM-DDTHH:mm...`), slash (`YYYY/MM/DD`),
+ * Chilean (`DD/MM/YYYY`, `DD-MM-YYYY`), and 4-digit year formats.
+ * Returns null if the input is blank, unparseable, or outside realistic bounds (15..65).
+ */
+export function calculateExactAgeFromDob(
+  dob: string | undefined | null,
+  referenceDate: Date = new Date()
+): number | null {
+  if (typeof dob !== 'string') return null;
+  const trimmed = dob.trim();
+  if (!trimmed) return null;
+
+  let year = 0;
+  let month = 1;
+  let day = 1;
+
+  // Format 1: YYYY-MM-DD, YYYY/MM/DD, or ISO timestamp YYYY-MM-DDTHH:mm:ss
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/.exec(trimmed);
+  if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else {
+    // Format 2: DD/MM/YYYY or DD-MM-YYYY (Chilean standard; auto-corrects MM/DD/YYYY if needed)
+    const dmyMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(trimmed);
+    if (dmyMatch) {
+      let first = Number(dmyMatch[1]);
+      let second = Number(dmyMatch[2]);
+      year = Number(dmyMatch[3]);
+      if (second > 12 && first <= 12) {
+        // US MM/DD/YYYY fallback
+        const tmp = first;
+        first = second;
+        second = tmp;
+      }
+      day = first;
+      month = second;
+    } else {
+      // Format 3: 4-digit birth year only
+      const yearOnlyMatch = /^(\d{4})$/.exec(trimmed);
+      if (!yearOnlyMatch) return null;
+      year = Number(yearOnlyMatch[1]);
+      month = 1;
+      day = 1;
+    }
+  }
+
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+
+  let age = refYear - year;
+  if (refMonth < month || (refMonth === month && refDay < day)) {
+    age -= 1;
+  }
+
+  if (age < 15 || age > 65) return null;
+  return age;
+}
+
 export function isAdminOrModeratorRole(role: UserRole | null | undefined): boolean {
   return role === 'admin' || role === 'moderador';
 }

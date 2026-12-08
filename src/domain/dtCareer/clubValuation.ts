@@ -10,7 +10,8 @@ import type {
   Team,
   TotyBallotRecord,
 } from '../../types/tournament';
-import { computeCommunityToty } from '../awardsEngine';
+import { computeCommunityToty, matchPlayerToPositionKey } from '../awardsEngine';
+import { calculateExactAgeFromDob } from '../tursoHelpers';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type ClubExpectations,
@@ -43,6 +44,12 @@ export interface DtValuationAwardsSummary {
   positionAwardCounts?: Record<string, number>;
   matchMvpCounts?: Record<string, number>;
   customTotyCardPlayerIds?: string[];
+  /** Exact current age in years derived server-side from registered fechaNacimiento. */
+  playerAgesById?: Record<string, number>;
+  /** Official TOTY 2026 winning slot positionKey per winning playerId. */
+  totyWinnerPositionsByPlayerId?: Record<string, string>;
+  /** Primary community-voted positionKey from TOTY ballots & Position Awards. */
+  totyVotedPositionsByPlayerId?: Record<string, string>;
 }
 
 export interface DtValuationAwardsContext {
@@ -55,7 +62,7 @@ export interface DtValuationAwardsContext {
   awardsSummary?: DtValuationAwardsSummary;
 }
 
-export const CURRENT_OVR_CALIBRATION_VERSION = 5;
+export const CURRENT_OVR_CALIBRATION_VERSION = 6;
 
 function clampAttr(v: number): number {
   return Math.max(38, Math.min(96, Math.round(v)));
@@ -845,8 +852,112 @@ export function getSportPositions(sportType: SportType): string[] {
   return ['Armador', 'Punta', 'Central', 'Opuesto', 'Líbero'];
 }
 
-function normalizePosition(rawPos: string, sportType: SportType, idx: number): string {
+const GENERIC_POSITION_LABELS = new Set<string>([
+  '',
+  '-',
+  'n/a',
+  'na',
+  'tbd',
+  'por definir',
+  'sin definir',
+  'sin posicion',
+  'ninguna',
+  'jugador',
+  'jugadora',
+  'deportista',
+  'integrante',
+]);
+
+export function isGenericPositionText(rawPos: string | undefined | null): boolean {
+  const norm = (rawPos || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  return GENERIC_POSITION_LABELS.has(norm);
+}
+
+/**
+ * Maps a canonical awards/TOTY positionKey (e.g. 'arquero', 'defensa', 'ala_pivot', 'armador')
+ * or slot key (e.g. 'defensa_1', 'punta_2') to the sport's canonical NOT F.C position string.
+ */
+export function mapAwardsPositionKeyToDtPosition(
+  positionKey: string | undefined | null,
+  sportType: SportType
+): string | null {
+  if (!positionKey || typeof positionKey !== 'string') return null;
+  const cleaned = positionKey
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/_\d+$/, '');
+
+  if (sportType === 'futbol7') {
+    if (cleaned === 'arquero' || cleaned === 'portero' || cleaned === 'por' || cleaned === 'arq') {
+      return 'POR';
+    }
+    if (cleaned === 'defensa' || cleaned === 'def') return 'DEF';
+    if (cleaned === 'mediocampista' || cleaned === 'medio' || cleaned === 'med') return 'MED';
+    if (cleaned === 'delantero' || cleaned === 'delantera' || cleaned === 'del') return 'DEL';
+    const matched = matchPlayerToPositionKey(cleaned, 'futbol7');
+    if (matched && matched !== cleaned) {
+      return mapAwardsPositionKeyToDtPosition(matched, 'futbol7');
+    }
+    return null;
+  }
+
+  if (sportType === 'basquetbol') {
+    const map: Record<string, string> = {
+      base: 'Base',
+      escolta: 'Escolta',
+      alero: 'Alero',
+      ala_pivot: 'Ala-Pívot',
+      'ala-pivot': 'Ala-Pívot',
+      pivot: 'Pívot',
+    };
+    if (map[cleaned]) return map[cleaned];
+    const matched = matchPlayerToPositionKey(cleaned, 'basquetbol');
+    return matched ? map[matched] ?? null : null;
+  }
+
+  if (sportType === 'basquetbol3x3') {
+    const map: Record<string, string> = {
+      base: 'Base',
+      escolta: 'Base',
+      alero: 'Alero',
+      ala_pivot: 'Pívot',
+      pivot: 'Pívot',
+    };
+    if (map[cleaned]) return map[cleaned];
+    const matched = matchPlayerToPositionKey(cleaned, 'basquetbol3x3');
+    return matched ? map[matched] ?? null : null;
+  }
+
+  // voleibol
+  const voleyMap: Record<string, string> = {
+    armador: 'Armador',
+    punta: 'Punta',
+    central: 'Central',
+    opuesto: 'Opuesto',
+    libero: 'Líbero',
+  };
+  if (voleyMap[cleaned]) return voleyMap[cleaned];
+  const matched = matchPlayerToPositionKey(cleaned, 'voleibol');
+  return matched ? voleyMap[matched] ?? null : null;
+}
+
+/**
+ * Parses an explicit registered web `posicion` into a canonical NOT F.C position,
+ * returning null if blank or generic (e.g. "Por definir", "Jugador", "Deportista").
+ */
+export function parseExplicitRegisteredPosition(
+  rawPos: string | undefined | null,
+  sportType: SportType
+): string | null {
+  if (isGenericPositionText(rawPos)) return null;
   const p = (rawPos || '').trim().toUpperCase();
+
   if (sportType === 'futbol7') {
     if (isGoalkeeperPositionText(p)) return 'POR';
     if (
@@ -854,6 +965,8 @@ function normalizePosition(rawPos: string, sportType: SportType, idx: number): s
       p.includes('LAT') ||
       p.includes('CEN') ||
       p.includes('CIERRE') ||
+      p.includes('ZAGUERO') ||
+      p.includes('CARRILERO') ||
       p === 'DF'
     ) {
       return 'DEF';
@@ -863,6 +976,7 @@ function normalizePosition(rawPos: string, sportType: SportType, idx: number): s
       p.includes('ATA') ||
       p.includes('EXT') ||
       p.includes('DC') ||
+      p.includes('ARIETE') ||
       p === '9'
     ) {
       return 'DEL';
@@ -872,26 +986,129 @@ function normalizePosition(rawPos: string, sportType: SportType, idx: number): s
       p.includes('VOL') ||
       p.includes('MC') ||
       p.includes('ENG') ||
-      p.includes('PIV')
+      p.includes('PIV') ||
+      p.includes('INTERIOR') ||
+      p.includes('MIXTO')
     ) {
       return 'MED';
     }
+    const viaAwards = matchPlayerToPositionKey(rawPos || '', 'futbol7');
+    return mapAwardsPositionKeyToDtPosition(viaAwards, 'futbol7');
+  }
+
+  const viaAwards = matchPlayerToPositionKey(rawPos || '', sportType);
+  if (viaAwards) {
+    return mapAwardsPositionKeyToDtPosition(viaAwards, sportType);
+  }
+  const allowed = getSportPositions(sportType);
+  const found = allowed.find((a) => p.includes(a.toUpperCase().slice(0, 3)));
+  return found ?? null;
+}
+
+function normalizePosition(rawPos: string, sportType: SportType, idx: number): string {
+  const explicit = parseExplicitRegisteredPosition(rawPos, sportType);
+  if (explicit) return explicit;
+  if (sportType === 'futbol7') {
     // When position is blank or "Por definir", assign only idx 0 as POR and distribute the rest across outfield lines
     if (idx === 0) return 'POR';
     const outfieldFallback = ['DEF', 'DEF', 'MED', 'MED', 'DEL', 'DEL'];
     return outfieldFallback[(idx - 1) % outfieldFallback.length];
   }
   const allowed = getSportPositions(sportType);
-  const found = allowed.find((a) => p.includes(a.toUpperCase().slice(0, 3)));
-  return found ?? allowed[idx % allowed.length];
+  return allowed[idx % allowed.length];
 }
 
-function computeAgeFromDob(dob: string, seed: number): number {
-  if (dob && dob.length >= 4) {
-    const year = Number(dob.slice(0, 4));
-    if (!Number.isNaN(year) && year >= 1994 && year <= 2009) {
-      return Math.max(18, Math.min(28, 2027 - year));
+/**
+ * Resolves positions for an entire club squad in two passes:
+ * - Pass 1 (Authoritative):
+ *     1) Official TOTY 2026 winning slot position (highest authority for TOTY winners)
+ *     2) Explicit registered web `posicion` (if not generic like "Por definir" / "Jugador")
+ *     3) Community-voted TOTY ballot / Position Award primary position
+ * - Pass 2 (Balanced Fallback):
+ *     Assigns remaining players without a known position to fill missing squad lines
+ *     (ensuring at least 1 POR in F7 only if none exists yet, without spawning duplicate GKs).
+ */
+function resolveClubSquadPositions(
+  realTeamPlayers: Player[],
+  sportType: SportType,
+  voteIndex: { byPlayer: Map<string, PlayerVoteSignal> }
+): Map<string, string> {
+  const resolved = new Map<string, string>();
+  const posCounts = new Map<string, number>();
+  const bumpCount = (pos: string) => {
+    posCounts.set(pos, (posCounts.get(pos) ?? 0) + 1);
+  };
+
+  // Pass 1: Known positions from TOTY winners, explicit web registration, or TOTY/award votes
+  const unassigned: Player[] = [];
+  for (const raw of realTeamPlayers) {
+    const sig = voteIndex.byPlayer.get(raw.id);
+    const fromTotyWinner = mapAwardsPositionKeyToDtPosition(sig?.totyWinnerPositionKey, sportType);
+    if (fromTotyWinner) {
+      resolved.set(raw.id, fromTotyWinner);
+      bumpCount(fromTotyWinner);
+      continue;
     }
+
+    const fromWeb = parseExplicitRegisteredPosition(raw.posicion, sportType);
+    if (fromWeb) {
+      resolved.set(raw.id, fromWeb);
+      bumpCount(fromWeb);
+      continue;
+    }
+
+    const fromTotyVotes = mapAwardsPositionKeyToDtPosition(sig?.totyVotedPositionKey, sportType);
+    if (fromTotyVotes) {
+      resolved.set(raw.id, fromTotyVotes);
+      bumpCount(fromTotyVotes);
+      continue;
+    }
+
+    unassigned.push(raw);
+  }
+
+  // Pass 2: Balanced squad fill for players whose position is still unknown
+  const sportPositions = getSportPositions(sportType);
+  const f7Outfield = ['DEF', 'MED', 'DEL'];
+  for (const raw of unassigned) {
+    let assignedPos: string;
+    if (sportType === 'futbol7') {
+      if ((posCounts.get('POR') ?? 0) === 0) {
+        assignedPos = 'POR';
+      } else {
+        assignedPos = f7Outfield.reduce((best, candidate) =>
+          (posCounts.get(candidate) ?? 0) < (posCounts.get(best) ?? 0) ? candidate : best
+        );
+      }
+    } else {
+      assignedPos = sportPositions.reduce((best, candidate) =>
+        (posCounts.get(candidate) ?? 0) < (posCounts.get(best) ?? 0) ? candidate : best
+      );
+    }
+    resolved.set(raw.id, assignedPos);
+    bumpCount(assignedPos);
+  }
+
+  return resolved;
+}
+
+export function computeAgeFromDob(
+  dob: string,
+  seed: number,
+  explicitAge?: number,
+  referenceDate?: Date
+): number {
+  if (
+    typeof explicitAge === 'number' &&
+    Number.isFinite(explicitAge) &&
+    explicitAge >= 15 &&
+    explicitAge <= 65
+  ) {
+    return Math.round(explicitAge);
+  }
+  const exact = calculateExactAgeFromDob(dob, referenceDate);
+  if (exact !== null) {
+    return exact;
   }
   return 19 + (seed % 6);
 }
@@ -904,6 +1121,8 @@ interface PlayerVoteSignal {
   positionAwardCount: number;
   matchMvpCount: number;
   hasCustomTotyCard: boolean;
+  totyWinnerPositionKey?: string;
+  totyVotedPositionKey?: string;
 }
 
 function buildAwardsVoteIndex(
@@ -914,11 +1133,13 @@ function buildAwardsVoteIndex(
   awardsContext?: DtValuationAwardsContext
 ): {
   byPlayer: Map<string, PlayerVoteSignal>;
+  playerAgesById: Map<string, number>;
   maxTotyBallots: number;
   maxMvpVotes: number;
 } {
   const allowed = new Set(disciplineIds);
   const byPlayer = new Map<string, PlayerVoteSignal>();
+  const playerAgesById = new Map<string, number>();
   const ensure = (pid: string): PlayerVoteSignal => {
     let cur = byPlayer.get(pid);
     if (!cur) {
@@ -939,8 +1160,28 @@ function buildAwardsVoteIndex(
   // 1. Pre-aggregated authoritative server summary (works for ALL public visitors!)
   const summary = awardsContext?.awardsSummary;
   if (summary) {
+    for (const [pid, ageVal] of Object.entries(summary.playerAgesById ?? {})) {
+      if (pid && typeof ageVal === 'number' && Number.isFinite(ageVal) && ageVal >= 15 && ageVal <= 65) {
+        playerAgesById.set(pid, Math.round(ageVal));
+      }
+    }
     for (const pid of summary.totyWinnerIds ?? []) {
       if (pid) ensure(pid).isTotyWinner = true;
+    }
+    for (const [pid, posKey] of Object.entries(summary.totyWinnerPositionsByPlayerId ?? {})) {
+      if (pid && posKey) {
+        const sig = ensure(pid);
+        sig.totyWinnerPositionKey = posKey;
+        sig.isTotyWinner = true;
+      }
+    }
+    for (const [pid, posKey] of Object.entries(summary.totyVotedPositionsByPlayerId ?? {})) {
+      if (pid && posKey) {
+        const sig = ensure(pid);
+        if (!sig.totyVotedPositionKey) {
+          sig.totyVotedPositionKey = posKey;
+        }
+      }
     }
     for (const pid of summary.totyRunnerUpIds ?? []) {
       if (pid) ensure(pid).isTotyRunnerUp = true;
@@ -992,6 +1233,7 @@ function buildAwardsVoteIndex(
       ensure(pid).totyBallotCount = Math.max(ensure(pid).totyBallotCount, count);
     }
 
+    const votedBestPos = new Map<string, { posKey: string; votes: number }>();
     for (const discId of disciplineIds) {
       const discBallots = rawBallots.filter((b) => b.disciplineId === discId);
       if (discBallots.length === 0) continue;
@@ -1006,13 +1248,34 @@ function buildAwardsVoteIndex(
       );
       for (const slot of community.slots) {
         if (slot.winner && slot.winner.votes > 0) {
-          ensure(slot.winner.playerId).isTotyWinner = true;
+          const sig = ensure(slot.winner.playerId);
+          sig.isTotyWinner = true;
+          if (slot.slot.positionKey) {
+            sig.totyWinnerPositionKey = slot.slot.positionKey;
+          }
         }
         for (const runner of slot.runnerUps.slice(0, 2)) {
           if (runner.votes > 0 && !ensure(runner.playerId).isTotyWinner) {
             ensure(runner.playerId).isTotyRunnerUp = true;
           }
         }
+      }
+      for (const breakdown of community.positionBreakdowns) {
+        const posKey = breakdown.position?.key;
+        if (!posKey) continue;
+        for (const cand of breakdown.candidates) {
+          if (!cand.playerId || cand.votes <= 0) continue;
+          const prev = votedBestPos.get(cand.playerId);
+          if (!prev || cand.votes > prev.votes) {
+            votedBestPos.set(cand.playerId, { posKey, votes: cand.votes });
+          }
+        }
+      }
+    }
+    for (const [pid, info] of votedBestPos.entries()) {
+      const sig = ensure(pid);
+      if (!sig.totyVotedPositionKey) {
+        sig.totyVotedPositionKey = info.posKey;
       }
     }
   }
@@ -1022,9 +1285,33 @@ function buildAwardsVoteIndex(
     ensure(v.playerId).championshipMvpCount += 1;
   }
 
+  const posAwardByPlayer = new Map<string, Map<string, number>>();
   for (const v of awardsContext?.positionAwardVotes ?? []) {
     if (!allowed.has(v.disciplineId) || !v.playerId) continue;
     ensure(v.playerId).positionAwardCount += 1;
+    if (v.positionKey) {
+      let byPos = posAwardByPlayer.get(v.playerId);
+      if (!byPos) {
+        byPos = new Map<string, number>();
+        posAwardByPlayer.set(v.playerId, byPos);
+      }
+      byPos.set(v.positionKey, (byPos.get(v.positionKey) ?? 0) + 1);
+    }
+  }
+  for (const [pid, byPos] of posAwardByPlayer.entries()) {
+    const sig = ensure(pid);
+    if (sig.totyVotedPositionKey) continue;
+    let bestKey = '';
+    let bestCount = 0;
+    for (const [posKey, count] of byPos.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestKey = posKey;
+      }
+    }
+    if (bestKey) {
+      sig.totyVotedPositionKey = bestKey;
+    }
   }
 
   for (const v of awardsContext?.mvpVotes ?? []) {
@@ -1048,7 +1335,7 @@ function buildAwardsVoteIndex(
     if (mvpTotal > maxMvpVotes) maxMvpVotes = mvpTotal;
   }
 
-  return { byPlayer, maxTotyBallots, maxMvpVotes };
+  return { byPlayer, playerAgesById, maxTotyBallots, maxMvpVotes };
 }
 
 export function computePlayerMarketValue(ovr: number, age: number, potential: number): number {
@@ -1334,16 +1621,18 @@ function computeDeterministicTalentDelta(raw: Player, seed: number): number {
  */
 function calibrateClubSquadOvrs(params: {
   realTeamPlayers: Player[];
+  resolvedPositions: Map<string, string>;
   sportType: SportType;
   teamProfile: Team2026PerformanceProfile;
   divLevel: 1 | 2 | 3;
   voteIndex: {
     byPlayer: Map<string, PlayerVoteSignal>;
+    playerAgesById: Map<string, number>;
     maxTotyBallots: number;
     maxMvpVotes: number;
   };
 }): Map<string, { ovr: number; totyTag?: string }> {
-  const { realTeamPlayers, sportType, teamProfile, divLevel, voteIndex } = params;
+  const { realTeamPlayers, resolvedPositions, sportType, teamProfile, divLevel, voteIndex } = params;
   const result = new Map<string, { ovr: number; totyTag?: string }>();
   if (realTeamPlayers.length === 0) return result;
 
@@ -1372,8 +1661,8 @@ function calibrateClubSquadOvrs(params: {
   // PASS 1: Individual raw merit score per player (anchored around teamProfile.performanceOvr - 1.8)
   const candidates: SquadCalibrationCandidate[] = realTeamPlayers.map((raw, idx) => {
     const seed = hashSeed(raw.id + raw.nombre);
-    const pos = normalizePosition(raw.posicion, sportType, idx);
-    const age = computeAgeFromDob(raw.fechaNacimiento, seed);
+    const pos = resolvedPositions.get(raw.id) ?? normalizePosition(raw.posicion, sportType, idx);
+    const age = computeAgeFromDob(raw.fechaNacimiento, seed, voteIndex.playerAgesById.get(raw.id));
     const st = raw.stats ?? {
       partidosJugados: 0,
       goles: 0,
@@ -1728,8 +2017,14 @@ export function buildDisciplineUniverse(
         return priB - priA;
       })
       .slice(0, meta.maxSquadSize);
+    const resolvedPositions = resolveClubSquadPositions(
+      realTeamPlayers,
+      meta.sportType,
+      voteIndex
+    );
     const calibratedMap = calibrateClubSquadOvrs({
       realTeamPlayers,
+      resolvedPositions,
       sportType: meta.sportType,
       teamProfile,
       divLevel,
@@ -1741,7 +2036,7 @@ export function buildDisciplineUniverse(
 
     realTeamPlayers.forEach((raw, idx) => {
       const seed = hashSeed(raw.id + raw.nombre);
-      const pos = normalizePosition(raw.posicion, meta.sportType, idx);
+      const pos = resolvedPositions.get(raw.id) ?? normalizePosition(raw.posicion, meta.sportType, idx);
       const calibrated = calibratedMap.get(raw.id) ?? {
         ovr: Math.max(52, Math.min(82, teamProfile.performanceOvr - 2 + (seed % 7) - 3)),
         totyTag: undefined,
@@ -1749,7 +2044,7 @@ export function buildDisciplineUniverse(
       const ovr = calibrated.ovr;
       const totyTag = calibrated.totyTag;
 
-      const age = computeAgeFromDob(raw.fechaNacimiento, seed);
+      const age = computeAgeFromDob(raw.fechaNacimiento, seed, voteIndex.playerAgesById.get(raw.id));
       const potential = Math.min(
         94,
         Math.max(ovr, ovr + (age <= 19 ? 8 : age <= 21 ? 5 : age <= 23 ? 3 : 1))
@@ -2097,6 +2392,7 @@ export function recalibrateCareerSaveOvrs(
   const freshClubById = new Map(fresh.clubs.map((c) => [c.id, c]));
 
   const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
+  const yearsElapsed = Math.max(0, (career.seasonYear ?? 2027) - 2027);
 
   const updatedPlayers = career.players.map((p) => {
     const ref = freshPlayerById.get(p.id);
@@ -2111,6 +2407,8 @@ export function recalibrateCareerSaveOvrs(
     }
     return {
       ...p,
+      age: ref.age + yearsElapsed,
+      yearsToGraduate: Math.max(1, ref.yearsToGraduate - yearsElapsed),
       position: ref.position,
       ovr: ref.ovr,
       potential: Math.max(ref.ovr, ref.potential),
@@ -2140,10 +2438,33 @@ export function recalibrateCareerSaveOvrs(
       ? Math.round(refClub.strengthOvr * 0.5 + avgTop * 0.5)
       : Math.round(avgTop);
 
+    // If a player's position changed via TOTY calibration (e.g., a TOTY goalkeeper was identified),
+    // ensure slot 0 in Fútbol 7 holds an actual POR when available on the squad.
+    let baseTactics = c.tactics;
+    if (meta.sportType === 'futbol7' && baseTactics.starterIds.length > 0) {
+      const slot0Player = playerById.get(baseTactics.starterIds[0]);
+      if (slot0Player && slot0Player.position !== 'POR') {
+        const bestGk = [...clubPlayers]
+          .filter((p) => p.position === 'POR')
+          .sort((a, b) => b.ovr - a.ovr)[0];
+        if (bestGk) {
+          const nextStarters = [...baseTactics.starterIds];
+          const existingIdx = nextStarters.indexOf(bestGk.id);
+          if (existingIdx > 0) {
+            nextStarters[existingIdx] = nextStarters[0];
+            nextStarters[0] = bestGk.id;
+          } else if (existingIdx === -1) {
+            nextStarters[0] = bestGk.id;
+          }
+          baseTactics = { ...baseTactics, starterIds: nextStarters };
+        }
+      }
+    }
+
     // Reconcile full starting lineup (auto-replacing any missing/transferred starters),
     // instructions, captain/set-piece takers, and presets
     const reconciledTactics = reconcileClubLineup(
-      c.tactics,
+      baseTactics,
       clubPlayers,
       career.disciplineGroup
     );

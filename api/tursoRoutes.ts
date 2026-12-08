@@ -5,6 +5,7 @@ import type { Client, InValue } from '@libsql/client';
 import { ensureTursoSchema, isTursoConfigured } from './tursoClient.ts';
 import {
   buildPlayerSearchText,
+  calculateExactAgeFromDob,
   canActorEditPlayer,
   canActorManageTransfer,
   canActorReadPlayerPii,
@@ -1205,16 +1206,27 @@ export function createTursoRouter({
         'read'
       );
 
-      const players = playersRs.rows
+      const rawPlayers = playersRs.rows
         .map((row) => safeParseJson<Player | null>(row.data_json, null))
-        .filter((p): p is Player => Boolean(p))
-        .map((p) => {
-          const stripped = stripPlayerPii(p);
-          if (stripped.fotografia && stripped.fotografia.startsWith('data:')) {
-            return { ...stripped, fotografia: '' };
-          }
-          return stripped;
-        });
+        .filter((p): p is Player => Boolean(p));
+
+      // Compute exact current age from registered fechaNacimiento BEFORE stripping DOB PII
+      const now = new Date();
+      const playerAgesById: Record<string, number> = {};
+      for (const rawPlayer of rawPlayers) {
+        const exactAge = calculateExactAgeFromDob(rawPlayer.fechaNacimiento, now);
+        if (exactAge !== null) {
+          playerAgesById[rawPlayer.id] = exactAge;
+        }
+      }
+
+      const players = rawPlayers.map((p) => {
+        const stripped = stripPlayerPii(p);
+        if (stripped.fotografia && stripped.fotografia.startsWith('data:')) {
+          return { ...stripped, fotografia: '' };
+        }
+        return stripped;
+      });
 
       const teams = teamsRs.rows
         .map((row) => safeParseJson<Team | null>(row.data_json, null))
@@ -1237,6 +1249,8 @@ export function createTursoRouter({
       const totyWinnerIds = new Set<string>();
       const totyRunnerUpIds = new Set<string>();
       const totyVoteCounts: Record<string, number> = {};
+      const totyWinnerPositionsByPlayerId: Record<string, string> = {};
+      const totyVotedPositionBest = new Map<string, { positionKey: string; votes: number }>();
 
       for (const ballot of ballots) {
         const seen = new Set<string>();
@@ -1260,10 +1274,27 @@ export function createTursoRouter({
         for (const slot of community.slots) {
           if (slot.winner && slot.winner.votes > 0) {
             totyWinnerIds.add(slot.winner.playerId);
+            if (slot.slot.positionKey) {
+              totyWinnerPositionsByPlayerId[slot.winner.playerId] = slot.slot.positionKey;
+            }
           }
           for (const runner of slot.runnerUps.slice(0, 2)) {
             if (runner.votes > 0 && !totyWinnerIds.has(runner.playerId)) {
               totyRunnerUpIds.add(runner.playerId);
+            }
+          }
+        }
+        for (const breakdown of community.positionBreakdowns) {
+          const posKey = breakdown.position?.key;
+          if (!posKey) continue;
+          for (const cand of breakdown.candidates) {
+            if (!cand.playerId || cand.votes <= 0) continue;
+            const prev = totyVotedPositionBest.get(cand.playerId);
+            if (!prev || cand.votes > prev.votes) {
+              totyVotedPositionBest.set(cand.playerId, {
+                positionKey: posKey,
+                votes: cand.votes,
+              });
             }
           }
         }
@@ -1290,10 +1321,38 @@ export function createTursoRouter({
       }
 
       const positionAwardCounts: Record<string, number> = {};
+      const posAwardVotesByPlayer = new Map<string, Map<string, number>>();
       for (const row of posAwardRs.rows) {
         const v = safeParseJson<PositionAwardVoteRecord | null>(row.data_json, null);
         if (v?.playerId) {
           positionAwardCounts[v.playerId] = (positionAwardCounts[v.playerId] ?? 0) + 1;
+          if (v.positionKey) {
+            let byPos = posAwardVotesByPlayer.get(v.playerId);
+            if (!byPos) {
+              byPos = new Map<string, number>();
+              posAwardVotesByPlayer.set(v.playerId, byPos);
+            }
+            byPos.set(v.positionKey, (byPos.get(v.positionKey) ?? 0) + 1);
+          }
+        }
+      }
+
+      const totyVotedPositionsByPlayerId: Record<string, string> = {};
+      for (const [pid, info] of totyVotedPositionBest.entries()) {
+        totyVotedPositionsByPlayerId[pid] = info.positionKey;
+      }
+      for (const [pid, byPos] of posAwardVotesByPlayer.entries()) {
+        if (totyVotedPositionsByPlayerId[pid]) continue;
+        let bestPos = '';
+        let bestCount = 0;
+        for (const [posKey, count] of byPos.entries()) {
+          if (count > bestCount) {
+            bestCount = count;
+            bestPos = posKey;
+          }
+        }
+        if (bestPos) {
+          totyVotedPositionsByPlayerId[pid] = bestPos;
         }
       }
 
@@ -1308,6 +1367,9 @@ export function createTursoRouter({
           positionAwardCounts,
           matchMvpCounts,
           customTotyCardPlayerIds,
+          playerAgesById,
+          totyWinnerPositionsByPlayerId,
+          totyVotedPositionsByPlayerId,
         },
       });
     } catch (err) {

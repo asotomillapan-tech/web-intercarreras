@@ -12,11 +12,13 @@ import {
   estimateClubExpectations,
   getPlayerFormInfo,
   getPositionAffinity,
+  mapAwardsPositionKeyToDtPosition,
   recalibrateCareerSaveOvrs,
   reconcileClubLineup,
   resolveNonClashingKitColors,
   validateSquadAddition,
 } from './clubValuation';
+import { calculateExactAgeFromDob } from '../tursoHelpers';
 import {
   getSuggestedInstructionsForPosition,
   isGoalkeeperPositionText,
@@ -2112,6 +2114,209 @@ describe('DT Career Domain Engine', () => {
       `Ed. Física player must never get Resistencia de Materiales: ${examThread.subject}`
     );
   });
+
+  it('NOT F.C: syncs exact registered web ages (DOB + server-derived ages) and assigns positions from TOTY winners & votes', () => {
+    // 1. Exact age parsing across ISO, Chilean DD/MM/YYYY, and birthday boundary dates
+    const refDate = new Date(2026, 5, 15); // June 15, 2026
+    assert.equal(calculateExactAgeFromDob('2004-06-15', refDate), 22); // Birthday today -> 22
+    assert.equal(calculateExactAgeFromDob('2004-06-16', refDate), 21); // Birthday tomorrow -> 21
+    assert.equal(calculateExactAgeFromDob('10/03/2003', refDate), 23); // Chilean DD/MM/YYYY
+    assert.equal(calculateExactAgeFromDob('25-11-1996', refDate), 29); // Older student not clamped down to 28
+    assert.equal(calculateExactAgeFromDob('2009-02-01', refDate), 17); // Younger freshman not clamped up to 18
+    assert.equal(calculateExactAgeFromDob('', refDate), null);
+
+    // 2. TOTY position mapping across sports
+    assert.equal(mapAwardsPositionKeyToDtPosition('arquero', 'futbol7'), 'POR');
+    assert.equal(mapAwardsPositionKeyToDtPosition('defensa_2', 'futbol7'), 'DEF');
+    assert.equal(mapAwardsPositionKeyToDtPosition('mediocampista_1', 'futbol7'), 'MED');
+    assert.equal(mapAwardsPositionKeyToDtPosition('delantero_2', 'futbol7'), 'DEL');
+    assert.equal(mapAwardsPositionKeyToDtPosition('ala_pivot', 'basquetbol'), 'Ala-Pívot');
+    assert.equal(mapAwardsPositionKeyToDtPosition('libero', 'voleibol'), 'Líbero');
+    assert.equal(mapAwardsPositionKeyToDtPosition('armador', 'voleibol'), 'Armador');
+
+    // 3. Squad build: players with generic "Por definir" positions + stripped DOB PII
+    //    must receive exact server-derived ages and TOTY-based positions (without duplicate random GKs!)
+    const teams = makeMockTeams();
+    const emptyStats = {
+      partidosJugados: 6,
+      goles: 0,
+      asistencias: 0,
+      tarjetasAmarillas: 0,
+      tarjetasRojas: 0,
+      puntos: 0,
+      rebotes: 0,
+      triples: 0,
+      faltas: 0,
+      aces: 0,
+      bloqueos: 0,
+    };
+    const mkPlayer = (
+      id: string,
+      nombre: string,
+      posicion: string,
+      fechaNacimiento: string,
+      dorsal: number
+    ): Player => ({
+      id,
+      teamId: 't-d1-0',
+      disciplineId: 'f7-h-1',
+      dorsal,
+      posicion,
+      nombre,
+      apellidoPaterno: 'UFRO',
+      apellidoMaterno: 'Test',
+      carrera: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      rut: '',
+      numeroMatricula: '',
+      correoInstitucional: '',
+      nivelAcademico: 'Pregrado',
+      fechaNacimiento,
+      fotografia: '',
+      esSeleccionadoUfro: false,
+      stats: { ...emptyStats },
+    });
+
+    const realPlayers: Player[] = [
+      // Stripped fechaNacimiento (like public API) + generic posicion -> must use server age + TOTY winner pos!
+      mkPlayer('p-toty-gk', 'Bastián', 'Por definir', '', 1),
+      mkPlayer('p-toty-fwd', 'Matías', 'Deportista', '', 9),
+      mkPlayer('p-voted-def', 'Diego', 'Jugador', '', 4),
+      mkPlayer('p-pos-award-med', 'Tomás', 'Por definir', '', 8),
+      // Explicit registered DOB + explicit position
+      mkPlayer('p-explicit-def', 'Felipe', 'Defensa Central', '2001-01-10', 5),
+      // Unassigned generic players (must NOT create a 2nd random POR since p-toty-gk is already POR!)
+      mkPlayer('p-gen-1', 'Lucas', 'Por definir', '', 14),
+      mkPlayer('p-gen-2', 'Nicolás', 'Por definir', '', 15),
+    ];
+
+    const expectedExplicitAge = calculateExactAgeFromDob('2001-01-10')!;
+
+    const { clubs, players } = buildDisciplineUniverse(
+      'f7-h',
+      teams,
+      realPlayers,
+      [] as Match[],
+      {
+        awardsSummary: {
+          totyWinnerIds: ['p-toty-gk', 'p-toty-fwd'],
+          totyWinnerPositionsByPlayerId: {
+            'p-toty-gk': 'arquero',
+            'p-toty-fwd': 'delantero',
+          },
+          totyVotedPositionsByPlayerId: {
+            'p-voted-def': 'defensa',
+            'p-pos-award-med': 'mediocampista',
+          },
+          playerAgesById: {
+            'p-toty-gk': 24,
+            'p-toty-fwd': 20,
+            'p-voted-def': 27,
+            'p-pos-award-med': 19,
+            'p-gen-1': 22,
+          },
+        },
+      }
+    );
+
+    const byId = new Map(players.map((p) => [p.id, p]));
+    assert.equal(byId.get('p-toty-gk')?.position, 'POR', 'TOTY GK winner must be assigned POR');
+    assert.equal(byId.get('p-toty-gk')?.age, 24, 'TOTY GK must match server-derived web age');
+    assert.equal(byId.get('p-toty-fwd')?.position, 'DEL', 'TOTY FWD winner must be assigned DEL');
+    assert.equal(byId.get('p-toty-fwd')?.age, 20, 'TOTY FWD must match server-derived web age');
+    assert.equal(byId.get('p-voted-def')?.position, 'DEF', 'TOTY voted defender must be assigned DEF');
+    assert.equal(byId.get('p-voted-def')?.age, 27, 'Older real student age (27) must be preserved');
+    assert.equal(byId.get('p-pos-award-med')?.position, 'MED', 'Position award midfielder must be assigned MED');
+    assert.equal(byId.get('p-explicit-def')?.position, 'DEF', 'Explicit registered web position must be honored');
+    assert.equal(byId.get('p-explicit-def')?.age, expectedExplicitAge, 'Explicit DOB must compute exact current age');
+    assert.equal(byId.get('p-gen-1')?.age, 22);
+    assert.notEqual(byId.get('p-gen-1')?.position, 'POR', 'Generic fallback must not spawn duplicate POR when TOTY GK exists');
+    assert.notEqual(byId.get('p-gen-2')?.position, 'POR', 'Generic fallback must not spawn duplicate POR when TOTY GK exists');
+
+    // 4. Raw TOTY ballots path (client-side/admin) also assigns TOTY winner positions
+    const rawBallotUniverse = buildDisciplineUniverse('f7-h', teams, realPlayers, [] as Match[], {
+      totyBallots: [
+        {
+          id: 'b1',
+          disciplineId: 'f7-h-1',
+          temporada: '2026',
+          voterUid: 'u1',
+          selections: {
+            arquero: 'p-toty-gk',
+            defensa_1: 'p-voted-def',
+            mediocampista_1: 'p-pos-award-med',
+            delantero_1: 'p-toty-fwd',
+          },
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+    });
+    const rawById = new Map(rawBallotUniverse.players.map((p) => [p.id, p]));
+    assert.equal(rawById.get('p-toty-gk')?.position, 'POR');
+    assert.equal(rawById.get('p-toty-fwd')?.position, 'DEL');
+    assert.equal(rawById.get('p-voted-def')?.position, 'DEF');
+    assert.equal(rawById.get('p-pos-award-med')?.position, 'MED');
+
+    // 5. Save migration (v5 -> v6) updates ages (accounting for seasons elapsed) & puts newly-identified TOTY POR in slot 0
+    const initialCareer = createNewCareerState({
+      managerName: 'DT Test',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+    // Simulate an older v5 save in season 2028 where p-toty-gk had wrong age=19, wrong position='DEL', and was NOT in slot 0
+    const outdatedSave = {
+      ...initialCareer,
+      seasonYear: 2028,
+      ovrCalibrationVersion: 5,
+      players: initialCareer.players.map((p) =>
+        p.id === 'p-toty-gk'
+          ? { ...p, age: 19, position: 'DEL' }
+          : p.id === 'p-toty-fwd'
+            ? { ...p, age: 25, position: 'POR' }
+            : p
+      ),
+      clubs: initialCareer.clubs.map((c) => {
+        if (c.id !== 't-d1-0') return c;
+        const starters = c.tactics.starterIds.filter((id) => id !== 'p-toty-fwd' && id !== 'p-toty-gk');
+        return {
+          ...c,
+          tactics: {
+            ...c.tactics,
+            starterIds: ['p-toty-fwd', 'p-toty-gk', ...starters].slice(0, 7),
+          },
+        };
+      }),
+    };
+
+    const migrated = recalibrateCareerSaveOvrs(outdatedSave, teams, realPlayers, [] as Match[], {
+      awardsSummary: {
+        totyWinnerIds: ['p-toty-gk', 'p-toty-fwd'],
+        totyWinnerPositionsByPlayerId: {
+          'p-toty-gk': 'arquero',
+          'p-toty-fwd': 'delantero',
+        },
+        playerAgesById: {
+          'p-toty-gk': 24,
+          'p-toty-fwd': 20,
+        },
+      },
+    });
+    assert.equal(migrated.ovrCalibrationVersion, CURRENT_OVR_CALIBRATION_VERSION);
+    const migGk = migrated.players.find((p) => p.id === 'p-toty-gk')!;
+    const migFwd = migrated.players.find((p) => p.id === 'p-toty-fwd')!;
+    const migClub = migrated.clubs.find((c) => c.id === 't-d1-0')!;
+    assert.equal(migGk.position, 'POR', 'Migrated save must restore TOTY POR position');
+    assert.equal(migGk.age, 25, 'Season 2028 migrated age must equal web age (24) + 1 season elapsed');
+    assert.equal(migFwd.position, 'DEL', 'Migrated save must restore TOTY DEL position');
+    assert.equal(migFwd.age, 21, 'Season 2028 migrated age must equal web age (20) + 1 season elapsed');
+    assert.equal(migClub.tactics.starterIds[0], 'p-toty-gk', 'Migrated F7 lineup must place TOTY POR in goalkeeper slot 0');
+  });
 });
+
 
 

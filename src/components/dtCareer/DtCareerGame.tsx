@@ -55,6 +55,7 @@ import {
   CURRENT_OVR_CALIBRATION_VERSION,
   formatClp,
   getClubAverageOvr,
+  isGenericPositionText,
   pickContrastingAwayColor,
   recalibrateCareerSaveOvrs,
   reconcileClubLineup,
@@ -280,6 +281,11 @@ export function DtCareerGame({
           ? {
               ...existing,
               ...p,
+              fechaNacimiento: p.fechaNacimiento || existing.fechaNacimiento,
+              posicion:
+                p.posicion && !isGenericPositionText(p.posicion)
+                  ? p.posicion
+                  : existing.posicion || p.posicion,
               esSeleccionadoUfro: Boolean(existing.esSeleccionadoUfro || p.esSeleccionadoUfro),
             }
           : p
