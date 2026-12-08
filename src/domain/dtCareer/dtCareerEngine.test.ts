@@ -72,6 +72,7 @@ import {
   evaluatePerformanceClauses,
   evaluateSponsorProgress,
   getGraduatingPlayers,
+  getUfroExamContextForCareer,
   loanPlayerToLowerDivision,
   maybeGenerateExamEventThread,
   maybeSendGraduationWarningThread,
@@ -2035,6 +2036,80 @@ describe('DT Career Domain Engine', () => {
       nextSeason.seasonHistory?.length,
       endOfYear.seasonHistory?.length,
       'seasonHistory must persist across seasons'
+    );
+  });
+
+  it('NOT F.C: matches UFRO exam permission subjects and tasks strictly to each player career curriculum', () => {
+    // Pedagogía en Educación Física must NEVER receive engineering subjects like Resistencia de Materiales
+    for (let i = 0; i < 6; i += 1) {
+      const ctx = getUfroExamContextForCareer(
+        'Pedagogía en Educación Física, Deportes y Recreación',
+        () => i / 6
+      );
+      assert.notEqual(ctx.subjectName, 'Resistencia de Materiales');
+      assert.notEqual(ctx.subjectName, 'Derecho Procesal Civil');
+      assert.ok(
+        [
+          'Fisiología del Ejercicio',
+          'Biomecánica del Movimiento Humano',
+          'Anatomía Funcional Aplicada',
+          'Teoría y Metodología del Entrenamiento Deportivo',
+          'Didáctica de los Deportes Colectivos',
+          'Evaluación de la Condición Física y Salud',
+        ].includes(ctx.subjectName),
+        `Unexpected Ed. Física subject: ${ctx.subjectName}`
+      );
+      assert.ok(
+        !ctx.taskPhrase.includes('entrega de laboratorio'),
+        `Ed. Física task phrase should fit the career, got: ${ctx.taskPhrase}`
+      );
+    }
+
+    // Disambiguation checks across similar UFRO degree names
+    const vet = getUfroExamContextForCareer('Medicina Veterinaria', () => 0);
+    const med = getUfroExamContextForCareer('Medicina', () => 0);
+    assert.ok(vet.subjectName.includes('Veterinaria'));
+    assert.equal(med.subjectName, 'Anatomía Humana');
+
+    const qf = getUfroExamContextForCareer('Química y Farmacia', () => 0);
+    const icq = getUfroExamContextForCareer('Ingeniería Civil Química', () => 0);
+    assert.ok(qf.subjectName.includes('Farmacología'));
+    assert.equal(icq.subjectName, 'Operaciones Unitarias');
+
+    const pedMat = getUfroExamContextForCareer('Pedagogía en Matemática', () => 0.55);
+    const icm = getUfroExamContextForCareer('Ingeniería Civil Matemática', () => 0);
+    assert.equal(pedMat.subjectName, 'Didáctica de la Matemática');
+    assert.equal(icm.subjectName, 'Análisis Real');
+
+    const der = getUfroExamContextForCareer('Derecho', () => 0);
+    assert.ok(der.subjectName.includes('Derecho'));
+    assert.ok(!der.taskPhrase.includes('laboratorio'));
+
+    const agro = getUfroExamContextForCareer('Agronomía', () => 0);
+    assert.ok(agro.taskPhrase.includes('Maquehue'));
+
+    const mec = getUfroExamContextForCareer('Ingeniería Civil Mecánica', () => 0);
+    assert.equal(mec.subjectName, 'Resistencia de Materiales');
+
+    // End-to-end thread generation for an Ed. Física squad
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    const state = createNewCareerState({
+      managerName: 'Profe EdFis',
+      gender: 'Femenino',
+      career: 'Pedagogía en Educación Física, Deportes y Recreación',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players,
+      selectedClubId: 't-d1-0',
+    });
+    const withExam = maybeGenerateExamEventThread(state, () => 0.2, true);
+    const examThread = withExam.threads.find((t) => t.id.startsWith('thr-exam-'));
+    assert.ok(examThread, 'Exam thread must be created when forceTrigger is true');
+    assert.ok(
+      !examThread.subject.includes('Resistencia de Materiales'),
+      `Ed. Física player must never get Resistencia de Materiales: ${examThread.subject}`
     );
   });
 });

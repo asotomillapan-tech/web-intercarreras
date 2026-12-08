@@ -882,16 +882,784 @@ export function applyPostMatchPressReply(
 // 5. EVENTOS UNIVERSITARIOS REALES (CERTÁMENES Y SEMANAS CRÍTICAS)
 // ---------------------------------------------------------------------------
 
-const UFRO_EXAMS = [
-  'Cálculo Multivariable',
-  'Anatomía Humana',
-  'Derecho Procesal',
-  'Macroeconomía II',
-  'Fisiología del Ejercicio',
-  'Estructura de Datos',
-  'Bioquímica General',
-  'Resistencia de Materiales',
+interface UfroCareerCurriculum {
+  /** Lowercased, accent-free substrings; first entry where every token matches wins (ordered most-specific first). */
+  matchTokens: string[];
+  subjects: string[];
+  tasks: string[];
+}
+
+function normalizeCareerText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+const UFRO_CAREER_CURRICULA: UfroCareerCurriculum[] = [
+  // --- Salud & Ciencias Biológicas (specific before general) ---
+  {
+    matchTokens: ['medicina', 'veterinaria'],
+    subjects: [
+      'Anatomía Veterinaria Comparada',
+      'Patología Clínica Veterinaria',
+      'Medicina de Pequeños Animales',
+      'Producción y Sanidad Bovina',
+      'Farmacología Veterinaria',
+      'Parasitología Animal',
+    ],
+    tasks: [
+      'paso práctico clínico veterinario',
+      'salida a terreno en Campo Experimental Maquehue',
+      'entrega de informe de patología',
+    ],
+  },
+  {
+    matchTokens: ['medicina'],
+    subjects: [
+      'Anatomía Humana',
+      'Fisiopatología Clínica',
+      'Semiología Médica',
+      'Medicina Interna',
+      'Farmacología Clínica',
+      'Patología General',
+    ],
+    tasks: [
+      'paso práctico clínico',
+      'rotación en campo clínico',
+      'entrega de análisis de caso clínico',
+    ],
+  },
+  {
+    matchTokens: ['odontologia'],
+    subjects: [
+      'Anatomía de Cabeza y Cuello',
+      'Operatoria Dental',
+      'Endodoncia Preclínica',
+      'Periodoncia Clínica',
+      'Patología Oral y Maxilofacial',
+      'Prótesis Fija y Removible',
+    ],
+    tasks: [
+      'paso práctico preclínico',
+      'atención evaluada en Clínica Odontológica UFRO',
+      'entrega de ficha clínica',
+    ],
+  },
+  {
+    matchTokens: ['enfermeria'],
+    subjects: [
+      'Enfermería Médico-Quirúrgica',
+      'Fisiopatología Clínica',
+      'Farmacología para Enfermería',
+      'Salud Familiar y Comunitaria',
+      'Cuidados de Enfermería en Urgencias',
+      'Anatomía y Fisiología Humana',
+    ],
+    tasks: [
+      'paso práctico clínico',
+      'entrega de proceso de atención de enfermería',
+      'simulación clínica evaluada',
+    ],
+  },
+  {
+    matchTokens: ['kinesiologia'],
+    subjects: [
+      'Biomecánica y Kinesiología del Movimiento',
+      'Evaluación Kinésica Musculoesquelética',
+      'Neurorrehabilitación',
+      'Fisioterapia y Agentes Físicos',
+      'Kinesiología Cardiorrespiratoria',
+      'Anatomía Funcional',
+    ],
+    tasks: [
+      'paso práctico clínico',
+      'evaluación de caso kinésico',
+      'laboratorio de biomecánica',
+    ],
+  },
+  {
+    matchTokens: ['nutricion'],
+    subjects: [
+      'Dietoterapia del Adulto',
+      'Bioquímica de la Nutrición',
+      'Evaluación del Estado Nutricional',
+      'Bromatología y Tecnología de Alimentos',
+      'Nutrición Materno-Infantil',
+      'Fisiopatología Nutricional',
+    ],
+    tasks: [
+      'entrega de minuta dietoterapéutica',
+      'laboratorio de bromatología',
+      'evaluación de caso nutricional',
+    ],
+  },
+  {
+    matchTokens: ['obstetricia'],
+    subjects: [
+      'Obstetricia Fisiológica',
+      'Ginecología Clínica',
+      'Neonatología y Cuidados del Recién Nacido',
+      'Salud Sexual y Reproductiva',
+      'Farmacología Obstétrica',
+      'Atención Primaria Materno-Infantil',
+    ],
+    tasks: [
+      'paso práctico en sala de simulación',
+      'turno clínico evaluado',
+      'entrega de caso obstétrico',
+    ],
+  },
+  {
+    matchTokens: ['fonoaudiologia'],
+    subjects: [
+      'Audiología Clínica',
+      'Trastornos del Lenguaje Infantil',
+      'Motricidad Orofacial',
+      'Neurología Aplicada a la Fonoaudiología',
+      'Evaluación y Terapia de la Voz',
+      'Fonética y Fonología Clínica',
+    ],
+    tasks: [
+      'paso práctico clínico',
+      'informe de evaluación fonoaudiológica',
+      'análisis de caso clínico',
+    ],
+  },
+  {
+    matchTokens: ['tecnologia', 'medica'],
+    subjects: [
+      'Hematología Clínica',
+      'Microbiología y Parasitología Clínica',
+      'Bioquímica Clínica',
+      'Inmunología Diagnóstica',
+      'Imagenología y Física Médica',
+      'Gestión de Calidad en Laboratorio Clínico',
+    ],
+    tasks: [
+      'paso práctico de laboratorio clínico',
+      'informe de diagnóstico hematológico',
+      'control práctico de microscopía',
+    ],
+  },
+  {
+    matchTokens: ['terapia', 'ocupacional'],
+    subjects: [
+      'Ciencia de la Ocupación',
+      'Evaluación e Intervención en Terapia Ocupacional',
+      'Ortesis y Ayudas Técnicas',
+      'Salud Mental y Rehabilitación Psicosocial',
+      'Terapia Ocupacional Infanto-Juvenil',
+      'Ergonomía e Inclusión Laboral',
+    ],
+    tasks: [
+      'paso práctico clínico',
+      'entrega de plan de intervención ocupacional',
+      'taller de confección de ortesis',
+    ],
+  },
+  {
+    matchTokens: ['quimica', 'farmacia'],
+    subjects: [
+      'Farmacología General y Clínica',
+      'Química Farmacéutica',
+      'Tecnología Farmacéutica',
+      'Biofarmacia y Farmacocinética',
+      'Química Analítica Instrumental',
+      'Toxicología Clínica',
+    ],
+    tasks: [
+      'entrega de laboratorio galénico',
+      'informe de análisis químico instrumental',
+      'paso práctico de farmacología',
+    ],
+  },
+  {
+    matchTokens: ['bioquimica'],
+    subjects: [
+      'Bioquímica Metabólica',
+      'Biología Molecular',
+      'Enzimología y Cinética',
+      'Química Orgánica Avanzada',
+      'Inmunología Celular',
+      'Genética Molecular',
+    ],
+    tasks: [
+      'entrega de laboratorio de biología molecular',
+      'informe experimental de enzimología',
+      'seminario de investigación bioquímica',
+    ],
+  },
+
+  // --- Pedagogías (specific before Ingeniería/Ciencias) ---
+  {
+    matchTokens: ['educacion', 'fisica'],
+    subjects: [
+      'Fisiología del Ejercicio',
+      'Biomecánica del Movimiento Humano',
+      'Anatomía Funcional Aplicada',
+      'Teoría y Metodología del Entrenamiento Deportivo',
+      'Didáctica de los Deportes Colectivos',
+      'Evaluación de la Condición Física y Salud',
+    ],
+    tasks: [
+      'evaluación práctica en gimnasio',
+      'entrega de planificación de entrenamiento',
+      'control teórico-práctico de fisiología',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia', 'castellano'],
+    subjects: [
+      'Gramática Española',
+      'Literatura Hispanoamericana',
+      'Teoría Literaria',
+      'Lingüística Aplicada',
+      'Didáctica de la Lengua y la Literatura',
+      'Análisis del Discurso',
+    ],
+    tasks: [
+      'control de lectura',
+      'entrega de planificación didáctica',
+      'ensayo de análisis literario',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia', 'ciencias'],
+    subjects: [
+      'Didáctica de las Ciencias Naturales',
+      'Biología Celular y Evolución',
+      'Química General e Inorgánica',
+      'Física Experimental Escolar',
+      'Currículum y Evaluación Educativa',
+      'Laboratorio de Enseñanza Científica',
+    ],
+    tasks: [
+      'entrega de laboratorio docente',
+      'planificación de unidad didáctica',
+      'informe de práctica pedagógica',
+    ],
+  },
+  {
+    matchTokens: ['educacion', 'diferencial'],
+    subjects: [
+      'Evaluación Psicopedagógica',
+      'Necesidades Educativas Especiales',
+      'Didáctica de la Lectoescritura Inclusiva',
+      'Neurociencia Aplicada a la Educación',
+      'Diseño Universal para el Aprendizaje (DUA)',
+      'Inclusión Escolar y Diversidad',
+    ],
+    tasks: [
+      'entrega de informe psicopedagógico',
+      'planificación de aula inclusiva',
+      'análisis de caso educativo',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia', 'historia'],
+    subjects: [
+      'Historia de Chile Contemporáneo',
+      'Geografía Humana y Territorial',
+      'Historiografía y Teoría de la Historia',
+      'Historia de América Latina',
+      'Formación Ciudadana y Educación Cívica',
+      'Didáctica de la Historia y Geografía',
+    ],
+    tasks: [
+      'control de lectura',
+      'entrega de ensayo historiográfico',
+      'planificación de práctica pedagógica',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia', 'ingles'],
+    subjects: [
+      'English Grammar and Morphosyntax',
+      'Phonetics and Phonology',
+      'Applied Linguistics',
+      'Literature in English',
+      'Teaching English as a Foreign Language (TEFL)',
+      'Academic Writing and Discourse',
+    ],
+    tasks: [
+      'presentación oral evaluada',
+      'entrega de ensayo académico en inglés',
+      'planificación de clase práctica',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia', 'matematica'],
+    subjects: [
+      'Álgebra Lineal y Estructuras',
+      'Cálculo Diferencial e Integral',
+      'Geometría Euclidiana y Analítica',
+      'Didáctica de la Matemática',
+      'Probabilidad y Estadística Escolar',
+      'Teoría de Números',
+    ],
+    tasks: [
+      'entrega de guía de demostraciones',
+      'planificación didáctica de práctica',
+      'taller evaluado de resolución de problemas',
+    ],
+  },
+  {
+    matchTokens: ['pedagogia'],
+    subjects: [
+      'Currículum y Evaluación Educacional',
+      'Psicología del Aprendizaje',
+      'Didáctica General',
+      'Políticas Educativas en Chile',
+      'Taller de Práctica Pedagógica',
+    ],
+    tasks: [
+      'entrega de planificación de práctica',
+      'control de lectura',
+      'informe de reflexión pedagógica',
+    ],
+  },
+
+  // --- Facultad de Ciencias Jurídicas y Empresariales ---
+  {
+    matchTokens: ['derecho'],
+    subjects: [
+      'Derecho Procesal Civil',
+      'Derecho Civil (Obligaciones y Contratos)',
+      'Derecho Constitucional',
+      'Derecho Penal Parte General',
+      'Derecho Administrativo',
+      'Litigación Oral y Clínica Jurídica',
+    ],
+    tasks: [
+      'interrogación oral',
+      'entrega de informe jurídico',
+      'control de lectura y jurisprudencia',
+    ],
+  },
+  {
+    matchTokens: ['contador'],
+    subjects: [
+      'Contabilidad Financiera Avanzada',
+      'Auditoría de Estados Financieros',
+      'Derecho Tributario',
+      'Costos y Presupuestos',
+      'Normas Internacionales de Información Financiera (NIIF)',
+      'Control Interno y Gestión',
+    ],
+    tasks: [
+      'entrega de informe de auditoría',
+      'caso práctico tributario',
+      'taller de estados financieros',
+    ],
+  },
+  {
+    matchTokens: ['comercial'],
+    subjects: [
+      'Macroeconomía II',
+      'Finanzas Corporativas',
+      'Econometría Aplicada',
+      'Marketing Estratégico',
+      'Dirección Estratégica',
+      'Microeconomía Intermedia',
+    ],
+    tasks: [
+      'entrega de caso financiero',
+      'presentación de plan estratégico',
+      'control de taller aplicado',
+    ],
+  },
+
+  // --- Facultad de Ciencias Agropecuarias y Medioambiente ---
+  {
+    matchTokens: ['agronomia'],
+    subjects: [
+      'Edafología y Fertilidad de Suelos',
+      'Fisiología Vegetal',
+      'Fitopatología',
+      'Producción Animal y Praderas',
+      'Fruticultura Templada',
+      'Entomología Agrícola',
+    ],
+    tasks: [
+      'salida a terreno en Campo Experimental Maquehue',
+      'entrega de laboratorio de suelos',
+      'informe técnico de cultivo',
+    ],
+  },
+  {
+    matchTokens: ['recursos', 'naturales'],
+    subjects: [
+      'Ecología de Ecosistemas',
+      'Sistemas de Información Geográfica (SIG)',
+      'Manejo de Cuencas Hidrográficas',
+      'Evaluación de Impacto Ambiental',
+      'Conservación de la Biodiversidad',
+      'Ordenamiento Territorial',
+    ],
+    tasks: [
+      'salida a terreno',
+      'entrega de cartografía SIG',
+      'informe de evaluación ambiental',
+    ],
+  },
+
+  // --- Facultad de Ingeniería y Ciencias (specific specialties first) ---
+  {
+    matchTokens: ['ingenieria', 'biotecnologia'],
+    subjects: [
+      'Ingeniería de Bioprocesos',
+      'Microbiología Aplicada',
+      'Cinética Enzimática y Biorreactores',
+      'Biología Molecular',
+      'Bioseparaciones',
+      'Fenómenos de Transporte en Biosistemas',
+    ],
+    tasks: [
+      'entrega de laboratorio de bioprocesos',
+      'informe técnico de biorreactores',
+      'control de laboratorio',
+    ],
+  },
+  {
+    matchTokens: ['biotecnologia'],
+    subjects: [
+      'Ingeniería Genética',
+      'Bioprocesos Microbianos',
+      'Biología Celular y Molecular',
+      'Bioinformática Aplicada',
+      'Cultivo de Tejidos Vegetales',
+      'Microbiología Industrial',
+    ],
+    tasks: [
+      'entrega de laboratorio de biología molecular',
+      'informe de bioprocesos',
+      'control experimental',
+    ],
+  },
+  {
+    matchTokens: ['informatica'],
+    subjects: [
+      'Estructuras de Datos y Algoritmos',
+      'Ingeniería de Software',
+      'Bases de Datos Relacionales',
+      'Sistemas Operativos',
+      'Redes de Computadores',
+      'Arquitectura de Software',
+    ],
+    tasks: [
+      'entrega de laboratorio de programación',
+      'cierre de sprint de proyecto de software',
+      'control práctico de algoritmos',
+    ],
+  },
+  {
+    matchTokens: ['telematica'],
+    subjects: [
+      'Redes de Datos y Enrutamiento',
+      'Seguridad Informática y Criptografía',
+      'Comunicaciones Inalámbricas',
+      'Arquitectura de Sistemas Distribuidos',
+      'Protocolos TCP/IP',
+      'Señales y Sistemas',
+    ],
+    tasks: [
+      'entrega de laboratorio de redes',
+      'configuración evaluada de servidores',
+      'informe técnico de telecomunicaciones',
+    ],
+  },
+  {
+    matchTokens: ['electronica'],
+    subjects: [
+      'Circuitos Electrónicos Analógicos',
+      'Sistemas Digitales y Microcontroladores',
+      'Procesamiento Digital de Señales',
+      'Teoría de Control Automático',
+      'Telecomunicaciones',
+      'Electromagnetismo Aplicado',
+    ],
+    tasks: [
+      'entrega de laboratorio de circuitos',
+      'montaje práctico en placa',
+      'informe técnico de instrumentación',
+    ],
+  },
+  {
+    matchTokens: ['electrica'],
+    subjects: [
+      'Máquinas Eléctricas',
+      'Sistemas Eléctricos de Potencia',
+      'Análisis de Redes Eléctricas',
+      'Electrónica de Potencia',
+      'Protecciones Eléctricas',
+      'Control Automático',
+    ],
+    tasks: [
+      'entrega de laboratorio eléctrico',
+      'informe de simulación de redes',
+      'taller evaluado de potencia',
+    ],
+  },
+  {
+    matchTokens: ['mecanica'],
+    subjects: [
+      'Resistencia de Materiales',
+      'Termodinámica Aplicada',
+      'Mecánica de Fluidos',
+      'Transferencia de Calor',
+      'Diseño de Elementos de Máquinas',
+      'Dinámica de Sistemas Mecánicos',
+    ],
+    tasks: [
+      'entrega de laboratorio de materiales',
+      'informe de diseño mecánico CAD',
+      'taller de termodinámica',
+    ],
+  },
+  {
+    matchTokens: ['construccion'],
+    subjects: [
+      'Hormigón Armado y Tecnología del Hormigón',
+      'Mecánica de Suelos',
+      'Topografía y Geomensura',
+      'Presupuestos y Programación de Obras',
+      'Edificación y Normativa Constructiva',
+      'Resistencia de Materiales',
+    ],
+    tasks: [
+      'entrega de laboratorio de mecánica de suelos',
+      'entrega de cubicación y presupuesto de obra',
+      'levantamiento práctico de topografía',
+    ],
+  },
+  {
+    matchTokens: ['ambiental'],
+    subjects: [
+      'Hidrología e Hidráulica Ambiental',
+      'Tratamiento de Aguas Residuales',
+      'Evaluación de Impacto Ambiental',
+      'Química Ambiental',
+      'Gestión de Residuos Sólidos',
+      'Mecánica de Fluidos',
+    ],
+    tasks: [
+      'entrega de laboratorio de aguas',
+      'informe de evaluación de impacto ambiental',
+      'taller de modelación hidrológica',
+    ],
+  },
+  {
+    matchTokens: ['industrial'],
+    subjects: [
+      'Investigación de Operaciones',
+      'Gestión de Operaciones y Logística',
+      'Evaluación de Proyectos',
+      'Probabilidades y Estadística Aplicada',
+      'Microeconomía y Finanzas',
+      'Simulación de Procesos',
+    ],
+    tasks: [
+      'entrega de proyecto de taller industrial',
+      'caso práctico de optimización',
+      'informe de evaluación económica',
+    ],
+  },
+  {
+    matchTokens: ['quimica'],
+    subjects: [
+      'Operaciones Unitarias',
+      'Fenómenos de Transporte',
+      'Termodinámica Química',
+      'Diseño de Reactores Químicos',
+      'Balance de Materia y Energía',
+      'Control de Procesos Químicos',
+    ],
+    tasks: [
+      'entrega de laboratorio de procesos',
+      'informe de balance de materia',
+      'taller de diseño de reactores',
+    ],
+  },
+  {
+    matchTokens: ['matematica'],
+    subjects: [
+      'Análisis Real',
+      'Ecuaciones Diferenciales Parciales',
+      'Optimización Lineal y No Lineal',
+      'Álgebra Abstracta',
+      'Análisis Numérico',
+      'Teoría de Probabilidades',
+    ],
+    tasks: [
+      'entrega de taller matemático',
+      'control de demostraciones',
+      'informe de modelamiento numérico',
+    ],
+  },
+  {
+    matchTokens: ['fisica'],
+    subjects: [
+      'Mecánica Clásica Avanzada',
+      'Física Cuántica',
+      'Electrodinámica',
+      'Termodinámica y Mecánica Estadística',
+      'Óptica y Fotónica',
+      'Métodos Matemáticos de la Física',
+    ],
+    tasks: [
+      'entrega de laboratorio de física experimental',
+      'informe de mediciones ópticas',
+      'ayudantía evaluada',
+    ],
+  },
+  {
+    matchTokens: ['plan', 'comun'],
+    subjects: [
+      'Cálculo Multivariable',
+      'Álgebra Lineal',
+      'Física Mecánica',
+      'Ecuaciones Diferenciales',
+      'Fundamentos de Programación',
+      'Electromagnetismo',
+    ],
+    tasks: [
+      'entrega de laboratorio de física',
+      'ayudantía evaluada de cálculo',
+      'control práctico de programación',
+    ],
+  },
+  {
+    matchTokens: ['ingenieria'],
+    subjects: [
+      'Cálculo Multivariable',
+      'Álgebra Lineal',
+      'Física Mecánica',
+      'Ecuaciones Diferenciales',
+      'Estadística para Ingeniería',
+      'Formulación y Evaluación de Proyectos',
+    ],
+    tasks: [
+      'entrega de laboratorio',
+      'entrega de proyecto de taller',
+      'control de ayudantía',
+    ],
+  },
+
+  // --- Facultad de Educación, Ciencias Sociales y Humanidades ---
+  {
+    matchTokens: ['psicologia'],
+    subjects: [
+      'Psicopatología Clínica',
+      'Psicología del Desarrollo',
+      'Neuropsicología',
+      'Evaluación Psicológica y Psicometría',
+      'Psicología Social y Comunitaria',
+      'Teorías de la Personalidad',
+    ],
+    tasks: [
+      'informe de evaluación psicológica',
+      'control de lectura clínica',
+      'análisis de caso',
+    ],
+  },
+  {
+    matchTokens: ['periodismo'],
+    subjects: [
+      'Redacción Periodística y Crónica',
+      'Periodismo de Investigación',
+      'Comunicación Audiovisual y Radio',
+      'Ética y Legislación de Medios',
+      'Teoría de la Comunicación Social',
+      'Periodismo Digital y Datos',
+    ],
+    tasks: [
+      'cierre de reportaje audiovisual',
+      'entrega de crónica de taller',
+      'control de actualidad',
+    ],
+  },
+  {
+    matchTokens: ['sociologia'],
+    subjects: [
+      'Teoría Sociológica Contemporánea',
+      'Metodología Cuantitativa y Estadística Social',
+      'Sociología Política',
+      'Sociología de la Cultura y Territorio',
+      'Metodología Cualitativa e Investigación',
+      'Estructura Social de Chile',
+    ],
+    tasks: [
+      'informe de investigación social',
+      'control de lectura',
+      'entrega de análisis cuantitativo',
+    ],
+  },
+  {
+    matchTokens: ['trabajo', 'social'],
+    subjects: [
+      'Intervención Social con Familias',
+      'Políticas Públicas y Protección Social',
+      'Metodología de Trabajo Social Comunitario',
+      'Diagnóstico Social Participativo',
+      'Derechos Humanos y Justicia Social',
+      'Gestión de Proyectos Sociales',
+    ],
+    tasks: [
+      'entrega de diagnóstico social',
+      'informe de práctica comunitaria',
+      'control de lectura',
+    ],
+  },
+  {
+    matchTokens: ['bachillerato'],
+    subjects: [
+      'Teoría Social Clásica',
+      'Metodología de la Investigación Social',
+      'Historia Contemporánea de Chile',
+      'Epistemología de las Ciencias Sociales',
+      'Introducción a la Economía Política',
+    ],
+    tasks: [
+      'control de lectura',
+      'entrega de ensayo académico',
+      'seminario evaluado',
+    ],
+  },
 ];
+
+const UFRO_GENERAL_FALLBACK_CURRICULUM = {
+  subjects: [
+    'Metodología de la Investigación',
+    'Estadística Aplicada',
+    'Ética Profesional',
+    'Taller de Comunicación Efectiva',
+    'Seminario de Especialidad',
+  ],
+  tasks: [
+    'entrega de informe académico',
+    'control de lectura',
+    'presentación de taller evaluado',
+  ],
+};
+
+export function getUfroExamContextForCareer(
+  careerName: string,
+  rng: () => number = Math.random
+): { subjectName: string; taskPhrase: string } {
+  const norm = normalizeCareerText(careerName || '');
+  const matched = UFRO_CAREER_CURRICULA.find((entry) =>
+    entry.matchTokens.every((token) => norm.includes(token))
+  );
+  const pool = matched ?? UFRO_GENERAL_FALLBACK_CURRICULUM;
+  const subjIdx = Math.min(pool.subjects.length - 1, Math.floor(rng() * pool.subjects.length));
+  const taskIdx = Math.min(pool.tasks.length - 1, Math.floor(rng() * pool.tasks.length));
+  return {
+    subjectName: pool.subjects[subjIdx],
+    taskPhrase: pool.tasks[taskIdx],
+  };
+}
 
 export function maybeGenerateExamEventThread(
   state: DtCareerState,
@@ -918,7 +1686,8 @@ export function maybeGenerateExamEventThread(
   const candidate = starters[Math.floor(rng() * starters.length)];
   if (!candidate) return state;
 
-  const subjectName = UFRO_EXAMS[Math.floor(rng() * UFRO_EXAMS.length)];
+  const careerLabel = candidate.career?.trim() || userClub.carrera;
+  const { subjectName, taskPhrase } = getUfroExamContextForCareer(careerLabel, rng);
 
   const examThread: DtChatThread = {
     id: `thr-exam-${candidate.id}-${state.currentDateISO}`,
@@ -933,7 +1702,7 @@ export function maybeGenerateExamEventThread(
         id: `m-exam-${candidate.id}-${state.currentDateISO}`,
         sender: 'THEM',
         dateISO: state.currentDateISO,
-        text: `Profe, disculpe la hora: esta semana tengo certamen pesado de ${subjectName} y entrega de laboratorio en ${candidate.career}. ¿Me da permiso para faltar al entrenamiento de esta semana y descansar para el estudio?`,
+        text: `Profe, disculpe la hora: esta semana tengo certamen pesado de ${subjectName} y ${taskPhrase} en ${careerLabel}. ¿Me da permiso para faltar al entrenamiento de esta semana y descansar para el estudio?`,
       },
     ],
     replyOptions: [
