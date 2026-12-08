@@ -41,6 +41,9 @@ interface DtTransfersTabProps {
     releaseClause?: number;
     sellOnPct?: number;
     swapPlayerId?: string;
+    playoffsBonus?: number;
+    titleBonus?: number;
+    isPreContract?: boolean;
   }) => { error?: string; immediate: boolean };
   onOpenMechones?: () => void;
 }
@@ -57,11 +60,14 @@ export function DtTransfersTab({
   const [query, setQuery] = useState('');
   const [posFilter, setPosFilter] = useState('ALL');
   const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
+  const [onlyPreContract, setOnlyPreContract] = useState(false);
+  const [onlyUfroSelected, setOnlyUfroSelected] = useState(false);
   const [sortKey, setSortKey] = useState<TransferSortKey>('ovr');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   // Negotiation modal state
   const [targetPlayer, setTargetPlayer] = useState<DtPlayer | null>(null);
+  const [isPreContractMode, setIsPreContractMode] = useState(false);
   const [negStep, setNegStep] = useState<'club' | 'player' | 'done'>('club');
   const [clubRound, setClubRound] = useState(1);
   const [playerRound, setPlayerRound] = useState(1);
@@ -78,6 +84,8 @@ export function DtTransfersTab({
   const [offerRole, setOfferRole] = useState<DtPlayerRole>('Titular');
   const [contractYears, setContractYears] = useState(2);
   const [signingBonus, setSigningBonus] = useState(0);
+  const [playoffsBonus, setPlayoffsBonus] = useState(0);
+  const [titleBonus, setTitleBonus] = useState(0);
   const [clauseMult, setClauseMult] = useState<0 | 1.5 | 2 | 2.5>(0);
   const [playerPatience, setPlayerPatience] = useState(4);
   const [chatLog, setChatLog] = useState<Array<{ from: 'DT' | 'THEM'; text: string }>>([]);
@@ -163,6 +171,8 @@ export function DtTransfersTab({
     const q = query.trim().toLowerCase();
     const filtered = marketPool.filter((p) => {
       if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
+      if (onlyPreContract && (p.teamId === 'FREE_AGENT' || p.contractYearsLeft > 1)) return false;
+      if (onlyUfroSelected && !p.isSeleccionadoUfro) return false;
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
       if (!q) return true;
       const clubName = clubMap.get(p.teamId)?.nombre ?? 'Agente Libre';
@@ -173,12 +183,26 @@ export function DtTransfersTab({
       );
     });
     return sortPlayers(filtered).slice(0, 30);
-  }, [marketPool, query, posFilter, onlyFreeAgents, clubMap, sortKey, sortDir]);
+  }, [
+    marketPool,
+    query,
+    posFilter,
+    onlyFreeAgents,
+    onlyPreContract,
+    onlyUfroSelected,
+    clubMap,
+    sortKey,
+    sortDir,
+  ]);
 
   const positions = getSportPositions(meta.sportType);
   const inWindow = isInTransferWindow(state);
+  const nextWindowDateISO =
+    state.currentDateISO < state.transferWindowStartISO
+      ? state.transferWindowStartISO
+      : `${state.seasonYear + 1}-03-08`;
 
-  const openNegotiation = (p: DtPlayer) => {
+  const openNegotiation = (p: DtPlayer, asPreContract = false) => {
     if (!userClub) return;
     setErrorBanner(null);
     const check = validateSquadAddition(state.disciplineGroup, userClub, userSquad, p);
@@ -187,7 +211,9 @@ export function DtTransfersTab({
       return;
     }
 
+    const canPreContract = asPreContract && p.teamId !== 'FREE_AGENT' && p.contractYearsLeft <= 1;
     setTargetPlayer(p);
+    setIsPreContractMode(canPreContract);
     setNegStatus('active');
     setClubRound(1);
     setPlayerRound(1);
@@ -202,6 +228,8 @@ export function DtTransfersTab({
     setOfferRole(p.ovr >= 73 ? 'Estrella' : p.ovr >= 64 ? 'Titular' : 'Rotación');
     setContractYears(p.age <= 20 ? 3 : p.age >= 24 ? 1 : 2);
     setSigningBonus(0);
+    setPlayoffsBonus(0);
+    setTitleBonus(0);
     setClauseMult(0);
     setPlayerPatience(4);
 
@@ -212,6 +240,16 @@ export function DtTransfersTab({
         {
           from: 'THEM',
           text: `Hola profe, soy agente libre y escucho propuestas. Busco un salario cercano a ${formatClp(p.salary)} y proyecto deportivo claro para sumarme a ${userClub.nombre}.`,
+        },
+      ]);
+    } else if (canPreContract) {
+      const sellingClub = clubMap.get(p.teamId);
+      setNegStep('player');
+      setAgreedFee(0);
+      setChatLog([
+        {
+          from: 'THEM',
+          text: `${p.name}: Estoy en mi último año de contrato en ${sellingClub?.nombre ?? 'mi club'}, así que puedo negociar un pre-contrato libre ($0 de traspaso) para sumarme a ${userClub.nombre} el ${state.seasonYear + 1}-03-08. Conversemos salario, rol y bonos por objetivos.`,
         },
       ]);
     } else {
@@ -329,12 +367,20 @@ export function DtTransfersTab({
       offeredRole: offerRole,
       contractYears,
       signingBonus,
+      playoffsBonus,
+      titleBonus,
       releaseClause: computedReleaseClause,
       round: playerRound,
       isRenewal: false,
     });
 
-    const bonusPart = signingBonus > 0 ? `, bono de firma ${formatClp(signingBonus)}` : '';
+    const bonusPart = signingBonus > 0 ? `, bono firma ${formatClp(signingBonus)}` : '';
+    const perfPart = [
+      playoffsBonus > 0 ? `bono Playoffs ${formatClp(playoffsBonus)}` : '',
+      titleBonus > 0 ? `bono Título ${formatClp(titleBonus)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ');
     const clausePart = computedReleaseClause
       ? `, cláusula ${formatClp(computedReleaseClause)}`
       : '';
@@ -343,7 +389,7 @@ export function DtTransfersTab({
       ...chatLog,
       {
         from: 'DT' as const,
-        text: `Proponemos rol de ${offerRole}, ${contractYears} año(s), salario ${formatClp(offerSalary)}${bonusPart}${clausePart}.`,
+        text: `Proponemos rol de ${offerRole}, ${contractYears} año(s), salario ${formatClp(offerSalary)}${bonusPart}${perfPart ? `, ${perfPart}` : ''}${clausePart}.`,
       },
       { from: 'THEM' as const, text: res.message },
     ];
@@ -355,14 +401,17 @@ export function DtTransfersTab({
     if (res.accepted) {
       const result = onCompleteTransfer({
         playerId: targetPlayer.id,
-        fee: agreedFee,
+        fee: isPreContractMode ? 0 : agreedFee,
         salary: offerSalary,
         role: offerRole,
         contractYears,
         signingBonus,
         releaseClause: computedReleaseClause,
-        sellOnPct: agreedSellOnPct,
-        swapPlayerId: agreedSwapPlayerId,
+        sellOnPct: isPreContractMode ? 0 : agreedSellOnPct,
+        swapPlayerId: isPreContractMode ? undefined : agreedSwapPlayerId,
+        playoffsBonus,
+        titleBonus,
+        isPreContract: isPreContractMode,
       });
       if (result.error) {
         setErrorBanner(result.error);
@@ -373,9 +422,11 @@ export function DtTransfersTab({
         ...nextLog,
         {
           from: 'THEM',
-          text: result.immediate
-            ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible en tu plantel.`
-            : `Preacuerdo firmado por ${contractYears} año(s). ${targetPlayer.name} se unirá automáticamente al abrir la ventana de traspasos (${state.transferWindowStartISO}).`,
+          text: isPreContractMode
+            ? `¡Pre-contrato $0 firmado por ${contractYears} año(s)! ${targetPlayer.name} llegará libre el ${state.seasonYear + 1}-03-08 para la próxima temporada.`
+            : result.immediate
+              ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible en tu plantel.`
+              : `Preacuerdo firmado por ${contractYears} año(s). ${targetPlayer.name} se unirá automáticamente al abrir la próxima ventana (${nextWindowDateISO}).`,
         },
       ]);
       setNegStatus('accepted');
@@ -395,6 +446,7 @@ export function DtTransfersTab({
   const renderPlayerCard = (p: DtPlayer) => {
     const club = clubMap.get(p.teamId);
     const isFree = p.teamId === 'FREE_AGENT';
+    const eligiblePreContract = !isFree && p.contractYearsLeft <= 1;
     return (
       <div
         key={p.id}
@@ -412,13 +464,18 @@ export function DtTransfersTab({
             {p.isSeleccionadoUfro && (
               <span className="text-[10px] font-mono text-sky-300">UFRO</span>
             )}
+            {eligiblePreContract && (
+              <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
+                Últ. año
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-zinc-500 truncate mt-0.5">
             {isFree ? 'Agente Libre' : `${club?.nombre ?? 'Club'} (Div. ${club?.divisionLevel ?? 1})`} · {p.age} años
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="text-right">
             <p className="text-xs font-mono font-semibold text-white tabular-nums">
               OVR {p.ovr} <span className="text-[#a5b0ff] font-normal">· P{p.potential}</span>
@@ -427,13 +484,25 @@ export function DtTransfersTab({
               {isFree ? 'Libre' : formatClp(p.marketValue)}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openNegotiation(p)}
-            className="min-h-[36px] px-3.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
-          >
-            Negociar
-          </button>
+          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5">
+            {eligiblePreContract && (
+              <button
+                type="button"
+                onClick={() => openNegotiation(p, true)}
+                title={`Firmar pre-contrato libre ($0) para la temporada ${state.seasonYear + 1}`}
+                className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[11px] font-medium whitespace-nowrap cursor-pointer"
+              >
+                Pre-contrato $0
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openNegotiation(p, false)}
+              className="min-h-[32px] sm:min-h-[36px] px-3.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+            >
+              Negociar
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -504,7 +573,7 @@ export function DtTransfersTab({
           ) : (
             <span>
               Negociaciones abiertas · Los fichajes de clubes se incorporan el{' '}
-              <span className="font-mono text-zinc-200">{state.transferWindowStartISO}</span> (Agentes Libres al instante)
+              <span className="font-mono text-zinc-200">{nextWindowDateISO}</span> (Agentes Libres al instante)
             </span>
           )}
           {onOpenMechones &&
@@ -565,7 +634,9 @@ export function DtTransfersTab({
                       <span className="text-[10px] text-zinc-400 truncate block">
                         {isOutgoingSale
                           ? `Venta acordada a ${tr.toClubName}`
-                          : `Fichaje desde ${tr.fromClubName}${tr.swapPlayerName ? ` (trueque: ${tr.swapPlayerName})` : ''}`}
+                          : tr.isPreContract
+                            ? `Pre-contrato $0 desde ${tr.fromClubName}`
+                            : `Fichaje desde ${tr.fromClubName}${tr.swapPlayerName ? ` (trueque: ${tr.swapPlayerName})` : ''}`}
                       </span>
                     </div>
                     <span
@@ -656,7 +727,7 @@ export function DtTransfersTab({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Nombre, club o carrera..."
-                  className="sm:col-span-6 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs text-white placeholder:text-zinc-500"
+                  className="sm:col-span-5 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs text-white placeholder:text-zinc-500"
                 />
                 <select
                   value={posFilter}
@@ -674,14 +745,45 @@ export function DtTransfersTab({
                 </select>
                 <button
                   type="button"
-                  onClick={() => setOnlyFreeAgents((v) => !v)}
-                  className={`sm:col-span-3 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
+                  onClick={() => {
+                    setOnlyFreeAgents((v) => !v);
+                    setOnlyPreContract(false);
+                  }}
+                  className={`sm:col-span-2 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
                     onlyFreeAgents
                       ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                       : 'bg-[#111117] border-white/[0.08] text-zinc-300'
                   }`}
                 >
-                  Agentes Libres
+                  Libres
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyUfroSelected((v) => !v)}
+                  className={`sm:col-span-2 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
+                    onlyUfroSelected
+                      ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-300'
+                  }`}
+                >
+                  Sel. UFRO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyPreContract((v) => !v);
+                    setOnlyFreeAgents(false);
+                  }}
+                  className={`sm:col-span-12 min-h-[36px] px-3 rounded-xl text-xs font-medium border flex items-center justify-between cursor-pointer ${
+                    onlyPreContract
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span>Solo elegibles para Pre-contrato libre ($0 · último año de contrato)</span>
+                  <span className="font-mono text-[10px] uppercase">
+                    {onlyPreContract ? 'ACTIVO' : 'FILTRAR'}
+                  </span>
                 </button>
               </div>
 
@@ -711,7 +813,9 @@ export function DtTransfersTab({
                     {negStep === 'club'
                       ? 'Paso 1: Negociar pase con el club'
                       : negStep === 'player'
-                        ? 'Paso 2: Negociar contrato con el jugador'
+                        ? isPreContractMode
+                          ? `Pre-contrato libre ($0) · Llega en ${state.seasonYear + 1}`
+                          : 'Paso 2: Negociar contrato con el jugador'
                         : 'Negociación finalizada'}
                   </p>
                   <p className="text-[11px] text-zinc-400 truncate">
@@ -1068,6 +1172,53 @@ export function DtTransfersTab({
                     </div>
                   </div>
 
+                  {/* Performance Clauses: Playoffs & Title Bonuses */}
+                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.08em]">
+                      <span className="text-[#a5b0ff]">Cláusulas por rendimiento (reducen salario exigido)</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <p className="text-[10px] text-zinc-400">Bono por clasificar a Playoffs</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[0, 15_000, 30_000].map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setPlayoffsBonus(b)}
+                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                playoffsBonus === b
+                                  ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {b === 0 ? '$0' : `+${b / 1000}k`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-[10px] text-zinc-400">Bono por ganar el Título</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[0, 25_000, 50_000].map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setTitleBonus(b)}
+                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                titleBonus === b
+                                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {b === 0 ? '$0' : `+${b / 1000}k`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Release Clause Option */}
                   <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
                     <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.08em]">
@@ -1096,14 +1247,14 @@ export function DtTransfersTab({
 
                   <div className="flex items-center justify-between gap-3 pt-1">
                     <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
-                      Desembolso hoy: <strong className="text-white">{formatClp(agreedFee + signingBonus)}</strong>
+                      Desembolso hoy: <strong className="text-white">{formatClp((isPreContractMode ? 0 : agreedFee) + signingBonus)}</strong>
                     </p>
                     <button
                       type="button"
                       onClick={handlePlayerOffer}
                       className="min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
                     >
-                      Proponer contrato
+                      {isPreContractMode ? 'Firmar pre-contrato $0' : 'Proponer contrato'}
                     </button>
                   </div>
                 </div>

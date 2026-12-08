@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -31,6 +32,7 @@ import {
   getSportPositions,
 } from '../../domain/dtCareer/clubValuation';
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
+import { getGraduatingPlayers } from '../../domain/dtCareer/careerExtras';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 
 interface DtSquadTabProps {
@@ -49,6 +51,8 @@ interface DtSquadTabProps {
       role: DtPlayerRole;
       contractYears: number;
       signingBonus: number;
+      playoffsBonus?: number;
+      titleBonus?: number;
     }
   ) => void;
   onReleasePlayer: (playerId: string) => void;
@@ -120,6 +124,8 @@ export function DtSquadTab({
   const [offerRole, setOfferRole] = useState<DtPlayerRole>('Titular');
   const [offerYears, setOfferYears] = useState<number>(2);
   const [offerBonus, setOfferBonus] = useState<number>(0);
+  const [offerPlayoffsBonus, setOfferPlayoffsBonus] = useState<number>(0);
+  const [offerTitleBonus, setOfferTitleBonus] = useState<number>(0);
   const [negRound, setNegRound] = useState(1);
   const [negPatience, setNegPatience] = useState(4);
   const [negLog, setNegLog] = useState<Array<{ from: 'DT' | 'PLAYER'; text: string }>>([]);
@@ -239,6 +245,23 @@ export function DtSquadTab({
     () => new Map(state.clubs.map((c) => [c.id, c.nombre])),
     [state.clubs]
   );
+  const graduatingPlayers = useMemo(
+    () => getGraduatingPlayers(state.players, state.userClubId),
+    [state.players, state.userClubId]
+  );
+  const graduatingIdSet = useMemo(
+    () => new Set(graduatingPlayers.map((p) => p.id)),
+    [graduatingPlayers]
+  );
+  const activeClauseByPlayerId = useMemo(() => {
+    const map = new Map<string, { playoffsBonus: number; titleBonus: number; playoffsPaid: boolean; titlePaid: boolean }>();
+    for (const cl of state.performanceClauses ?? []) {
+      if (cl.seasonYear >= state.seasonYear) {
+        map.set(cl.playerId, cl);
+      }
+    }
+    return map;
+  }, [state.performanceClauses, state.seasonYear]);
   const selectedPlayer = squad.find((p) => p.id === selectedPlayerId) ?? null;
   const trial = state.mechonesTrial;
 
@@ -255,6 +278,8 @@ export function DtSquadTab({
     setOfferRole(p.role);
     setOfferYears(p.age <= 20 ? 3 : p.age >= 24 ? 1 : 2);
     setOfferBonus(0);
+    setOfferPlayoffsBonus(0);
+    setOfferTitleBonus(0);
     setNegRound(1);
     setNegPatience(4);
     setNegDone('none');
@@ -262,7 +287,7 @@ export function DtSquadTab({
     setNegLog([
       {
         from: 'PLAYER',
-        text: `Hola profe. Actualmente tengo rol de ${p.role} con salario ${formatClp(p.salary)} y ${p.contractYearsLeft} año(s) de contrato. Podemos hablar de salario, rol, duración y bono de firma.`,
+        text: `Hola profe. Actualmente tengo rol de ${p.role} con salario ${formatClp(p.salary)} y ${p.contractYearsLeft} año(s) de contrato. Podemos hablar de salario, rol, duración, bono de firma y cláusulas por objetivos.`,
       },
     ]);
   };
@@ -282,15 +307,23 @@ export function DtSquadTab({
       offeredRole: offerRole,
       contractYears: offerYears,
       signingBonus: offerBonus,
+      playoffsBonus: offerPlayoffsBonus,
+      titleBonus: offerTitleBonus,
       round: negRound,
       isRenewal: true,
     });
-    const bonusPart = offerBonus > 0 ? ` + bono ${formatClp(offerBonus)}` : '';
+    const bonusPart = offerBonus > 0 ? ` + bono firma ${formatClp(offerBonus)}` : '';
+    const perfPart = [
+      offerPlayoffsBonus > 0 ? `bono Playoffs ${formatClp(offerPlayoffsBonus)}` : '',
+      offerTitleBonus > 0 ? `bono Título ${formatClp(offerTitleBonus)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ');
     const nextLog = [
       ...negLog,
       {
         from: 'DT' as const,
-        text: `Te ofrezco renovar por ${offerYears} año(s) con rol de ${offerRole} y salario de ${formatClp(offerSalary)}${bonusPart}.`,
+        text: `Te ofrezco renovar por ${offerYears} año(s) con rol de ${offerRole} y salario de ${formatClp(offerSalary)}${bonusPart}${perfPart ? ` (${perfPart})` : ''}.`,
       },
       { from: 'PLAYER' as const, text: res.message },
     ];
@@ -305,6 +338,8 @@ export function DtSquadTab({
         role: offerRole,
         contractYears: offerYears,
         signingBonus: offerBonus,
+        playoffsBonus: offerPlayoffsBonus,
+        titleBonus: offerTitleBonus,
       });
     } else if (res.rejectedForever) {
       setNegDone('rejected');
@@ -437,6 +472,28 @@ export function DtSquadTab({
           </div>
         </div>
       </div>
+
+      {/* Advance University Graduation Warning Banner */}
+      {graduatingPlayers.length > 0 && (
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 text-xs text-amber-100">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-amber-200">
+                Aviso anticipado de egreso · {graduatingPlayers.length} jugador(es) egresan al cierre de {state.seasonYear}
+              </p>
+              <p className="text-[11px] text-amber-200/80 mt-0.5 leading-relaxed">
+                {graduatingPlayers
+                  .slice(0, 5)
+                  .map((p) => `${p.name} (${p.position} · OVR ${p.ovr})`)
+                  .join(' · ')}
+                {graduatingPlayers.length > 5 ? ` y ${graduatingPlayers.length - 5} más` : ''}.
+                Planifica su recambio en Traspasos (pre-contratos $0) o Pruebas de Mechones.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile / Quick Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -595,6 +652,11 @@ export function DtSquadTab({
                             LES {p.injuredDaysRemaining}d
                           </span>
                         )}
+                        {graduatingIdSet.has(p.id) && (
+                          <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300">
+                            EGRESA {state.seasonYear}
+                          </span>
+                        )}
                         {pendingOutgoingByPlayerId.has(p.id) ? (
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300">
                             PARTE {pendingOutgoingByPlayerId.get(p.id)!.joinsOnDateISO}
@@ -688,7 +750,17 @@ export function DtSquadTab({
                           {formatClp(p.marketValue)}
                         </td>
                         <td className="py-3.5 px-2 text-right font-mono text-emerald-400 tabular-nums">
-                          {formatClp(p.salary)}
+                          <div>{formatClp(p.salary)}</div>
+                          {activeClauseByPlayerId.has(p.id) && (() => {
+                            const cl = activeClauseByPlayerId.get(p.id)!;
+                            return (
+                              <div className="text-[9px] text-[#a5b0ff]">
+                                {cl.playoffsBonus > 0 ? `PO +${cl.playoffsBonus / 1000}k` : ''}
+                                {cl.playoffsBonus > 0 && cl.titleBonus > 0 ? ' · ' : ''}
+                                {cl.titleBonus > 0 ? `Tít +${cl.titleBonus / 1000}k` : ''}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td
                           className={`py-3.5 pl-2 pr-5 text-right font-medium ${
@@ -1367,6 +1439,52 @@ export function DtSquadTab({
                                   {b === 0 ? '$0' : `${b / 1000}k`}
                                 </button>
                               ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-2.5 space-y-2">
+                          <p className="text-[10px] font-mono uppercase text-[#a5b0ff]">
+                            Cláusulas por rendimiento (reducen salario exigido)
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <p className="text-[10px] text-zinc-400">Bono Playoffs</p>
+                              <div className="grid grid-cols-3 gap-1">
+                                {[0, 15_000, 30_000].map((b) => (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    onClick={() => setOfferPlayoffsBonus(b)}
+                                    className={`min-h-[30px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                      offerPlayoffsBonus === b
+                                        ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                        : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                                    }`}
+                                  >
+                                    {b === 0 ? '$0' : `+${b / 1000}k`}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              <p className="text-[10px] text-zinc-400">Bono Título</p>
+                              <div className="grid grid-cols-3 gap-1">
+                                {[0, 25_000, 50_000].map((b) => (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    onClick={() => setOfferTitleBonus(b)}
+                                    className={`min-h-[30px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                      offerTitleBonus === b
+                                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                        : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                                    }`}
+                                  >
+                                    {b === 0 ? '$0' : `+${b / 1000}k`}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           </div>
                         </div>

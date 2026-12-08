@@ -155,6 +155,9 @@ function hydrateSavedCareer(raw: string | null): DtCareerState | null {
       totyGalaPendingYear: parsed.totyGalaPendingYear ?? null,
       totyGalaCompletedYears: parsed.totyGalaCompletedYears ?? [],
       activeSponsor: parsed.activeSponsor ?? null,
+      performanceClauses: parsed.performanceClauses ?? [],
+      graduationWarningSentYears: parsed.graduationWarningSentYears ?? [],
+      seasonHistory: parsed.seasonHistory ?? [],
     };
     if (!hydrated.mechonesTrial) {
       hydrated.mechonesTrial = generateMechonesTrial(hydrated);
@@ -271,7 +274,16 @@ export function DtCareerGame({
     for (const p of valuationPlayers) byId.set(p.id, p);
     for (const p of state.players) {
       const existing = byId.get(p.id);
-      byId.set(p.id, existing ? { ...existing, ...p } : p);
+      byId.set(
+        p.id,
+        existing
+          ? {
+              ...existing,
+              ...p,
+              esSeleccionadoUfro: Boolean(existing.esSeleccionadoUfro || p.esSeleccionadoUfro),
+            }
+          : p
+      );
     }
     return Array.from(byId.values());
   }, [valuationPlayers, state.players]);
@@ -832,26 +844,51 @@ export function DtCareerGame({
               }))
             }
             onRenewContract={(playerId, payload) =>
-              updateCareer((prev) => ({
-                ...prev,
-                clubs: prev.clubs.map((c) =>
-                  c.id === prev.userClubId
-                    ? { ...c, budget: Math.max(0, c.budget - (payload.signingBonus || 0)) }
-                    : c
-                ),
-                players: prev.players.map((p) =>
-                  p.id === playerId
-                    ? {
-                        ...p,
-                        salary: payload.salary,
-                        role: payload.role,
-                        contractYearsLeft: payload.contractYears,
-                        morale: Math.min(98, p.morale + 14),
-                        wantToLeave: false,
-                      }
-                    : p
-                ),
-              }))
+              updateCareer((prev) => {
+                const targetP = prev.players.find((p) => p.id === playerId);
+                const pBonus = Math.max(0, payload.playoffsBonus ?? 0);
+                const tBonus = Math.max(0, payload.titleBonus ?? 0);
+                const existingClauses = prev.performanceClauses ?? [];
+                const nextClauses =
+                  targetP && (pBonus > 0 || tBonus > 0)
+                    ? [
+                        ...existingClauses.filter(
+                          (cl) => !(cl.playerId === playerId && cl.seasonYear === prev.seasonYear)
+                        ),
+                        {
+                          id: `cl-ren-${playerId}-${prev.seasonYear}`,
+                          playerId,
+                          playerName: targetP.name,
+                          seasonYear: prev.seasonYear,
+                          playoffsBonus: pBonus,
+                          titleBonus: tBonus,
+                          playoffsPaid: false,
+                          titlePaid: false,
+                        },
+                      ]
+                    : existingClauses;
+                return {
+                  ...prev,
+                  performanceClauses: nextClauses,
+                  clubs: prev.clubs.map((c) =>
+                    c.id === prev.userClubId
+                      ? { ...c, budget: Math.max(0, c.budget - (payload.signingBonus || 0)) }
+                      : c
+                  ),
+                  players: prev.players.map((p) =>
+                    p.id === playerId
+                      ? {
+                          ...p,
+                          salary: payload.salary,
+                          role: payload.role,
+                          contractYearsLeft: payload.contractYears,
+                          morale: Math.min(98, p.morale + 14),
+                          wantToLeave: false,
+                        }
+                      : p
+                  ),
+                };
+              })
             }
             onReleasePlayer={(playerId) =>
               updateCareer((prev) => {
@@ -872,9 +909,10 @@ export function DtCareerGame({
                   clubs: prev.clubs.map((c) => {
                     if (c.id !== prev.userClubId) return c;
                     const clubSquad = nextPlayers.filter((p) => p.teamId === c.id);
+                    const meta = DT_DISCIPLINE_GROUP_MAP[prev.disciplineGroup];
                     return {
                       ...c,
-                      averageOvr: getClubAverageOvr(clubSquad, prev.disciplineGroup),
+                      strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
                       tactics: reconcileClubLineup(
                         c.tactics,
                         clubSquad,
@@ -942,6 +980,9 @@ export function DtCareerGame({
                   releaseClause: payload.releaseClause,
                   sellOnPct: payload.sellOnPct,
                   swapPlayerId: payload.swapPlayerId,
+                  playoffsBonus: payload.playoffsBonus,
+                  titleBonus: payload.titleBonus,
+                  isPreContract: payload.isPreContract,
                 });
                 out = { error: res.error, immediate: res.immediate };
                 return res.state;

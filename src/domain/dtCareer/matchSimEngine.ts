@@ -23,6 +23,94 @@ import {
   resolvePlayerInstruction,
   type SlotRoleGroup,
 } from './tacticsCatalog';
+import { computeLineupChemistry } from './careerExtras';
+
+export type HalftimeTalkType = 'MOTIVATE' | 'CALM' | 'PRESS' | 'ADJUST_MARKS';
+
+export interface DtHalftimeEffect {
+  type: HalftimeTalkType;
+  label: string;
+  shortLabel: string;
+  moraleDelta: number;
+  powerBonus: number;
+  passBonus: number;
+  shotBonus: number;
+  pressBonus: number;
+  markOppBonus: number;
+  staminaMult: number;
+  foulMod: number;
+  lineShift: number;
+}
+
+export const HALFTIME_TALK_META: Record<
+  HalftimeTalkType,
+  DtHalftimeEffect & { desc: string; impactTags: string[] }
+> = {
+  MOTIVATE: {
+    type: 'MOTIVATE',
+    label: 'Motivar al límite',
+    shortLabel: 'Motivados',
+    desc: 'Enciende el camarín para buscar el partido con convicción.',
+    impactTags: ['+5 Moral', '+7 Energía', '+Precisión remate'],
+    moraleDelta: 5,
+    powerBonus: 1.6,
+    passBonus: 0.012,
+    shotBonus: 0.035,
+    pressBonus: 0.015,
+    markOppBonus: 0,
+    staminaMult: 1.05,
+    foulMod: 0.015,
+    lineShift: 3,
+  },
+  CALM: {
+    type: 'CALM',
+    label: 'Pedir calma y posesión',
+    shortLabel: 'Calma y control',
+    desc: 'Baja las revoluciones, cuida el físico y asegura el balón.',
+    impactTags: ['+3 Moral', '+11 Energía', '-Desgaste y faltas'],
+    moraleDelta: 3,
+    powerBonus: 0.8,
+    passBonus: 0.032,
+    shotBonus: 0.005,
+    pressBonus: -0.01,
+    markOppBonus: 0.015,
+    staminaMult: 0.84,
+    foulMod: -0.03,
+    lineShift: -3,
+  },
+  PRESS: {
+    type: 'PRESS',
+    label: 'Exigir intensidad alta',
+    shortLabel: 'Presión total',
+    desc: 'Asfixia la salida rival a cambio de mayor desgaste y riesgo de tarjeta.',
+    impactTags: ['+2 Moral', '+Robos altos', '+Desgaste y agresividad'],
+    moraleDelta: 2,
+    powerBonus: 1.4,
+    passBonus: -0.008,
+    shotBonus: 0.02,
+    pressBonus: 0.055,
+    markOppBonus: 0.01,
+    staminaMult: 1.24,
+    foulMod: 0.045,
+    lineShift: 6,
+  },
+  ADJUST_MARKS: {
+    type: 'ADJUST_MARKS',
+    label: 'Ajustar marcas y coberturas',
+    shortLabel: 'Marcas ajustadas',
+    desc: 'Reordena referencias defensivas y anula a la figura rival.',
+    impactTags: ['+3 Moral', '+6 Energía', 'Anula figura rival'],
+    moraleDelta: 3,
+    powerBonus: 1.1,
+    passBonus: 0.015,
+    shotBonus: 0,
+    pressBonus: 0.038,
+    markOppBonus: 0.055,
+    staminaMult: 0.94,
+    foulMod: -0.01,
+    lineShift: -4,
+  },
+};
 
 export interface WeatherMeta {
   id: DtWeatherType;
@@ -266,6 +354,12 @@ export interface LiveMatchSimState {
   lastBanner: string;
   tickCount: number;
   halftimeTalkUsed?: boolean;
+  activeHalftimeEffect?: {
+    home: DtHalftimeEffect | null;
+    away: DtHalftimeEffect | null;
+  };
+  homeChemistry?: { score: number; ovrBonus: number; passBonus: number };
+  awayChemistry?: { score: number; ovrBonus: number; passBonus: number };
   weather: DtWeatherType;
   homeFanBoost: number;
   isClassicOrKnockout: boolean;
@@ -378,6 +472,8 @@ export function createLiveMatchSim(params: {
   const homeFanBoost = Number(
     clamp((1.1 + fanRaw) * (isClassicOrKnockout ? 1.45 : 1.0), 0.3, 4.2).toFixed(2)
   );
+  const homeChemSummary = computeLineupChemistry(homeClub, homeStarters);
+  const awayChemSummary = computeLineupChemistry(awayClub, awayStarters);
 
   const entities: SimEntity[] = [
     ...homeStarters.map((p, idx) => {
@@ -522,6 +618,17 @@ export function createLiveMatchSim(params: {
     highlights: [],
     lastBanner: `¡Comienza el partido en ${homeClub.stadiumName || 'la UFRO'}! ${homeClub.sigla} vs ${awayClub.sigla} · ${WEATHER_META[weather].shortLabel}.`,
     tickCount: 0,
+    activeHalftimeEffect: { home: null, away: null },
+    homeChemistry: {
+      score: homeChemSummary.score,
+      ovrBonus: homeChemSummary.ovrBonus,
+      passBonus: homeChemSummary.passBonus,
+    },
+    awayChemistry: {
+      score: awayChemSummary.score,
+      ovrBonus: awayChemSummary.ovrBonus,
+      passBonus: awayChemSummary.passBonus,
+    },
     weather,
     homeFanBoost,
     isClassicOrKnockout,
@@ -632,6 +739,7 @@ export function applyLiveFormationChange(
       anchor.roleGroup,
       idx
     );
+    const affinity = getPositionAffinity(sim.sportType, e.position, anchor.roleGroup, idx);
     return {
       ...e,
       anchorX: anchor.x,
@@ -641,6 +749,8 @@ export function applyLiveFormationChange(
       slotRoleGroup: anchor.roleGroup,
       instructionId: resolved.id,
       instructionLabel: resolved.shortLabel,
+      affinityLevel: affinity.level,
+      affinityMultiplier: affinity.multiplier,
     };
   });
 
@@ -670,6 +780,12 @@ export function applyLivePositionSwap(
         entB.slotRoleGroup,
         entB.slotIndex ?? -1
       );
+      const affinity = getPositionAffinity(
+        sim.sportType,
+        entA.position,
+        entB.slotRoleGroup,
+        entB.slotIndex ?? -1
+      );
       return {
         ...e,
         anchorX: entB.anchorX,
@@ -679,12 +795,20 @@ export function applyLivePositionSwap(
         slotRoleGroup: entB.slotRoleGroup,
         instructionId: resolved.id,
         instructionLabel: resolved.shortLabel,
+        affinityLevel: affinity.level,
+        affinityMultiplier: affinity.multiplier,
       };
     }
     if (e.playerId === entB.playerId) {
       const resolved = resolvePlayerInstruction(
         sim.sportType,
         entB.instructionId,
+        entB.position,
+        entA.slotRoleGroup,
+        entA.slotIndex ?? -1
+      );
+      const affinity = getPositionAffinity(
+        sim.sportType,
         entB.position,
         entA.slotRoleGroup,
         entA.slotIndex ?? -1
@@ -698,6 +822,8 @@ export function applyLivePositionSwap(
         slotRoleGroup: entA.slotRoleGroup,
         instructionId: resolved.id,
         instructionLabel: resolved.shortLabel,
+        affinityLevel: affinity.level,
+        affinityMultiplier: affinity.multiplier,
       };
     }
     return e;
@@ -905,15 +1031,27 @@ export function stepLiveMatchSim(
   const homeLateFanPush =
     lateHalf && homeScore <= awayScore && homeClub.fanSatisfaction >= 72 ? 1.1 : 0;
 
+  const homeTalkFx = sim.activeHalftimeEffect?.home ?? null;
+  const awayTalkFx = sim.activeHalftimeEffect?.away ?? null;
+  const homeChemBonus = sim.homeChemistry?.ovrBonus ?? 0;
+  const awayChemBonus = sim.awayChemistry?.ovrBonus ?? 0;
+
   const homePower =
     homeAvgOvr +
     mentalityBonus(homeClub.tactics.mentality) +
     (sim.homeFanBoost ?? 1.4) +
     homeCapBoost +
     homeLateFanPush +
+    homeChemBonus +
+    (homeTalkFx?.powerBonus ?? 0) +
     manAdvantageHome;
   const awayPower =
-    awayAvgOvr + mentalityBonus(awayClub.tactics.mentality) + awayCapBoost - manAdvantageHome;
+    awayAvgOvr +
+    mentalityBonus(awayClub.tactics.mentality) +
+    awayCapBoost +
+    awayChemBonus +
+    (awayTalkFx?.powerBonus ?? 0) -
+    manAdvantageHome;
 
   // 1. Update goal celebration phase -> cleanly reset to kickoff
   if (phase === 'GOAL_CELEBRATION') {
@@ -995,7 +1133,10 @@ export function stepLiveMatchSim(
     const paceAttr = e.attributes?.pace ?? e.ovr;
     const physAttr = e.attributes?.physical ?? e.ovr;
 
-    const shoutAttackShift = sideShout === 'PRESS_HIGH' ? 5 : sideShout === 'SLOW_TEMPO' ? -4 : 0;
+    const sideTalkFx = e.side === 'home' ? homeTalkFx : awayTalkFx;
+    const shoutAttackShift =
+      (sideShout === 'PRESS_HIGH' ? 5 : sideShout === 'SLOW_TEMPO' ? -4 : 0) +
+      (sideTalkFx?.lineShift ?? 0);
     const shoutWidthShift = sideShout === 'PLAY_WIDE' ? 10 : 0;
     const mentalityShift =
       (club.tactics.mentality === 'Ofensiva' ? 8 : club.tactics.mentality === 'Defensiva' ? -8 : 0) +
@@ -1007,6 +1148,7 @@ export function stepLiveMatchSim(
       (fx.staminaCost || 1.0) *
       weatherMeta.staminaMod *
       (sideShout === 'PRESS_HIGH' ? 1.22 : sideShout === 'SLOW_TEMPO' ? 0.82 : 1.0) *
+      (sideTalkFx?.staminaMult ?? 1.0) *
       clamp(1.18 - (physAttr - 55) * 0.008, 0.78, 1.22);
 
     if (phase === 'GOAL_CELEBRATION') {
@@ -1525,6 +1667,14 @@ export function stepLiveMatchSim(
       const gkSavePenalty = -(oppGkFx?.saveBonus ?? 0) * 0.45;
       const markPenalty = (oppHasManMarkOnShooter ? -0.055 : 0) + (oppDefWall ? -0.025 : 0);
 
+      const ownTalkFx = possessionSide === 'home' ? homeTalkFx : awayTalkFx;
+      const oppTalkFx = possessionSide === 'home' ? awayTalkFx : homeTalkFx;
+      const ownChemPass =
+        possessionSide === 'home'
+          ? (sim.homeChemistry?.passBonus ?? 0)
+          : (sim.awayChemistry?.passBonus ?? 0);
+      const talkShotEdge = (ownTalkFx?.shotBonus ?? 0) - (oppTalkFx?.markOppBonus ?? 0);
+
       const baseSuccess =
         sim.sportType === 'futbol7'
           ? 0.33
@@ -1540,6 +1690,8 @@ export function stepLiveMatchSim(
           instFinishEdge +
           gkSavePenalty +
           markPenalty +
+          talkShotEdge +
+          ownChemPass * 0.8 +
           weatherMeta.shotMod,
         0.15,
         0.8
@@ -1599,21 +1751,30 @@ export function stepLiveMatchSim(
         const pFx = resolvedByPlayer.get(p.playerId)?.effects;
         return sum + Math.max(0, pFx?.defendBonus ?? 0);
       }, 0);
+      const oppTalkFx = defendSide === 'home' ? homeTalkFx : awayTalkFx;
+      const ownTalkFx = possessionSide === 'home' ? homeTalkFx : awayTalkFx;
+      const ownChemPass =
+        possessionSide === 'home'
+          ? (sim.homeChemistry?.passBonus ?? 0)
+          : (sim.awayChemistry?.passBonus ?? 0);
       const ownerPassAttr = owner.attributes?.passing ?? owner.ovr;
       const oppPressBonus =
         Math.min(0.085, oppPressSum * 0.075) +
         (defendClub.tactics.mentality === 'Ofensiva' ? 0.02 : 0) +
-        (oppShout === 'PRESS_HIGH' ? 0.045 : 0);
+        (oppShout === 'PRESS_HIGH' ? 0.045 : 0) +
+        (oppTalkFx?.pressBonus ?? 0);
       const ballSafetyBonus =
         -(ownerFx?.passBonus ?? 0) * 0.2 -
         (ownerPassAttr - 65) * 0.0025 -
         (ownShout === 'SLOW_TEMPO' ? 0.045 : 0) -
+        (ownTalkFx?.passBonus ?? 0) -
+        ownChemPass -
         weatherMeta.passMod +
         (ownerFx?.longDistribution ? 0.03 : 0);
       const turnoverChance = clamp(
         (sim.sportType === 'futbol7' ? 0.16 : 0.12) + oppPressBonus + ballSafetyBonus,
-        0.06,
-        0.32
+        0.05,
+        0.34
       );
 
       // Rare live injury check during physical duels (max 1 active injury alert)
@@ -1659,8 +1820,14 @@ export function stepLiveMatchSim(
 
         // Foul, Yellow/Red card, Direct Free Kick & Regular-time Penalty check in Fútbol 7
         const foulRoll = sim.sportType === 'futbol7' ? rng() : 1;
-        const foulThreshold =
-          0.11 + (oppShout === 'PRESS_HIGH' ? 0.04 : 0) + (sim.weather === 'LLUVIA' ? 0.03 : 0);
+        const foulThreshold = clamp(
+          0.11 +
+            (oppShout === 'PRESS_HIGH' ? 0.04 : 0) +
+            (oppTalkFx?.foulMod ?? 0) +
+            (sim.weather === 'LLUVIA' ? 0.03 : 0),
+          0.04,
+          0.26
+        );
 
         if (foulRoll < foulThreshold && !isEntityGoalkeeper(sim.sportType, interceptor)) {
           const inDangerBox =
@@ -2225,14 +2392,14 @@ export function finishPenaltyShootoutInstantly(
   return cur;
 }
 
-export type HalftimeTalkType = 'MOTIVATE' | 'CALM' | 'PRESS';
-
 export function applyHalftimeTalk(
   sim: LiveMatchSimState,
   userSide: 'home' | 'away',
   talkType: HalftimeTalkType
 ): LiveMatchSimState {
   if (sim.status !== 'PERIOD_BREAK' || sim.halftimeTalkUsed) return sim;
+
+  const meta = HALFTIME_TALK_META[talkType] ?? HALFTIME_TALK_META.MOTIVATE;
 
   const updatedEntities = sim.entities.map((e) => {
     if (e.side !== userSide) return e;
@@ -2244,15 +2411,38 @@ export function applyHalftimeTalk(
       };
     }
     if (talkType === 'CALM') {
-      const isDef = e.position === 'POR' || e.position === 'DEF' || e.position === 'LIBERO' || e.position === 'PIVOT';
+      const isDef =
+        e.position === 'POR' ||
+        e.position === 'DEF' ||
+        e.position === 'LIBERO' ||
+        e.position === 'PIVOT';
       return {
         ...e,
         fitness: Math.min(100, e.fitness + 11),
         rating: Math.min(10, Number((e.rating + (isDef ? 0.35 : 0.15)).toFixed(1))),
       };
     }
+    if (talkType === 'ADJUST_MARKS') {
+      const isDefOrMid =
+        e.position === 'POR' ||
+        e.position === 'DEF' ||
+        e.position === 'MED' ||
+        e.position === 'LIBERO' ||
+        e.position === 'CENTRAL' ||
+        e.position === 'PIVOT';
+      return {
+        ...e,
+        fitness: Math.min(100, e.fitness + 6),
+        rating: Math.min(10, Number((e.rating + (isDefOrMid ? 0.35 : 0.15)).toFixed(1))),
+      };
+    }
     // PRESS
-    const isAtt = e.position === 'DEL' || e.position === 'MED' || e.position === 'OPUESTO' || e.position === 'BASE' || e.position === 'ALERO';
+    const isAtt =
+      e.position === 'DEL' ||
+      e.position === 'MED' ||
+      e.position === 'OPUESTO' ||
+      e.position === 'BASE' ||
+      e.position === 'ALERO';
     return {
       ...e,
       fitness: Math.max(35, e.fitness - 3),
@@ -2261,16 +2451,35 @@ export function applyHalftimeTalk(
   });
 
   const bannerMap: Record<HalftimeTalkType, string> = {
-    MOTIVATE: 'Charla de camarín: el equipo sale encendido y con energía renovada.',
-    CALM: 'Charla de camarín: orden defensivo, aire fresco y control de ritmo.',
-    PRESS: 'Charla de camarín: presión alta total en busca del golpe inmediato.',
+    MOTIVATE:
+      'Charla de camarín: el equipo sale encendido (+moral, +precisión de remate y energía renovada).',
+    CALM: 'Charla de camarín: calma y control (+11 físico, pases más seguros y menos desgaste).',
+    PRESS:
+      'Charla de camarín: presión alta total (+robos y empuje arriba, con mayor exigencia física y riesgo de amarillas).',
+    ADJUST_MARKS:
+      'Charla de camarín: marcas ajustadas (coberturas cerradas para neutralizar a la figura rival).',
   };
 
+  const talkHighlight: DtMatchHighlight = {
+    minute: Math.max(1, Math.round(sim.period * sim.periodDurationSeconds * 0.45)),
+    period: sim.period,
+    teamId: userSide,
+    type: 'TALK',
+    points: 0,
+    text: `Charla de entretiempo (${meta.label}): ${meta.impactTags.join(' · ')}.`,
+  };
+
+  const prevEffects = sim.activeHalftimeEffect ?? { home: null, away: null };
   return {
     ...sim,
     entities: updatedEntities,
     possessionSide: talkType === 'PRESS' ? userSide : sim.possessionSide,
     halftimeTalkUsed: true,
+    activeHalftimeEffect: {
+      ...prevEffects,
+      [userSide]: meta,
+    },
+    highlights: [talkHighlight, ...sim.highlights].slice(0, 35),
     lastBanner: bannerMap[talkType],
   };
 }

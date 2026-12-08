@@ -2,12 +2,15 @@ import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
   type DtChatThread,
+  type DtChemistryLink,
   type DtClub,
   type DtFundraiserType,
+  type DtLineupChemistrySummary,
   type DtMatch,
   type DtMechonCandidate,
   type DtMechonesTrial,
   type DtNewsPost,
+  type DtPerformanceClause,
   type DtPlayer,
   type DtSeasonAwards,
   type DtSponsorDeal,
@@ -1463,4 +1466,271 @@ export function loanPlayerToLowerDivision(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 10. QUÍMICA ENTRE COMPAÑEROS Y DUPLA TITULAR
+// ---------------------------------------------------------------------------
+
+export function makePairChemistryKey(idA: string, idB: string): string {
+  return idA < idB ? `${idA}|${idB}` : `${idB}|${idA}`;
+}
+
+export function computeLineupChemistry(
+  club: Pick<DtClub, 'pairChemistry' | 'carrera'>,
+  starters: DtPlayer[]
+): DtLineupChemistrySummary {
+  if (starters.length < 2) {
+    return {
+      score: 40,
+      ovrBonus: 0,
+      passBonus: 0,
+      ufroPairsCount: 0,
+      veteranPairsCount: 0,
+      topLinks: [],
+    };
+  }
+
+  const pairMap = club.pairChemistry ?? {};
+  const links: DtChemistryLink[] = [];
+  let ufroPairsCount = 0;
+  let veteranPairsCount = 0;
+  let totalStrength = 0;
+  let totalPairs = 0;
+
+  for (let i = 0; i < starters.length; i += 1) {
+    for (let j = i + 1; j < starters.length; j += 1) {
+      const a = starters[i];
+      const b = starters[j];
+      totalPairs += 1;
+      const matchesTogether = pairMap[makePairChemistryKey(a.id, b.id)] ?? 0;
+      const sameUfro = Boolean(a.isSeleccionadoUfro && b.isSeleccionadoUfro);
+      const sameCareer = Boolean(a.career && b.career && a.career === b.career);
+
+      const matchPts =
+        matchesTogether >= 7
+          ? 12
+          : matchesTogether >= 4
+            ? 8
+            : matchesTogether >= 2
+              ? 4
+              : matchesTogether === 1
+                ? 1.5
+                : 0;
+      const ufroPts = sameUfro ? 10 : 0;
+      const careerPts = sameCareer ? 2.5 : 0;
+      const strength = matchPts + ufroPts + careerPts;
+      totalStrength += strength;
+
+      if (sameUfro) ufroPairsCount += 1;
+      if (matchesTogether >= 3) veteranPairsCount += 1;
+
+      if (sameUfro || matchesTogether >= 2) {
+        const parts: string[] = [];
+        if (sameUfro) parts.push('Selección UFRO');
+        if (matchesTogether >= 2) parts.push(`${matchesTogether} PJ juntos`);
+        if (sameCareer && parts.length < 2) parts.push('Misma carrera');
+        links.push({
+          playerAId: a.id,
+          playerBId: b.id,
+          playerAName: a.name,
+          playerBName: b.name,
+          matchesTogether,
+          sameUfro,
+          sameCareer,
+          strength,
+          label: parts.join(' · '),
+        });
+      }
+    }
+  }
+
+  // Normalized 0..100 score: baseline ~38 for a brand-new mixed lineup, rises to 92+ with veteran duos + UFRO links
+  const avgPairStrength = totalPairs > 0 ? totalStrength / totalPairs : 0;
+  const rawScore = 36 + avgPairStrength * 4.6 + Math.min(12, ufroPairsCount * 3.5);
+  const score = Math.max(30, Math.min(99, Math.round(rawScore)));
+  const effectiveLift = Math.max(0, score - 42);
+  const ovrBonus = Number(Math.min(3.0, effectiveLift * 0.052).toFixed(2));
+  const passBonus = Number(Math.min(0.035, effectiveLift * 0.00062).toFixed(4));
+
+  const topLinks = links
+    .sort((a, b) => b.strength - a.strength || b.matchesTogether - a.matchesTogether)
+    .slice(0, 4);
+
+  return {
+    score,
+    ovrBonus,
+    passBonus,
+    ufroPairsCount,
+    veteranPairsCount,
+    topLinks,
+  };
+}
+
+export function recordMatchPairChemistry(
+  club: DtClub,
+  starterIds: string[]
+): DtClub {
+  const uniqueIds = Array.from(new Set(starterIds)).filter(Boolean);
+  if (uniqueIds.length < 2) return club;
+  const nextMap: Record<string, number> = { ...(club.pairChemistry ?? {}) };
+  for (let i = 0; i < uniqueIds.length; i += 1) {
+    for (let j = i + 1; j < uniqueIds.length; j += 1) {
+      const key = makePairChemistryKey(uniqueIds[i], uniqueIds[j]);
+      nextMap[key] = Math.min(25, (nextMap[key] ?? 0) + 1);
+    }
+  }
+  return {
+    ...club,
+    pairChemistry: nextMap,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 11. CLÁUSULAS POR RENDIMIENTO (BONO PLAYOFFS / TÍTULO)
+// ---------------------------------------------------------------------------
+
+export function evaluatePerformanceClauses(state: DtCareerState): DtCareerState {
+  const clauses = state.performanceClauses ?? [];
+  if (clauses.length === 0) return state;
+
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  if (!userClub) return state;
+
+  const qualifiedForPlayoffs = state.matches.some(
+    (m) =>
+      m.isUserMatch &&
+      (m.competition === 'PLAYOFFS' || m.competition === 'FINAL_FOUR')
+  );
+  const wonSeasonTitle = state.manager.titles.some(
+    (t) =>
+      t.seasonYear === state.seasonYear &&
+      (t.competition === 'Intercarreras UFRO' || t.title.includes('Campeón Intercarreras'))
+  );
+
+  if (!qualifiedForPlayoffs && !wonSeasonTitle) return state;
+
+  const userSquadIds = new Set(
+    state.players.filter((p) => p.teamId === userClub.id).map((p) => p.id)
+  );
+
+  let totalPayout = 0;
+  const paidDescriptions: string[] = [];
+  const boostedPlayerIds = new Set<string>();
+
+  const nextClauses: DtPerformanceClause[] = clauses.map((cl) => {
+    if (cl.seasonYear > state.seasonYear || !userSquadIds.has(cl.playerId)) {
+      return cl;
+    }
+    let next = { ...cl };
+    if (qualifiedForPlayoffs && cl.playoffsBonus > 0 && !cl.playoffsPaid) {
+      totalPayout += cl.playoffsBonus;
+      paidDescriptions.push(
+        `${cl.playerName}: ${formatClp(cl.playoffsBonus)} (Clasificación a Playoffs)`
+      );
+      boostedPlayerIds.add(cl.playerId);
+      next.playoffsPaid = true;
+    }
+    if (wonSeasonTitle && cl.titleBonus > 0 && !cl.titlePaid) {
+      totalPayout += cl.titleBonus;
+      paidDescriptions.push(
+        `${cl.playerName}: ${formatClp(cl.titleBonus)} (Bono por Título)`
+      );
+      boostedPlayerIds.add(cl.playerId);
+      next.titlePaid = true;
+    }
+    return next;
+  });
+
+  if (totalPayout <= 0) return state;
+
+  const clauseThread: DtChatThread = {
+    id: `thr-clause-${state.seasonYear}-${state.currentDateISO}-${totalPayout}`,
+    senderRole: 'DIRECTIVA',
+    senderName: 'Tesorería del Club',
+    subject: `Pago de cláusulas por objetivos (${formatClp(totalPayout)})`,
+    unread: true,
+    resolved: true,
+    messages: [
+      {
+        id: `m-clause-${state.currentDateISO}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `¡Objetivo cumplido! Se acreditaron los bonos por rendimiento pactados en contrato por un total de ${formatClp(totalPayout)}: ${paidDescriptions.join(' · ')}. La moral de los jugadores involucrados subió con fuerza.`,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    performanceClauses: nextClauses,
+    clubs: state.clubs.map((c) =>
+      c.id === userClub.id
+        ? { ...c, budget: Math.max(0, c.budget - totalPayout) }
+        : c
+    ),
+    players: state.players.map((p) =>
+      boostedPlayerIds.has(p.id)
+        ? { ...p, morale: Math.min(99, p.morale + 8) }
+        : p
+    ),
+    threads: [clauseThread, ...state.threads].slice(0, 45),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 12. AVISOS ANTICIPADOS DE EGRESO UNIVERSITARIO
+// ---------------------------------------------------------------------------
+
+export function getGraduatingPlayers(players: DtPlayer[], clubId: string): DtPlayer[] {
+  return players
+    .filter(
+      (p) =>
+        p.teamId === clubId && (p.yearsToGraduate <= 1 || p.age >= 26)
+    )
+    .sort((a, b) => b.ovr - a.ovr);
+}
+
+export function maybeSendGraduationWarningThread(state: DtCareerState): DtCareerState {
+  const sentYears = state.graduationWarningSentYears ?? [];
+  if (sentYears.includes(state.seasonYear)) return state;
+  if (state.currentDateISO < `${state.seasonYear}-08-15`) return state;
+
+  const graduating = getGraduatingPlayers(state.players, state.userClubId);
+  if (graduating.length === 0) {
+    return {
+      ...state,
+      graduationWarningSentYears: [...sentYears, state.seasonYear],
+    };
+  }
+
+  const listText = graduating
+    .slice(0, 6)
+    .map((p) => `${p.name} (${p.position} · OVR ${p.ovr}, ${p.age} años)`)
+    .join(', ');
+  const extraCount = graduating.length > 6 ? ` y ${graduating.length - 6} más` : '';
+
+  const gradThread: DtChatThread = {
+    id: `thr-grad-warn-${state.seasonYear}`,
+    senderRole: 'DIRECTIVA',
+    senderName: 'Secretaría Académica · Directiva',
+    subject: `Aviso anticipado: ${graduating.length} jugador(es) egresan a fin de año`,
+    unread: true,
+    resolved: true,
+    messages: [
+      {
+        id: `m-grad-${state.seasonYear}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `Profe, te avisamos con anticipación que al cerrar la temporada ${state.seasonYear} completarán su etapa universitaria y egresarán del club: ${listText}${extraCount}. Te sugerimos ir buscando reemplazos en Traspasos (puedes firmar pre-contratos a $0) o proyectar a los mechones.`,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    graduationWarningSentYears: [...sentYears, state.seasonYear],
+    threads: [gradThread, ...state.threads].slice(0, 45),
+  };
+}
+
 

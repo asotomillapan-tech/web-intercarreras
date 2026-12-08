@@ -13,8 +13,10 @@ import {
   type DtMatch,
   type DtNewsPost,
   type DtPendingTransfer,
+  type DtPerformanceClause,
   type DtPlayer,
   type DtPlayerRole,
+  type DtSeasonHistoryEntry,
   type DtSeasonSummary,
   type DtStandingsRow,
   type DtTrainingFocus,
@@ -42,9 +44,12 @@ import {
 import { quickSimMatch, type LiveMatchSimState } from './matchSimEngine';
 import {
   computeSeasonAwards,
+  evaluatePerformanceClauses,
   evaluateSponsorProgress,
   generateMechonesTrial,
   maybeGenerateExamEventThread,
+  maybeSendGraduationWarningThread,
+  recordMatchPairChemistry,
 } from './careerExtras';
 
 const SPANISH_DAYS = [
@@ -862,6 +867,9 @@ export function createNewCareerState(params: {
     totyGalaCompletedYears: [],
     ovrCalibrationVersion: CURRENT_OVR_CALIBRATION_VERSION,
     activeSponsor: null,
+    performanceClauses: [],
+    graduationWarningSentYears: [],
+    seasonHistory: [],
     careerRecords: {
       totalWins: 0,
       totalDraws: 0,
@@ -1451,7 +1459,32 @@ export function applyMatchResultToState(
   });
 
   const nextMatches = state.matches.map((m) => (m.id === matchId ? updatedMatch : m));
-  let nextClubs = [...state.clubs];
+  const homeStarterIdsPlayed = simResult.entities
+    .filter((e) => e.side === 'home')
+    .map((e) => e.playerId);
+  const awayStarterIdsPlayed = simResult.entities
+    .filter((e) => e.side === 'away')
+    .map((e) => e.playerId);
+
+  let nextClubs = state.clubs.map((c) => {
+    if (c.id === match.homeClubId) return recordMatchPairChemistry(c, homeStarterIdsPlayed);
+    if (c.id === match.awayClubId) return recordMatchPairChemistry(c, awayStarterIdsPlayed);
+    return c;
+  });
+
+  // Persist halftime talk morale impact for user squad after the match
+  let adjustedPlayers = nextPlayers;
+  if (match.isUserMatch) {
+    const userSide: 'home' | 'away' = match.homeClubId === state.userClubId ? 'home' : 'away';
+    const talkMoraleDelta = simResult.activeHalftimeEffect?.[userSide]?.moraleDelta ?? 0;
+    if (talkMoraleDelta !== 0) {
+      adjustedPlayers = nextPlayers.map((p) =>
+        p.teamId === state.userClubId
+          ? { ...p, morale: Math.max(15, Math.min(99, p.morale + talkMoraleDelta)) }
+          : p
+      );
+    }
+  }
   let nextManager = { ...state.manager };
   let nextThreads = [...state.threads];
   let nextNews = [...state.newsFeed];
@@ -1720,7 +1753,7 @@ export function applyMatchResultToState(
   const baseUpdated: DtCareerState = {
     ...state,
     clubs: nextClubs,
-    players: nextPlayers,
+    players: adjustedPlayers,
     matches: nextMatches,
     manager: nextManager,
     threads: nextThreads.slice(0, 45),
@@ -1738,7 +1771,8 @@ export function applyMatchResultToState(
   };
 
   const withPlayoffs = advanceCompletedPlayoffRounds(baseUpdated);
-  return match.isUserMatch ? evaluateSponsorProgress(withPlayoffs) : withPlayoffs;
+  if (!match.isUserMatch) return withPlayoffs;
+  return evaluatePerformanceClauses(evaluateSponsorProgress(withPlayoffs));
 }
 
 /**
@@ -2054,7 +2088,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
   };
 
   nextMatches.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
-  return {
+  const scheduledState: DtCareerState = {
     ...state,
     seasonStage: 'SEMESTRE_2',
     matches: nextMatches,
@@ -2066,6 +2100,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
       state.clubs
     ),
   };
+  return evaluatePerformanceClauses(evaluateSponsorProgress(scheduledState));
 }
 
 function executeDueTransfers(state: DtCareerState): DtCareerState {
@@ -2124,12 +2159,13 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
       return p;
     });
 
+    const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
     nextClubs = nextClubs.map((c) => {
       if (c.id === tr.fromClubId || c.id === tr.toClubId) {
         const updatedSquad = nextPlayers.filter((p) => p.teamId === c.id);
         return {
           ...c,
-          strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+          strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
           tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
         };
       }
@@ -2314,11 +2350,93 @@ function buildSeasonEndSummary(state: DtCareerState): DtCareerState {
     ? prevHistory.map((a) => (a.seasonYear === awards.seasonYear ? awards : a))
     : [...prevHistory, awards];
 
+  // Build permanent year-by-year season history snapshot for Career Archive & Trophy Cabinet
+  const userSeasonMatches = state.matches.filter(
+    (m) => m.played && m.isUserMatch && m.competition !== 'DESPEDIDA'
+  );
+  let sWins = 0;
+  let sDraws = 0;
+  let sLosses = 0;
+  let sGf = 0;
+  let sGa = 0;
+  for (const m of userSeasonMatches) {
+    const isHome = m.homeClubId === userClub.id;
+    const own = isHome ? m.homeScore : m.awayScore;
+    const opp = isHome ? m.awayScore : m.homeScore;
+    const penWin = m.penaltyShootout?.winnerSide;
+    const won =
+      own > opp ||
+      (own === opp && Boolean(penWin) && ((isHome && penWin === 'home') || (!isHome && penWin === 'away')));
+    const draw = own === opp && !penWin;
+    sGf += own;
+    sGa += opp;
+    if (won) sWins += 1;
+    else if (draw) sDraws += 1;
+    else sLosses += 1;
+  }
+
+  const seasonHistoryEntry: DtSeasonHistoryEntry = {
+    seasonYear: state.seasonYear,
+    clubId: userClub.id,
+    clubName: userClub.nombre,
+    clubSigla: userClub.sigla,
+    clubEscudo: userClub.escudo,
+    divisionLevel: userClub.divisionLevel,
+    leaguePosition,
+    wins: sWins,
+    draws: sDraws,
+    losses: sLosses,
+    goalsFor: sGf,
+    goalsAgainst: sGa,
+    reputationAfter: state.manager.reputation,
+    boardSatisfaction: userClub.boardSatisfaction,
+    fanSatisfaction: userClub.fanSatisfaction,
+    promoted,
+    relegated,
+    boardVerdict,
+    titlesWon: state.manager.titles
+      .filter((t) => t.seasonYear === state.seasonYear)
+      .map((t) => t.title),
+    championsByDivision: championsByDivision.map((c) => ({
+      divisionLevel: c.divisionLevel,
+      clubName: c.clubName,
+    })),
+    mvp: awards.mvp
+      ? {
+          playerName: awards.mvp.playerName,
+          clubSigla: awards.mvp.clubSigla,
+          avgRating: awards.mvp.avgRating,
+          isUserClub: awards.mvp.isUserClub,
+        }
+      : null,
+    topScorer: awards.topScorer
+      ? {
+          playerName: awards.topScorer.playerName,
+          clubSigla: awards.topScorer.clubSigla,
+          goalsOrPoints: awards.topScorer.goalsOrPoints,
+          isUserClub: awards.topScorer.isUserClub,
+        }
+      : null,
+    userTotyPlayers: awards.toty
+      .filter((t) => t.isUserClub)
+      .map((t) => ({
+        playerName: t.playerName,
+        slotLabel: t.slotLabel,
+        ovr: t.ovr,
+      })),
+  };
+
+  const prevSeasonHistory = state.seasonHistory ?? [];
+  const nextSeasonHistory = prevSeasonHistory.some((h) => h.seasonYear === state.seasonYear)
+    ? prevSeasonHistory.map((h) => (h.seasonYear === state.seasonYear ? seasonHistoryEntry : h))
+    : [...prevSeasonHistory, seasonHistoryEntry];
+
   return {
     ...state,
     seasonStage: 'FIN_TEMPORADA',
     seasonSummary: summary,
     awardsHistory: nextAwardsHistory,
+    seasonHistory: nextSeasonHistory,
     newsFeed: [endNews, ...state.newsFeed].slice(0, 42),
     manager: {
       ...state.manager,
@@ -2477,7 +2595,24 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
     };
     const nextThreads = [...nextState.threads];
 
-    if (selected.length >= 4) {
+    // Existing Seleccionados UFRO gain prestige/morale (+4) and slight match wear (-6 fitness) from university selection duty
+    if (selected.length > 0) {
+      const selectedIdSet = new Set(selected.map((s) => s.id));
+      nextState = {
+        ...nextState,
+        players: nextState.players.map((p) =>
+          selectedIdSet.has(p.id)
+            ? {
+                ...p,
+                morale: Math.min(99, p.morale + 4),
+                fitness: Math.max(68, p.fitness - 6),
+              }
+            : p
+        ),
+      };
+    }
+
+    if (selected.length >= meta.maxUfroSelected) {
       const candidate = userSquad
         .filter((p) => !p.isSeleccionadoUfro)
         .sort((a, b) => b.ovr - a.ovr)[0];
@@ -2494,7 +2629,7 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
           id: `thr-ufro-cap-${candidate.id}-${nextDateISO}`,
           senderRole: 'JUGADOR',
           senderName: `${candidate.name} · Citado Selección UFRO`,
-          subject: '¡Exceso de 4 Seleccionados UFRO en el plantel!',
+          subject: `¡Exceso de ${meta.maxUfroSelected} Seleccionados UFRO en el plantel!`,
           relatedPlayerId: candidate.id,
           unread: true,
           resolved: false,
@@ -2503,7 +2638,7 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
               id: `m-uc-${candidate.id}`,
               sender: 'THEM',
               dateISO: nextDateISO,
-              text: `Profe, Coordinación me acaba de citar a la Selección UFRO para ${ufroEv.title}. Como ya tenemos 4 seleccionados en el equipo, debemos decidir: ¿me pides que rechace la citación para quedarme o me liberas para ir a la selección?`,
+              text: `Profe, Coordinación me acaba de citar a la Selección UFRO para ${ufroEv.title}. Como ya tenemos ${meta.maxUfroSelected} seleccionados en el equipo, debemos decidir: ¿me pides que rechace la citación para quedarme o me liberas para ir a la selección?`,
             },
           ],
           replyOptions: [
@@ -2536,10 +2671,11 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   // 5. Incoming transfer offers for transfer-listed user players (evaluated daily!)
   nextState = generateIncomingTransferOffer(nextState);
 
-  // 5b. Real UFRO university exam weeks (Mondays & Tuesdays)
+  // 5b. Real UFRO university exam weeks (Mondays & Tuesdays) & advance graduation warning
   if (dayOfWeek === 1 || dayOfWeek === 2) {
     nextState = maybeGenerateExamEventThread(nextState);
   }
+  nextState = maybeSendGraduationWarningThread(nextState);
 
   // 5c. Pre-match Clásico hype post (1-2 days before a Clásico)
   const upcomingClassic = nextState.matches.find(
@@ -2823,6 +2959,9 @@ export function registerTransferDeal(params: {
   signingBonus?: number;
   releaseClause?: number;
   sellOnPct?: number;
+  playoffsBonus?: number;
+  titleBonus?: number;
+  isPreContract?: boolean;
   swapPlayerId?: string;
 }): { state: DtCareerState; error?: string; immediate: boolean } {
   const {
@@ -2835,6 +2974,9 @@ export function registerTransferDeal(params: {
     signingBonus = 0,
     releaseClause,
     sellOnPct = 0,
+    playoffsBonus = 0,
+    titleBonus = 0,
+    isPreContract = false,
     swapPlayerId,
   } = params;
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -2842,7 +2984,29 @@ export function registerTransferDeal(params: {
   if (!userClub || !player) {
     return { state, error: 'Jugador o club no encontrado.', immediate: false };
   }
-  const totalUpfront = fee + signingBonus;
+  if (isPreContract && (player.teamId === 'FREE_AGENT' || player.contractYearsLeft > 1)) {
+    return {
+      state,
+      error: 'Solo puedes firmar pre-contratos a $0 con jugadores en su último año de contrato.',
+      immediate: false,
+    };
+  }
+  const hasPendingDeal = state.pendingTransfers.some(
+    (t) =>
+      !t.completed &&
+      (t.playerId === player.id ||
+        t.swapPlayerId === player.id ||
+        (swapPlayerId && (t.playerId === swapPlayerId || t.swapPlayerId === swapPlayerId)))
+  );
+  if (hasPendingDeal) {
+    return {
+      state,
+      error: 'Ya existe un traspaso acordado pendiente de ventana para este jugador.',
+      immediate: false,
+    };
+  }
+  const effectiveFee = isPreContract ? 0 : fee;
+  const totalUpfront = effectiveFee + signingBonus;
   if (totalUpfront > userClub.budget) {
     return {
       state,
@@ -2851,7 +3015,7 @@ export function registerTransferDeal(params: {
     };
   }
 
-  const swapPlayer = swapPlayerId
+  const swapPlayer = !isPreContract && swapPlayerId
     ? state.players.find((p) => p.id === swapPlayerId && p.teamId === userClub.id)
     : undefined;
   const userSquad = state.players.filter(
@@ -2863,12 +3027,15 @@ export function registerTransferDeal(params: {
   }
 
   const fromClub = state.clubs.find((c) => c.id === player.teamId);
-  const immediate = isInTransferWindow(state) || player.teamId === 'FREE_AGENT';
-  const joinsOnDateISO = immediate
-    ? state.currentDateISO
-    : state.currentDateISO < state.transferWindowStartISO
-      ? state.transferWindowStartISO
-      : `${state.seasonYear + 1}-03-08`;
+  const immediate =
+    !isPreContract && (isInTransferWindow(state) || player.teamId === 'FREE_AGENT');
+  const joinsOnDateISO = isPreContract
+    ? `${state.seasonYear + 1}-03-08`
+    : immediate
+      ? state.currentDateISO
+      : state.currentDateISO < state.transferWindowStartISO
+        ? state.transferWindowStartISO
+        : `${state.seasonYear + 1}-03-08`;
 
   const deal: DtPendingTransfer = {
     id: `tr-${Date.now()}-${player.id}`,
@@ -2878,27 +3045,55 @@ export function registerTransferDeal(params: {
     fromClubName: fromClub?.nombre ?? 'Agente Libre',
     toClubId: userClub.id,
     toClubName: userClub.nombre,
-    fee,
+    fee: effectiveFee,
     salary,
     role,
     contractYears,
     signingBonus,
     releaseClause,
-    sellOnPct,
+    sellOnPct: isPreContract ? 0 : sellOnPct,
+    playoffsBonus,
+    titleBonus,
+    isPreContract,
     swapPlayerId: swapPlayer?.id,
     swapPlayerName: swapPlayer?.name,
     joinsOnDateISO,
     completed: false,
   };
 
+  const clauseSeasonYear = joinsOnDateISO.startsWith(`${state.seasonYear + 1}-`)
+    ? state.seasonYear + 1
+    : state.seasonYear;
+  const nextPerformanceClauses: DtPerformanceClause[] =
+    playoffsBonus > 0 || titleBonus > 0
+      ? [
+          ...(state.performanceClauses ?? []).filter(
+            (cl) => !(cl.playerId === player.id && cl.seasonYear === clauseSeasonYear)
+          ),
+          {
+            id: `cl-${Date.now()}-${player.id}`,
+            playerId: player.id,
+            playerName: player.name,
+            playoffsBonus,
+            titleBonus,
+            playoffsPaid: false,
+            titlePaid: false,
+            seasonYear: clauseSeasonYear,
+          },
+        ]
+      : state.performanceClauses ?? [];
+
   let nextState: DtCareerState = {
     ...state,
     clubs: state.clubs.map((c) => {
       if (c.id === userClub.id) return { ...c, budget: Math.max(0, c.budget - totalUpfront) };
-      if (fromClub && c.id === fromClub.id) return { ...c, budget: c.budget + fee };
+      if (fromClub && effectiveFee > 0 && c.id === fromClub.id) {
+        return { ...c, budget: c.budget + effectiveFee };
+      }
       return c;
     }),
     pendingTransfers: [...state.pendingTransfers, deal],
+    performanceClauses: nextPerformanceClauses,
   };
 
   if (immediate) {
@@ -2908,18 +3103,24 @@ export function registerTransferDeal(params: {
       id: `news-pretr-${deal.id}`,
       type: 'NOTICIA',
       handle: '@notintercarreras',
-      authorLabel: 'Mercado Intercarreras',
-      title: `Preacuerdo cerrado: ${player.name} llegará a ${userClub.sigla}`,
-      body: `${userClub.nombre} cerró el traspaso de ${player.name}. Se incorporará oficialmente al plantel en la ventana de traspasos (${joinsOnDateISO}).`,
+      authorLabel: isPreContract ? 'Mercado UFRO · Pre-contrato' : 'Mercado Intercarreras',
+      title: isPreContract
+        ? `¡GOLPE DE MERCADO! ${userClub.sigla} asegura a ${player.name} por pre-contrato ($0)`
+        : `Preacuerdo cerrado: ${player.name} llegará a ${userClub.sigla}`,
+      body: isPreContract
+        ? `${userClub.nombre} aprovechó el último año de contrato de ${player.name} en ${fromClub?.nombre ?? 'su club'} y cerró un pre-contrato a costo $0. Se incorporará el ${joinsOnDateISO} por ${contractYears} temporada(s).`
+        : `${userClub.nombre} cerró el traspaso de ${player.name}. Se incorporará oficialmente al plantel en la ventana de traspasos (${joinsOnDateISO}).`,
       dateISO: state.currentDateISO,
-      likes: 142,
-      commentsCount: 24,
-      tag: 'PREACUERDO',
+      likes: isPreContract ? 196 : 142,
+      commentsCount: isPreContract ? 34 : 24,
+      tag: isPreContract ? 'PRE-CONTRATO' : 'PREACUERDO',
       visualMeta: {
         clubSigla: userClub.sigla,
         clubEscudo: userClub.escudo,
         clubColor: userClub.primaryColor,
-        statHighlight: `LLEGA EL ${joinsOnDateISO}`,
+        statHighlight: isPreContract
+          ? `PRE-CONTRATO $0 · LLEGA EN ${state.seasonYear + 1}`
+          : `LLEGA EL ${joinsOnDateISO}`,
       },
     };
     nextState = {
@@ -2996,13 +3197,20 @@ export function startNextSeason(
   });
 
   // 2. Age players, return loaned players with OVR/attribute growth, graduate seniors, convert expired contracts to free agents
+  const carryOverPendingIds = new Set(
+    state.pendingTransfers
+      .filter((t) => !t.completed)
+      .flatMap((t) => (t.swapPlayerId ? [t.playerId, t.swapPlayerId] : [t.playerId]))
+  );
   const nextPlayers: DtPlayer[] = [];
   for (const p of state.players) {
     const nextAge = p.age + 1;
-    const nextGrad = p.yearsToGraduate - 1;
-    if (nextGrad <= 0 || nextAge >= 27) {
+    const rawGrad = p.yearsToGraduate - 1;
+    const hasCarryOverTransfer = carryOverPendingIds.has(p.id);
+    if (!hasCarryOverTransfer && (rawGrad <= 0 || nextAge >= 27)) {
       continue;
     }
+    const nextGrad = Math.max(1, rawGrad);
 
     const returningFromLoan = Boolean(p.loanOriginClubId && (p.loanSeasonsLeft ?? 1) <= 1);
     const nextContract = returningFromLoan
@@ -3091,7 +3299,7 @@ export function startNextSeason(
     const squad = nextPlayers.filter((p) => p.teamId === c.id);
     return {
       ...c,
-      strengthOvr: getClubAverageOvr(nextPlayers, c.id),
+      strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
       tactics: buildDefaultTactics(squad, meta.sportType),
     };
   });
@@ -3163,6 +3371,9 @@ export function startNextSeason(
     seasonSummary: null,
     totyGalaPendingYear: null,
     activeSponsor: null,
+    performanceClauses: (state.performanceClauses ?? []).filter(
+      (cl) => cl.seasonYear >= nextYear
+    ),
   };
 
   const withCarriedTransfers = executeDueTransfers(nextDraft);

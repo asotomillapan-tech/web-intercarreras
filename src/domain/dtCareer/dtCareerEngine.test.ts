@@ -54,6 +54,7 @@ import {
   createLiveMatchSim,
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
+  HALFTIME_TALK_META,
   isKnockoutMatch,
   isShootoutMathematicallyOver,
   quickSimMatch,
@@ -66,10 +67,15 @@ import {
   applyPostMatchPressReply,
   buildRivalScoutingReport,
   computeDivisionLeaders,
+  computeLineupChemistry,
   computeSeasonAwards,
+  evaluatePerformanceClauses,
   evaluateSponsorProgress,
+  getGraduatingPlayers,
   loanPlayerToLowerDivision,
   maybeGenerateExamEventThread,
+  maybeSendGraduationWarningThread,
+  recordMatchPairChemistry,
   runClubFundraiser,
   selectSeasonSponsor,
   signMechonCandidate,
@@ -312,8 +318,8 @@ describe('DT Career Domain Engine', () => {
       awayStarters,
       periodDurationSeconds: 10,
     });
-    // Step through half 1 to trigger PERIOD_BREAK
-    for (let i = 0; i < 12 && sim.status === 'PLAYING'; i += 1) {
+    // Step through half 1 to trigger PERIOD_BREAK (allow extra ticks for goal celebrations)
+    for (let i = 0; i < 28 && sim.status === 'PLAYING'; i += 1) {
       sim = stepLiveMatchSim(sim, 1, home, away);
     }
     assert.equal(sim.status, 'PERIOD_BREAK');
@@ -1548,5 +1554,489 @@ describe('DT Career Domain Engine', () => {
     assert.ok(migrated.clubs.every((c) => (c.tactics.presets?.length ?? 0) === 3 && Boolean(c.tactics.captainId)));
     assert.ok(Boolean(migrated.careerRecords));
   });
+
+  it('NOT F.C v5: elevates Seleccionados/as UFRO (e.g. Anaís Salamanca) to elite varsity OVR (~85-89), updates live swap affinity, and blocks duplicate pending deals', () => {
+    const f7mTeams: Team[] = [
+      {
+        id: 't-f7m-mid',
+        nombre: 'Psicología Femenina',
+        sigla: 'PSI',
+        disciplineId: 'f7-m',
+        carrera: 'Psicología',
+        facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+        groupName: 'Grupo A',
+      },
+      {
+        id: 't-f7m-rival',
+        nombre: 'Kinesiología Femenina',
+        sigla: 'KIN',
+        disciplineId: 'f7-m',
+        carrera: 'Kinesiología',
+        facultad: 'Facultad de Medicina',
+        groupName: 'Grupo A',
+      },
+    ];
+
+    // Mid-table 2026 campaign (1W, 1D, 2L) — previously crushed Seleccionados UFRO down to ~77
+    const makeF7mMatch = (
+      id: string,
+      fecha: string,
+      homeTeamId: string,
+      awayTeamId: string,
+      homeScore: number,
+      awayScore: number
+    ): Match => ({
+      id,
+      disciplineId: 'f7-m',
+      groupName: 'Grupo A',
+      fase: 'Grupos',
+      jornada: 1,
+      fecha,
+      hora: '17:00',
+      cancha: 'Cancha UFRO',
+      homeTeamId,
+      awayTeamId,
+      homeScore,
+      awayScore,
+      status: 'FINALIZADO',
+      periodLabel: 'Final',
+      clock: '00:00',
+      periods: [{ home: homeScore, away: awayScore }],
+      fouls: { home: 2, away: 2 },
+      timeouts: { home: 0, away: 0 },
+      events: [],
+      refereeId: 'ref-1',
+    });
+    const matches2026: Match[] = [
+      makeF7mMatch('m26-1', '2026-04-10', 't-f7m-mid', 't-f7m-rival', 2, 1),
+      makeF7mMatch('m26-2', '2026-04-17', 't-f7m-rival', 't-f7m-mid', 2, 2),
+      makeF7mMatch('m26-3', '2026-04-24', 't-f7m-mid', 't-f7m-rival', 1, 3),
+      makeF7mMatch('m26-4', '2026-05-01', 't-f7m-rival', 't-f7m-mid', 2, 1),
+    ];
+
+    const makeF7mPlayer = (overrides: Partial<Player> & { id: string; nombre: string }): Player => ({
+      id: overrides.id,
+      teamId: overrides.teamId ?? 't-f7m-mid',
+      disciplineId: 'f7-m',
+      nombre: overrides.nombre,
+      apellidoPaterno: overrides.apellidoPaterno ?? 'Test',
+      apellidoMaterno: '',
+      rut: '',
+      numeroMatricula: '',
+      correoInstitucional: '',
+      fechaNacimiento: overrides.fechaNacimiento ?? '2004-06-15',
+      carrera: 'Psicología',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+      nivelAcademico: 'Pregrado',
+      fotografia: '',
+      dorsal: overrides.dorsal ?? 10,
+      posicion: overrides.posicion ?? 'Delantera',
+      esSeleccionadoUfro: overrides.esSeleccionadoUfro ?? false,
+      stats: overrides.stats ?? {
+        partidosJugados: 4,
+        goles: 0,
+        asistencias: 0,
+        tarjetasAmarillas: 0,
+        tarjetasRojas: 0,
+        puntos: 0,
+        rebotes: 0,
+        triples: 0,
+        faltas: 0,
+        aces: 0,
+        bloqueos: 0,
+      },
+    });
+
+    const realPlayers: Player[] = [
+      makeF7mPlayer({
+        id: 'p-anais',
+        nombre: 'Anaís',
+        apellidoPaterno: 'Salamanca',
+        dorsal: 10,
+        posicion: 'Delantera',
+        esSeleccionadoUfro: true,
+        stats: {
+          partidosJugados: 4,
+          goles: 6,
+          asistencias: 2,
+          tarjetasAmarillas: 0,
+          tarjetasRojas: 0,
+          puntos: 0,
+          rebotes: 0,
+          triples: 0,
+          faltas: 0,
+          aces: 0,
+          bloqueos: 0,
+        },
+      }),
+      makeF7mPlayer({
+        id: 'p-ufro-toty',
+        teamId: 't-f7m-rival',
+        nombre: 'Camila',
+        apellidoPaterno: 'Estrella',
+        dorsal: 9,
+        posicion: 'Delantera',
+        esSeleccionadoUfro: true,
+        stats: {
+          partidosJugados: 4,
+          goles: 7,
+          asistencias: 3,
+          tarjetasAmarillas: 0,
+          tarjetasRojas: 0,
+          puntos: 0,
+          rebotes: 0,
+          triples: 0,
+          faltas: 0,
+          aces: 0,
+          bloqueos: 0,
+        },
+      }),
+      ...Array.from({ length: 10 }, (_, idx) =>
+        makeF7mPlayer({
+          id: `p-reg-${idx}`,
+          nombre: `Jugadora${idx}`,
+          apellidoPaterno: `Base${idx}`,
+          dorsal: idx + 1 === 10 ? 15 : idx + 1,
+          posicion: idx === 0 ? 'Arquera' : idx <= 3 ? 'Defensa' : idx <= 6 ? 'Mediocampista' : 'Delantera',
+          esSeleccionadoUfro: false,
+          stats: {
+            partidosJugados: idx < 6 ? 4 : 1,
+            goles: idx === 7 ? 2 : 0,
+            asistencias: idx === 5 ? 1 : 0,
+            tarjetasAmarillas: 0,
+            tarjetasRojas: 0,
+            puntos: 0,
+            rebotes: 0,
+            triples: 0,
+            faltas: 0,
+            aces: 0,
+            bloqueos: 0,
+          },
+        })
+      ),
+    ];
+
+    const { clubs, players } = buildDisciplineUniverse(
+      'f7-m',
+      f7mTeams,
+      realPlayers,
+      matches2026,
+      {
+        awardsSummary: {
+          totyWinnerIds: ['p-ufro-toty'],
+          totyRunnerUpIds: ['p-anais'],
+          totyVoteCounts: { 'p-ufro-toty': 18, 'p-anais': 11 },
+          matchMvpCounts: { 'p-anais': 2, 'p-ufro-toty': 3 },
+        },
+      }
+    );
+
+    const anais = players.find((p) => p.id === 'p-anais')!;
+    const ufroToty = players.find((p) => p.id === 'p-ufro-toty')!;
+    const regularTeammates = players.filter((p) => p.teamId === 't-f7m-mid' && p.id !== 'p-anais' && p.id.startsWith('p-reg-'));
+    const maxRegularOvr = Math.max(...regularTeammates.map((p) => p.ovr));
+    const minRegularOvr = Math.min(...regularTeammates.map((p) => p.ovr));
+
+    assert.ok(
+      anais.ovr >= 85 && anais.ovr <= 89,
+      `Seleccionada UFRO star Anaís Salamanca should be 85-89 OVR even on a mid-table club, got ${anais.ovr}`
+    );
+    assert.ok(
+      anais.ovr >= maxRegularOvr + 6,
+      `Anaís (${anais.ovr}) must clearly stand out above non-UFRO teammates (max ${maxRegularOvr})`
+    );
+    assert.ok(
+      maxRegularOvr - minRegularOvr >= 6,
+      `Non-UFRO teammates must retain realistic intra-squad spread (${minRegularOvr}..${maxRegularOvr})`
+    );
+    assert.ok(
+      ufroToty.ovr >= 88 && ufroToty.ovr <= 93,
+      `Seleccionada UFRO + TOTY 2026 winner should reach 88-93 OVR, got ${ufroToty.ovr}`
+    );
+
+    // Live swap & formation change must recompute positional affinity
+    const psiClub = clubs.find((c) => c.id === 't-f7m-mid')!;
+    const kinClub = clubs.find((c) => c.id === 't-f7m-rival')!;
+    const psiStarters = psiClub.tactics.starterIds
+      .map((id) => players.find((p) => p.id === id)!)
+      .filter(Boolean);
+    const kinStarters = kinClub.tactics.starterIds
+      .map((id) => players.find((p) => p.id === id)!)
+      .filter(Boolean);
+    const sim = createLiveMatchSim({
+      match: {
+        id: 'm-live-aff',
+        seasonYear: 2027,
+        dateISO: '2027-04-10',
+        time: '17:00',
+        competition: 'LIGA',
+        roundLabel: 'Fecha 1',
+        homeClubId: psiClub.id,
+        awayClubId: kinClub.id,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        periodScores: [],
+        attendance: 200,
+        highlights: [],
+        isUserMatch: true,
+      },
+      sportType: 'futbol7',
+      homeClub: psiClub,
+      awayClub: kinClub,
+      homeStarters: psiStarters,
+      awayStarters: kinStarters,
+      periodDurationSeconds: 20,
+    });
+    const gkEnt = sim.entities.find((e) => e.side === 'home' && e.slotIndex === 0)!;
+    const fwdEnt = sim.entities.find((e) => e.side === 'home' && e.slotRoleGroup === 'FWD')!;
+    const swapped = applyLivePositionSwap(sim, 'home', gkEnt.playerId, fwdEnt.playerId);
+    const fwdInGoal = swapped.entities.find((e) => e.playerId === fwdEnt.playerId)!;
+    assert.equal(fwdInGoal.affinityLevel, 'OUT_OF_POSITION', 'Forward swapped into GK slot must recompute affinity');
+    assert.equal(fwdInGoal.affinityMultiplier, 0.68);
+
+    // Duplicate pending transfer for same target player must be rejected
+    let career = createNewCareerState({
+      managerName: 'DT Prueba',
+      gender: 'Femenino',
+      career: 'Psicología',
+      facultad: 'Facultad de Educación, Ciencias Sociales y Humanidades',
+      disciplineGroup: 'f7-m',
+      clubs: clubs.map((c) => ({ ...c, budget: 900_000 })),
+      players,
+      selectedClubId: 't-f7m-mid',
+    });
+    const target = career.players.find((p) => p.teamId === 't-f7m-rival' && !p.isSeleccionadoUfro)!;
+    const firstDeal = registerTransferDeal({
+      state: career,
+      playerId: target.id,
+      fee: 50_000,
+      salary: 25_000,
+      role: 'Titular',
+    });
+    assert.equal(firstDeal.error, undefined);
+    career = firstDeal.state;
+    const dupDeal = registerTransferDeal({
+      state: career,
+      playerId: target.id,
+      fee: 50_000,
+      salary: 25_000,
+      role: 'Titular',
+    });
+    assert.ok(dupDeal.error, 'Duplicate pending deal for the same target player must be blocked');
+  });
+
+  it('NOT F.C v6: supports lineup chemistry & duos, 4-option halftime talk impact, $0 pre-contracts + performance clauses, graduation warnings, and year-by-year history', () => {
+    const teams = makeMockTeams();
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, [] as Player[], [] as Match[]);
+    let state = createNewCareerState({
+      managerName: 'DT Prueba v6',
+      gender: 'Masculino',
+      career: 'Ingeniería Civil Informática',
+      facultad: 'Facultad de Ingeniería y Ciencias',
+      disciplineGroup: 'f7-h',
+      clubs: clubs.map((c) => ({ ...c, budget: 800_000 })),
+      players,
+      selectedClubId: 't-d1-0',
+    });
+
+    const userClub = state.clubs.find((c) => c.id === state.userClubId)!;
+    const starterIds = userClub.tactics.starterIds.slice(0, 7);
+    const baseStarters = starterIds.map((id) => state.players.find((p) => p.id === id)!);
+
+    // 1. Lineup Chemistry: grows with matches together & Selección UFRO duos
+    const initialChem = computeLineupChemistry(userClub, baseStarters);
+    let seasonedClub = userClub;
+    for (let i = 0; i < 6; i += 1) {
+      seasonedClub = recordMatchPairChemistry(seasonedClub, starterIds);
+    }
+    const ufroStarters = baseStarters.map((p, idx) =>
+      idx < 2 ? { ...p, isSeleccionadoUfro: true } : p
+    );
+    const boostedChem = computeLineupChemistry(seasonedClub, ufroStarters);
+    assert.ok(
+      boostedChem.score > initialChem.score,
+      `Chemistry should rise with shared matches + UFRO duo (${initialChem.score} -> ${boostedChem.score})`
+    );
+    assert.ok(boostedChem.ovrBonus > initialChem.ovrBonus);
+    assert.ok(boostedChem.ufroPairsCount >= 1);
+    assert.ok(boostedChem.topLinks.length > 0);
+
+    // 2. Halftime talk with real 2nd-half impact (ADJUST_MARKS & CALM) + morale persistence
+    const firstMatch = state.matches.find((m) => m.isUserMatch)!;
+    const homeClub = state.clubs.find((c) => c.id === firstMatch.homeClubId)!;
+    const awayClub = state.clubs.find((c) => c.id === firstMatch.awayClubId)!;
+    const userSide: 'home' | 'away' = homeClub.id === state.userClubId ? 'home' : 'away';
+    const homeStarters = state.players.filter((p) => p.teamId === homeClub.id).slice(0, 7);
+    const awayStarters = state.players.filter((p) => p.teamId === awayClub.id).slice(0, 7);
+
+    let sim = createLiveMatchSim({
+      match: firstMatch,
+      sportType: 'futbol7',
+      homeClub,
+      awayClub,
+      homeStarters,
+      awayStarters,
+      periodDurationSeconds: 12,
+      allowDraw: true,
+    });
+    assert.ok(sim.homeChemistry && sim.awayChemistry, 'Live sim must calculate both clubs chemistry');
+    sim = { ...sim, status: 'PERIOD_BREAK', period: 1, halftimeTalkUsed: false };
+    sim = applyHalftimeTalk(sim, userSide, 'ADJUST_MARKS');
+    assert.equal(sim.halftimeTalkUsed, true);
+    assert.equal(sim.activeHalftimeEffect?.[userSide]?.type, 'ADJUST_MARKS');
+    assert.equal(HALFTIME_TALK_META.ADJUST_MARKS.markOppBonus, 0.055);
+    assert.ok(sim.highlights.some((h) => h.type === 'TALK'));
+
+    sim = resumeNextPeriod(sim);
+    sim = finishLiveMatchInstantly(sim, homeClub, awayClub, () => 0.45, false);
+    const afterMatch = applyMatchResultToState(state, firstMatch.id, sim);
+    const updatedClubAfterMatch = afterMatch.clubs.find((c) => c.id === state.userClubId)!;
+    assert.ok(
+      Object.keys(updatedClubAfterMatch.pairChemistry ?? {}).length > 0,
+      'Applying match result must record pairChemistry for starting teammates'
+    );
+    state = afterMatch;
+
+    // 3. $0 Pre-contract + Performance Clauses (Playoffs & Title bonuses)
+    const rivalClub = state.clubs.find((c) => c.id !== state.userClubId)!;
+    const rivalPlayer = state.players.find((p) => p.teamId === rivalClub.id)!;
+    // Set rival player to last year of contract
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === rivalPlayer.id ? { ...p, contractYearsLeft: 1 } : p
+      ),
+    };
+    const expiringPlayer = state.players.find((p) => p.id === rivalPlayer.id)!;
+    const offerWithClauses = evaluatePlayerContractOffer({
+      player: expiringPlayer,
+      fromClubDivision: rivalClub.divisionLevel,
+      targetClub: userClub,
+      offeredSalary: Math.max(20_000, expiringPlayer.salary - 5_000),
+      offeredRole: 'Estrella',
+      contractYears: 2,
+      playoffsBonus: 30_000,
+      titleBonus: 50_000,
+      round: 1,
+      isRenewal: false,
+    });
+    assert.equal(
+      offerWithClauses.accepted,
+      true,
+      'Performance clauses should help convince a player to accept a lower upfront salary'
+    );
+
+    const budgetBeforePre = state.clubs.find((c) => c.id === state.userClubId)!.budget;
+    const preDeal = registerTransferDeal({
+      state,
+      playerId: expiringPlayer.id,
+      fee: 999_999, // ignored for pre-contract ($0 fee)
+      salary: expiringPlayer.salary,
+      role: 'Titular',
+      contractYears: 2,
+      playoffsBonus: 15_000,
+      titleBonus: 25_000,
+      isPreContract: true,
+    });
+    assert.equal(preDeal.error, undefined, `Pre-contract failed: ${preDeal.error}`);
+    assert.equal(preDeal.immediate, false, 'Pre-contract must schedule arrival for next season');
+    const pendingPre = preDeal.state.pendingTransfers.find((t) => t.playerId === expiringPlayer.id)!;
+    assert.equal(pendingPre.fee, 0);
+    assert.equal(pendingPre.isPreContract, true);
+    assert.equal(pendingPre.joinsOnDateISO, `${state.seasonYear + 1}-03-08`);
+    assert.equal(
+      preDeal.state.clubs.find((c) => c.id === state.userClubId)!.budget,
+      budgetBeforePre,
+      'Pre-contract without signing bonus must cost $0 today'
+    );
+
+    // Evaluate performance clause payout for a current squad player when Playoffs arrive
+    const ownPlayer = preDeal.state.players.find((p) => p.teamId === state.userClubId)!;
+    const stateWithClause: typeof state = {
+      ...preDeal.state,
+      performanceClauses: [
+        ...(preDeal.state.performanceClauses ?? []),
+        {
+          id: 'cl-test-po',
+          playerId: ownPlayer.id,
+          playerName: ownPlayer.name,
+          seasonYear: state.seasonYear,
+          playoffsBonus: 15_000,
+          titleBonus: 25_000,
+          playoffsPaid: false,
+          titlePaid: false,
+        },
+      ],
+      matches: [
+        ...preDeal.state.matches,
+        {
+          id: 'm-po-trigger',
+          seasonYear: state.seasonYear,
+          dateISO: `${state.seasonYear}-11-05`,
+          time: '18:00',
+          competition: 'PLAYOFFS',
+          roundLabel: 'Semifinal Playoffs',
+          divisionLevel: 1,
+          homeClubId: state.userClubId,
+          awayClubId: rivalClub.id,
+          played: false,
+          homeScore: 0,
+          awayScore: 0,
+          periodScores: [],
+          attendance: 300,
+          highlights: [],
+          isUserMatch: true,
+        },
+      ],
+    };
+    const afterClauseEval = evaluatePerformanceClauses(stateWithClause);
+    const paidClause = afterClauseEval.performanceClauses!.find((c) => c.id === 'cl-test-po')!;
+    assert.equal(paidClause.playoffsPaid, true, 'Playoffs clause must pay out once qualified');
+    assert.equal(paidClause.titlePaid, false, 'Title clause must stay unpaid until title is won');
+    assert.equal(
+      afterClauseEval.clubs.find((c) => c.id === state.userClubId)!.budget,
+      budgetBeforePre - 15_000
+    );
+
+    // 4. Advance Graduation Warning in Semester 2
+    const seniorPlayer = afterClauseEval.players.find((p) => p.teamId === state.userClubId)!;
+    const stateWithSenior = {
+      ...afterClauseEval,
+      currentDateISO: `${state.seasonYear}-08-20`,
+      players: afterClauseEval.players.map((p) =>
+        p.id === seniorPlayer.id ? { ...p, yearsToGraduate: 1, age: 25 } : p
+      ),
+    };
+    assert.ok(
+      getGraduatingPlayers(stateWithSenior.players, state.userClubId).some(
+        (p) => p.id === seniorPlayer.id
+      )
+    );
+    const afterGradWarn = maybeSendGraduationWarningThread(stateWithSenior);
+    assert.ok(
+      afterGradWarn.threads.some((t) => t.id === `thr-grad-warn-${state.seasonYear}`),
+      'Must send advance graduation warning thread on/after Aug 15'
+    );
+
+    // 5. Year-by-year seasonHistory recorded at end of season and preserved into next season
+    const endOfYear = simulateUntilDate(state, `${state.seasonYear}-11-29`);
+    assert.ok(
+      (endOfYear.seasonHistory?.length ?? 0) >= 1,
+      'Season end must archive a DtSeasonHistoryEntry into seasonHistory'
+    );
+    const entry2027 = endOfYear.seasonHistory!.find((h) => h.seasonYear === state.seasonYear)!;
+    assert.ok(entry2027, 'Archived history entry must match completed season year');
+    assert.equal(entry2027.clubId, state.userClubId);
+    assert.ok(entry2027.championsByDivision.length > 0);
+
+    const nextSeason = startNextSeason(endOfYear, state.userClubId, false);
+    assert.equal(
+      nextSeason.seasonHistory?.length,
+      endOfYear.seasonHistory?.length,
+      'seasonHistory must persist across seasons'
+    );
+  });
 });
+
 

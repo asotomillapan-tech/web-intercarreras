@@ -163,7 +163,30 @@ export interface DtClub {
   strengthOvr: number;
   /** Optional summary of real 2026 championship finish used to anchor OVR. */
   stage2026Label?: string;
+  /** Tracks matches started together for each sorted player pair key (`idA|idB`). */
+  pairChemistry?: Record<string, number>;
   tactics: DtTactics;
+}
+
+export interface DtChemistryLink {
+  playerAId: string;
+  playerBId: string;
+  playerAName: string;
+  playerBName: string;
+  matchesTogether: number;
+  sameUfro: boolean;
+  sameCareer: boolean;
+  strength: number;
+  label: string;
+}
+
+export interface DtLineupChemistrySummary {
+  score: number; // 0..100
+  ovrBonus: number; // 0..3.0
+  passBonus: number; // 0..0.035
+  ufroPairsCount: number;
+  veteranPairsCount: number;
+  topLinks: DtChemistryLink[];
 }
 
 export type DtCompetitionType =
@@ -367,10 +390,24 @@ export interface DtPendingTransfer {
   signingBonus?: number;
   releaseClause?: number;
   sellOnPct?: number;
+  playoffsBonus?: number;
+  titleBonus?: number;
+  isPreContract?: boolean;
   swapPlayerId?: string;
   swapPlayerName?: string;
   joinsOnDateISO: string;
   completed: boolean;
+}
+
+export interface DtPerformanceClause {
+  id: string;
+  playerId: string;
+  playerName: string;
+  playoffsBonus: number;
+  titleBonus: number;
+  playoffsPaid: boolean;
+  titlePaid: boolean;
+  seasonYear: number;
 }
 
 export interface DtCalendarEvent {
@@ -508,6 +545,32 @@ export interface DtSeasonSummary {
   awards?: DtSeasonAwards;
 }
 
+export interface DtSeasonHistoryEntry {
+  seasonYear: number;
+  clubId: string;
+  clubName: string;
+  clubSigla: string;
+  clubEscudo?: string;
+  divisionLevel: 1 | 2 | 3;
+  leaguePosition: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  reputationAfter: number;
+  boardSatisfaction: number;
+  fanSatisfaction: number;
+  promoted: boolean;
+  relegated: boolean;
+  boardVerdict: DtSeasonSummary['boardVerdict'];
+  titlesWon: string[];
+  championsByDivision: Array<{ divisionLevel: 1 | 2 | 3; clubName: string }>;
+  mvp: { playerName: string; clubSigla: string; avgRating: number; isUserClub: boolean } | null;
+  topScorer: { playerName: string; clubSigla: string; goalsOrPoints: number; isUserClub: boolean } | null;
+  userTotyPlayers: Array<{ playerName: string; slotLabel: string; ovr: number }>;
+}
+
 export interface DtSettings {
   primaryColor: string;
   awayColor: string;
@@ -577,6 +640,12 @@ export interface DtCareerState {
   ovrCalibrationVersion?: number;
   /** Active student sponsor deal with objective bonus for the current season. */
   activeSponsor?: DtSponsorDeal | null;
+  /** Active performance clauses (playoffs / title bonuses) negotiated with players. */
+  performanceClauses?: DtPerformanceClause[];
+  /** Seasons in which an advance graduation warning thread has already been sent. */
+  graduationWarningSentYears?: number[];
+  /** Year-by-year career history snapshots with champions, scorers, TOTY, and DT growth. */
+  seasonHistory?: DtSeasonHistoryEntry[];
   /** Lifetime Hall of Fame career records across seasons. */
   careerRecords?: DtCareerRecords;
 }

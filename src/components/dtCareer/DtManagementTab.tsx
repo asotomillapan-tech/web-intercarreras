@@ -711,7 +711,7 @@ export function DtManagementTab({
                     { id: 'cups', label: 'Copas', icon: Layers },
                     { id: 'leaders', label: 'Líderes', icon: BarChart3 },
                     { id: 'toty', label: 'Gala & TOTY', icon: Crown },
-                    { id: 'hof', label: 'Salón de la Fama', icon: Medal },
+                    { id: 'hof', label: 'Historial y Vitrina', icon: Medal },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -1505,11 +1505,239 @@ export function DtManagementTab({
                 <div>
                   <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-amber-300 flex items-center gap-1.5">
                     <Medal className="w-3.5 h-3.5" />
-                    <span>Salón de la Fama · DT {state.manager.name}</span>
+                    <span>Historial de Carrera y Vitrina · DT {state.manager.name}</span>
                   </p>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Historial acumulado de tu carrera, clásicos disputados, goleadores históricos y vitrina de trofeos.
+                    Archivo año a año con campeones, goleadores, tus elegidos TOTY, evolución de reputación DT y vitrina de trofeos.
                   </p>
+                </div>
+
+                {/* DT Reputation Evolution Timeline */}
+                {(() => {
+                  const history = [...(state.seasonHistory ?? [])].sort(
+                    (a, b) => a.seasonYear - b.seasonYear
+                  );
+                  const hasCurrentInHistory = history.some(
+                    (h) => h.seasonYear === state.seasonYear
+                  );
+                  const timelinePoints = [
+                    ...history.map((h) => ({
+                      year: h.seasonYear,
+                      clubSigla: h.clubSigla,
+                      reputation: h.reputationAfter,
+                      titlesCount: h.titlesWon.length,
+                      isCurrent: false,
+                    })),
+                    ...(!hasCurrentInHistory
+                      ? [
+                          {
+                            year: state.seasonYear,
+                            clubSigla: userClub.sigla,
+                            reputation: state.manager.reputation,
+                            titlesCount: state.manager.titles.filter(
+                              (t) => t.seasonYear === state.seasonYear
+                            ).length,
+                            isCurrent: true,
+                          },
+                        ]
+                      : []),
+                  ];
+                  return (
+                    <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                          Evolución de Reputación DT ({timelinePoints.length}{' '}
+                          {timelinePoints.length === 1 ? 'temporada' : 'temporadas'})
+                        </p>
+                        <span className="text-xs font-mono text-white tabular-nums">
+                          Reputación actual:{' '}
+                          <strong className="text-[#c8ceff]">{state.manager.reputation}/100</strong>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                        {timelinePoints.map((pt) => (
+                          <div
+                            key={pt.year}
+                            className={`rounded-xl p-2.5 border ${
+                              pt.isCurrent
+                                ? 'bg-[#707ef9]/15 border-[#707ef9]/45'
+                                : 'bg-[#0c0c10] border-white/[0.06]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[10px] font-mono">
+                              <span className="text-zinc-400">{pt.year}</span>
+                              <span className="text-zinc-300">{pt.clubSigla}</span>
+                            </div>
+                            <p className="text-base font-mono font-bold text-white mt-1 tabular-nums">
+                              {pt.reputation}
+                              <span className="text-[10px] font-normal text-zinc-500">/100</span>
+                            </p>
+                            <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden mt-1.5">
+                              <div
+                                className={`h-full ${
+                                  pt.reputation >= 75
+                                    ? 'bg-emerald-400'
+                                    : pt.reputation >= 55
+                                      ? 'bg-[#707ef9]'
+                                      : 'bg-amber-400'
+                                }`}
+                                style={{ width: `${Math.min(100, pt.reputation)}%` }}
+                              />
+                            </div>
+                            <p className="text-[9px] font-mono text-zinc-400 mt-1 truncate">
+                              {pt.isCurrent
+                                ? 'En curso'
+                                : pt.titlesCount > 0
+                                  ? `${pt.titlesCount} trofeo(s)`
+                                  : 'Completada'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Year-by-Year Season Archive */}
+                <div className="rounded-2xl bg-[#111117] border border-white/[0.08] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0c0c10] flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-white flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                      <span>Archivo Año a Año</span>
+                    </p>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      {(state.seasonHistory ?? []).length} temporada(s) archivada(s)
+                    </span>
+                  </div>
+                  {(state.seasonHistory ?? []).length === 0 ? (
+                    <p className="p-4 text-xs text-zinc-500">
+                      Al finalizar la temporada {state.seasonYear}, aquí quedará archivado el resumen completo con campeones, goleador, MVP, tus elegidos TOTY y tu campaña.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-white/[0.06]">
+                      {[...(state.seasonHistory ?? [])]
+                        .sort((a, b) => b.seasonYear - a.seasonYear)
+                        .map((entry) => (
+                          <div key={entry.seasonYear} className="p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="px-2.5 py-1 rounded-lg bg-[#707ef9]/20 border border-[#707ef9]/40 text-xs font-mono font-bold text-[#dbe0ff] tabular-nums">
+                                  {entry.seasonYear}
+                                </span>
+                                <TeamCrest
+                                  escudo={entry.clubEscudo}
+                                  sigla={entry.clubSigla}
+                                  nombre={entry.clubName}
+                                  size="xs"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {entry.clubName}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                                    {getDivisionLabel(entry.divisionLevel, meta.hasDivisions)} · #{entry.leaguePosition} ({entry.wins}G-{entry.draws}E-{entry.losses}P · {entry.goalsFor}:{entry.goalsAgainst})
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {entry.promoted && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-mono text-emerald-300">
+                                    ASCENSO
+                                  </span>
+                                )}
+                                {entry.relegated && (
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[10px] font-mono text-rose-300">
+                                    DESCENSO
+                                  </span>
+                                )}
+                                {entry.titlesWon.map((t) => (
+                                  <span
+                                    key={t}
+                                    className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-[10px] font-mono text-amber-300 inline-flex items-center gap-1"
+                                  >
+                                    <Trophy className="w-2.5 h-2.5" />
+                                    {t}
+                                  </span>
+                                ))}
+                                {onOpenTotyGala && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenTotyGala(entry.seasonYear)}
+                                    className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[10px] font-medium text-[#c8ceff] cursor-pointer"
+                                  >
+                                    Ver Gala {entry.seasonYear}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                              <div className="rounded-xl bg-[#0c0c10] border border-white/[0.05] p-2.5">
+                                <p className="text-[9px] font-mono uppercase text-zinc-500">
+                                  Campeones
+                                </p>
+                                {entry.championsByDivision.length > 0 ? (
+                                  <div className="mt-1 space-y-0.5">
+                                    {entry.championsByDivision.map((ch) => (
+                                      <p key={ch.divisionLevel} className="text-zinc-200 truncate">
+                                        {meta.hasDivisions ? `${ch.divisionLevel}ª: ` : ''}
+                                        <strong className="text-white">{ch.clubName}</strong>
+                                      </p>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className="text-zinc-400 mt-1">Sin registro</p>
+                                )}
+                              </div>
+
+                              <div className="rounded-xl bg-[#0c0c10] border border-white/[0.05] p-2.5">
+                                <p className="text-[9px] font-mono uppercase text-zinc-500">
+                                  Premios Individuales
+                                </p>
+                                <p className="text-zinc-200 mt-1 truncate">
+                                  MVP:{' '}
+                                  <strong className="text-amber-300">
+                                    {entry.mvp
+                                      ? `${entry.mvp.playerName} (${entry.mvp.clubSigla})`
+                                      : '—'}
+                                  </strong>
+                                </p>
+                                <p className="text-zinc-300 truncate">
+                                  {meta.sportType === 'futbol7' ? 'Goleador' : 'Anotador'}:{' '}
+                                  <strong className="text-white">
+                                    {entry.topScorer
+                                      ? `${entry.topScorer.playerName} (${entry.topScorer.goalsOrPoints})`
+                                      : '—'}
+                                  </strong>
+                                </p>
+                              </div>
+
+                              <div className="rounded-xl bg-[#0c0c10] border border-white/[0.05] p-2.5">
+                                <p className="text-[9px] font-mono uppercase text-zinc-500">
+                                  Tus Elegidos TOTY
+                                </p>
+                                {entry.userTotyPlayers.length === 0 ? (
+                                  <p className="text-zinc-500 mt-1">
+                                    Sin jugadores en el 11/7 ideal
+                                  </p>
+                                ) : (
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {entry.userTotyPlayers.map((tp) => (
+                                      <span
+                                        key={`${tp.playerName}-${tp.slotLabel}`}
+                                        className="px-1.5 py-0.5 rounded bg-amber-400/12 border border-amber-400/30 text-[10px] text-amber-200"
+                                      >
+                                        {tp.playerName.split(' ')[0]} ({tp.slotLabel})
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Overall Record + Clásico H2H */}

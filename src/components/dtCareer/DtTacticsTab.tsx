@@ -6,6 +6,7 @@ import {
   BookmarkCheck,
   Compass,
   Crown,
+  Link2,
   Save,
   Sparkles,
   Target,
@@ -24,6 +25,7 @@ import {
   reconcileClubLineup,
 } from '../../domain/dtCareer/clubValuation';
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
+import { computeLineupChemistry } from '../../domain/dtCareer/careerExtras';
 import {
   getCategoryDisplayLabel,
   getDefaultInstructionForPosition,
@@ -66,12 +68,16 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     effectiveTactics.formation,
     starters.length
   );
+  const chemistry = computeLineupChemistry(userClub, starters);
+  const starterCoordById = new Map(
+    starters.map((p, idx) => [p.id, pitchCoords[idx] ?? { x: 50, y: 50 }])
+  );
 
   const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[meta.sportType] ?? [];
 
   const getInstructionFor = (playerId: string, position: string, idx: number) => {
     const slotRoleGroup = pitchCoords[idx]?.roleGroup;
-    const saved = userClub.tactics.specialTasks.find((t) => t.playerId === playerId);
+    const saved = effectiveTactics.specialTasks.find((t) => t.playerId === playerId);
     const raw =
       saved?.instruction ??
       saved?.task ??
@@ -122,11 +128,23 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
       slotRoleGroup,
       idx
     );
-    const filtered = userClub.tactics.specialTasks.filter((t) => t.playerId !== playerId);
+    const filtered = effectiveTactics.specialTasks.filter((t) => t.playerId !== playerId);
     onUpdateTactics({
-      ...userClub.tactics,
+      ...effectiveTactics,
       specialTasks: [...filtered, { playerId, instruction: resolved.id }],
     });
+  };
+
+  const injuredStarters = starters.filter((p) => p.injuredDaysRemaining > 0);
+
+  const handleAutoBestLineup = () => {
+    const rebuilt = reconcileClubLineup(
+      { ...effectiveTactics, starterIds: [], benchIds: [] },
+      squad,
+      state.disciplineGroup
+    );
+    onUpdateTactics(rebuilt);
+    setSelectedId(null);
   };
 
   const handleSelectOrSwap = (clickedId: string) => {
@@ -354,6 +372,16 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               ))}
             </div>
           </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={handleAutoBestLineup}
+              className="min-h-[40px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Mejor {meta.startersCount} titular</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
@@ -375,6 +403,81 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 : 'Toca un titular para permutar o ajustar rol'}
             </span>
           </span>
+        </div>
+      </div>
+
+      {injuredStarters.length > 0 && (
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+          <span>
+            Tienes {injuredStarters.length} titular(es) con lesión activa (
+            {injuredStarters.map((p) => `${p.name} · ${p.injuredDaysRemaining}d`).join(', ')}).
+          </span>
+          <button
+            type="button"
+            onClick={handleAutoBestLineup}
+            className="min-h-[34px] px-3 rounded-full bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-white text-xs font-medium cursor-pointer"
+          >
+            Reemplazar con sanos
+          </button>
+        </div>
+      )}
+
+      {/* Lineup Chemistry & Duos Bar */}
+      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-[#707ef9]/15 border border-[#707ef9]/40 flex flex-col items-center justify-center shrink-0">
+            <span className="text-sm font-mono font-bold text-white leading-none tabular-nums">
+              {chemistry.score}
+            </span>
+            <span className="text-[8px] font-mono uppercase text-[#a5b0ff] mt-0.5">QUÍM</span>
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                <span>Química Titular y Duplas</span>
+              </span>
+              <span className="text-[11px] font-mono text-emerald-400 tabular-nums">
+                +{chemistry.ovrBonus.toFixed(1)} OVR efectivo · +{(chemistry.passBonus * 100).toFixed(1)}% precisión pase
+              </span>
+            </div>
+            <div className="w-48 sm:w-64 h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  chemistry.score >= 78
+                    ? 'bg-emerald-400'
+                    : chemistry.score >= 58
+                      ? 'bg-[#707ef9]'
+                      : 'bg-amber-400'
+                }`}
+                style={{ width: `${chemistry.score}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {chemistry.topLinks.length === 0 ? (
+            <span className="text-[11px] text-zinc-500">
+              Alinea titulares repetidos o seleccionados UFRO para forjar duplas en cancha.
+            </span>
+          ) : (
+            chemistry.topLinks.map((lnk) => (
+              <span
+                key={`${lnk.playerAId}-${lnk.playerBId}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] border ${
+                  lnk.sameUfro
+                    ? 'bg-sky-500/12 border-sky-400/35 text-sky-200'
+                    : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                }`}
+              >
+                <span className="font-semibold">
+                  {lnk.playerAName.split(' ')[0]} + {lnk.playerBName.split(' ')[0]}
+                </span>
+                <span className="font-mono opacity-80">({lnk.label})</span>
+              </span>
+            ))
+          )}
         </div>
       </div>
 
@@ -423,6 +526,34 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 </>
               )}
             </svg>
+
+            {/* Chemistry Duo Links SVG Overlay */}
+            {chemistry.topLinks.length > 0 && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {chemistry.topLinks.map((lnk) => {
+                  const a = starterCoordById.get(lnk.playerAId);
+                  const b = starterCoordById.get(lnk.playerBId);
+                  if (!a || !b) return null;
+                  return (
+                    <line
+                      key={`chem-line-${lnk.playerAId}-${lnk.playerBId}`}
+                      x1={a.x}
+                      y1={a.y}
+                      x2={b.x}
+                      y2={b.y}
+                      stroke={lnk.sameUfro ? '#38bdf8' : '#34d399'}
+                      strokeOpacity="0.65"
+                      strokeWidth={lnk.sameUfro ? '0.9' : '0.75'}
+                      strokeDasharray={lnk.sameUfro ? undefined : '2.2 1.6'}
+                    />
+                  );
+                })}
+              </svg>
+            )}
 
             {/* Starter Tokens */}
             {starters.map((p, idx) => {
@@ -659,6 +790,11 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 >
                   {selForm.label}
                 </span>
+                {selectedStarter.isSeleccionadoUfro && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200 font-mono text-[10px]">
+                    Sel. UFRO
+                  </span>
+                )}
               </div>
 
               {selectedCategory && (
@@ -726,7 +862,12 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                           #{p.dorsal}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-white truncate">{p.name}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-medium text-white truncate">{p.name}</p>
+                            {p.isSeleccionadoUfro && (
+                              <span className="text-[9px] font-mono text-sky-300 shrink-0">UFRO</span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-zinc-500">
                             {p.position} · Físico {p.fitness}%
                             {p.injuredDaysRemaining > 0 ? ` · Lesión ${p.injuredDaysRemaining}d` : ''}

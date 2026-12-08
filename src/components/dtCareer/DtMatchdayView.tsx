@@ -9,6 +9,7 @@ import {
   FastForward,
   Flame,
   Gauge,
+  Link2,
   Megaphone,
   Mic,
   Play,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Target,
   Trophy,
   Users,
   Volume2,
@@ -50,6 +52,7 @@ import {
   finishLiveMatchInstantly,
   finishPenaltyShootoutInstantly,
   getTacticalPitchLayout,
+  HALFTIME_TALK_META,
   isKnockoutMatch,
   resumeNextPeriod,
   rollMatchWeather,
@@ -1516,6 +1519,20 @@ export function DtMatchdayView({
                     Local +{sim.homeFanBoost.toFixed(1)}
                   </span>
                 )}
+                {(() => {
+                  const userChem = userSide === 'home' ? sim.homeChemistry : sim.awayChemistry;
+                  if (!userChem) return null;
+                  return (
+                    <span
+                      title={`Química titular ${userChem.score}/100 (+${userChem.ovrBonus.toFixed(1)} OVR efectivo)`}
+                      className="ml-2 text-[10px] text-sky-300/90 hidden md:inline-flex items-center gap-0.5"
+                    >
+                      <Link2 className="w-2.5 h-2.5" />
+                      Quím {userChem.score}
+                      {userChem.ovrBonus > 0 ? ` (+${userChem.ovrBonus.toFixed(1)})` : ''}
+                    </span>
+                  );
+                })()}
               </p>
             </div>
           </div>
@@ -1895,9 +1912,30 @@ export function DtMatchdayView({
               </div>
             )}
 
-            {/* 1-Click Quick Tactical Plans + Touchline Shouts */}
+            {/* 1-Click Quick Tactical Plans + Touchline Shouts + Active Halftime Effect */}
             {sim.status === 'PLAYING' && (
               <div className="obsidian-card rounded-2xl p-3.5 space-y-2.5">
+                {sim.activeHalftimeEffect?.[userSide] && (() => {
+                  const activeFx = sim.activeHalftimeEffect![userSide]!;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06] text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 text-[#c8ceff] font-medium">
+                        <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                        <span>Charla activa: {activeFx.shortLabel}</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(HALFTIME_TALK_META[activeFx.type]?.impactTags ?? []).map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded-full bg-[#707ef9]/15 border border-[#707ef9]/35 text-[10px] font-mono text-[#dbe0ff]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-zinc-400">
                     Planes tácticos (1 clic)
@@ -1966,53 +2004,60 @@ export function DtMatchdayView({
                   transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
                   className="obsidian-card rounded-2xl p-4 space-y-3 border border-[#707ef9]/35"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-medium text-white flex items-center gap-2">
                       <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
                       <span>Charla de Entretiempo · {meta.periodLabel} {sim.period}</span>
                     </p>
                     <span className="text-[10px] font-mono text-zinc-400">
-                      {sim.halftimeTalkUsed ? 'Charla aplicada' : 'Elige una indicación'}
+                      {sim.halftimeTalkUsed
+                        ? `Aplicada: ${sim.activeHalftimeEffect?.[userSide]?.shortLabel ?? 'Lista'}`
+                        : 'Impacto real en el 2° tiempo y la moral'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {(
                       [
-                        {
-                          type: 'MOTIVATE' as HalftimeTalkType,
-                          label: 'Motivar al límite',
-                          desc: '+Rendimiento y energía',
-                          icon: Flame,
-                        },
-                        {
-                          type: 'CALM' as HalftimeTalkType,
-                          label: 'Pedir calma y orden',
-                          desc: '+Físico y solidez',
-                          icon: Shield,
-                        },
-                        {
-                          type: 'PRESS' as HalftimeTalkType,
-                          label: 'Apretar arriba',
-                          desc: 'Presión intensa y posesión',
-                          icon: Zap,
-                        },
+                        { type: 'MOTIVATE' as HalftimeTalkType, icon: Flame },
+                        { type: 'CALM' as HalftimeTalkType, icon: Shield },
+                        { type: 'PRESS' as HalftimeTalkType, icon: Zap },
+                        { type: 'ADJUST_MARKS' as HalftimeTalkType, icon: Target },
                       ] as const
-                    ).map((opt) => {
-                      const Icon = opt.icon;
+                    ).map(({ type, icon: Icon }) => {
+                      const talkMeta = HALFTIME_TALK_META[type];
+                      const isChosen =
+                        sim.halftimeTalkUsed &&
+                        sim.activeHalftimeEffect?.[userSide]?.type === type;
                       return (
                         <button
-                          key={opt.type}
+                          key={type}
                           type="button"
-                          id={`btn-dt-talk-${opt.type.toLowerCase()}`}
+                          id={`btn-dt-talk-${type.toLowerCase()}`}
                           disabled={Boolean(sim.halftimeTalkUsed)}
-                          onClick={() => handleHalftimeTalk(opt.type)}
-                          className="text-left rounded-xl p-3 bg-[#111117] border border-white/[0.1] hover:border-[#707ef9] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          onClick={() => handleHalftimeTalk(type)}
+                          className={`text-left rounded-xl p-3 border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            isChosen
+                              ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                              : 'bg-[#111117] border-white/[0.1] hover:border-[#707ef9] disabled:opacity-45'
+                          }`}
                         >
                           <p className="text-xs font-medium text-white flex items-center gap-1.5">
                             <Icon className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
-                            <span>{opt.label}</span>
+                            <span>{talkMeta.label}</span>
                           </p>
-                          <p className="text-[10px] text-zinc-400 mt-1">{opt.desc}</p>
+                          <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                            {talkMeta.desc}
+                          </p>
+                          <div className="flex flex-wrap gap-1 mt-2">
+                            {talkMeta.impactTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08] text-[9px] font-mono text-[#c8ceff]"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
                         </button>
                       );
                     })}

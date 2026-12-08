@@ -1421,6 +1421,8 @@ export function evaluatePlayerContractOffer(params: {
   contractYears?: number;
   signingBonus?: number;
   releaseClause?: number;
+  playoffsBonus?: number;
+  titleBonus?: number;
   round: number;
   isRenewal: boolean;
 }): PlayerNegotiationResponse {
@@ -1433,6 +1435,8 @@ export function evaluatePlayerContractOffer(params: {
     contractYears = 2,
     signingBonus = 0,
     releaseClause,
+    playoffsBonus = 0,
+    titleBonus = 0,
     round,
     isRenewal,
   } = params;
@@ -1457,8 +1461,11 @@ export function evaluatePlayerContractOffer(params: {
           ? 'Promesa'
           : 'Rotación';
 
-  // Signing bonus offsets semester salary demands directly
-  const bonusSalaryCredit = Math.round(Math.max(0, signingBonus) * 0.36);
+  // Signing bonus & performance clauses (Playoffs / Title) offset semester salary demands directly
+  const bonusSalaryCredit =
+    Math.round(Math.max(0, signingBonus) * 0.36) +
+    Math.round(Math.max(0, playoffsBonus) * 0.28) +
+    Math.round(Math.max(0, titleBonus) * 0.18);
   const effectiveSalary = offeredSalary + bonusSalaryCredit;
 
   if (!isRenewal && divisionDrop && player.ovr >= 74 && effectiveSalary < player.salary * 1.42) {
@@ -1478,7 +1485,7 @@ export function evaluatePlayerContractOffer(params: {
       desiredRole: 'Estrella',
       desiredYears,
       patienceLeft,
-      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de Estrella, ${desiredYears} año(s) y ${formatClp(demanded)} (o un buen bono de firma).`,
+      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de Estrella, ${desiredYears} año(s) y ${formatClp(demanded)} (o un buen bono de firma / cláusulas por objetivos).`,
     };
   }
 
@@ -1509,7 +1516,11 @@ export function evaluatePlayerContractOffer(params: {
     ) * 2_500;
 
   if (effectiveSalary >= expectedSalary * 0.93 && roleDiff >= -1) {
-    const bonusNote = signingBonus > 0 ? ` + bono de firma ${formatClp(signingBonus)}` : '';
+    const extras: string[] = [];
+    if (signingBonus > 0) extras.push(`bono firma ${formatClp(signingBonus)}`);
+    if (playoffsBonus > 0) extras.push(`bono Playoffs ${formatClp(playoffsBonus)}`);
+    if (titleBonus > 0) extras.push(`bono título ${formatClp(titleBonus)}`);
+    const bonusNote = extras.length > 0 ? ` + ${extras.join(' · ')}` : '';
     return {
       accepted: true,
       rejectedForever: false,
@@ -1545,7 +1556,7 @@ export function evaluatePlayerContractOffer(params: {
     desiredRole: expectedRole,
     desiredYears,
     patienceLeft,
-    message: `Estamos cerca, pero busco${roleHint}${yearsHint} y al menos ${formatClp(counterSalary)} por semestre (puedes compensar mejorando el rol o agregando bono de firma).`,
+    message: `Estamos cerca, pero busco${roleHint}${yearsHint} y al menos ${formatClp(counterSalary)} por semestre (puedes compensar mejorando el rol o agregando bonos por Playoffs/Título).`,
   };
 }
 
