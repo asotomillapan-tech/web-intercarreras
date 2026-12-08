@@ -102,10 +102,55 @@ export function stripPlayerPii(player: Player): Player {
   };
 }
 
+const SPANISH_AND_EN_MONTHS: Record<string, number> = {
+  ene: 1,
+  enero: 1,
+  jan: 1,
+  january: 1,
+  feb: 2,
+  febrero: 2,
+  february: 2,
+  mar: 3,
+  marzo: 3,
+  march: 3,
+  abr: 4,
+  abril: 4,
+  apr: 4,
+  april: 4,
+  may: 5,
+  mayo: 5,
+  jun: 6,
+  junio: 6,
+  june: 6,
+  jul: 7,
+  julio: 7,
+  july: 7,
+  ago: 8,
+  agosto: 8,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  septiembre: 9,
+  setiembre: 9,
+  september: 9,
+  oct: 10,
+  octubre: 10,
+  october: 10,
+  nov: 11,
+  noviembre: 11,
+  november: 11,
+  dic: 12,
+  diciembre: 12,
+  dec: 12,
+  december: 12,
+};
+
 /**
  * Computes exact integer age in years from a registered `fechaNacimiento` string,
- * supporting ISO (`YYYY-MM-DD`, `YYYY-MM-DDTHH:mm...`), slash (`YYYY/MM/DD`),
- * Chilean (`DD/MM/YYYY`, `DD-MM-YYYY`), and 4-digit year formats.
+ * supporting ISO (`YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM-DDTHH:mm...`),
+ * Chilean (`DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`, optional timestamp, 2-digit year `DD/MM/YY`),
+ * Google Sheets/Excel serial dates, Spanish/English month names, and 4-digit birth years.
  * Returns null if the input is blank, unparseable, or outside realistic bounds (15..65).
  */
 export function calculateExactAgeFromDob(
@@ -116,19 +161,23 @@ export function calculateExactAgeFromDob(
   const trimmed = dob.trim();
   if (!trimmed) return null;
 
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+
   let year = 0;
   let month = 1;
   let day = 1;
 
-  // Format 1: YYYY-MM-DD, YYYY/MM/DD, or ISO timestamp YYYY-MM-DDTHH:mm:ss
-  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/.exec(trimmed);
+  // Format 1: YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD, or ISO timestamp YYYY-MM-DDTHH:mm:ss
+  const isoMatch = /^(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})(?:$|T|\s)/.exec(trimmed);
   if (isoMatch) {
     year = Number(isoMatch[1]);
     month = Number(isoMatch[2]);
     day = Number(isoMatch[3]);
   } else {
-    // Format 2: DD/MM/YYYY or DD-MM-YYYY (Chilean standard; auto-corrects MM/DD/YYYY if needed)
-    const dmyMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(trimmed);
+    // Format 2: DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (optional trailing time, auto-corrects MM/DD/YYYY if needed)
+    const dmyMatch = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})(?:$|T|\s)/.exec(trimmed);
     if (dmyMatch) {
       let first = Number(dmyMatch[1]);
       let second = Number(dmyMatch[2]);
@@ -142,12 +191,71 @@ export function calculateExactAgeFromDob(
       day = first;
       month = second;
     } else {
-      // Format 3: 4-digit birth year only
-      const yearOnlyMatch = /^(\d{4})$/.exec(trimmed);
-      if (!yearOnlyMatch) return null;
-      year = Number(yearOnlyMatch[1]);
-      month = 1;
-      day = 1;
+      // Format 3: 2-digit year DD/MM/YY, DD-MM-YY, DD.MM.YY
+      const dmyShortMatch = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{2})(?:$|T|\s)/.exec(trimmed);
+      if (dmyShortMatch) {
+        let first = Number(dmyShortMatch[1]);
+        let second = Number(dmyShortMatch[2]);
+        const yy = Number(dmyShortMatch[3]);
+        year = yy <= refYear % 100 ? 2000 + yy : 1900 + yy;
+        if (second > 12 && first <= 12) {
+          const tmp = first;
+          first = second;
+          second = tmp;
+        }
+        day = first;
+        month = second;
+      } else {
+        // Format 4: Excel / Google Sheets serial date number (e.g. "38153" -> 2004-06-15)
+        const serialMatch = /^(\d{5})(?:[.,]\d+)?$/.exec(trimmed);
+        if (serialMatch) {
+          const serial = Number(serialMatch[1]);
+          if (serial < 18000 || serial > 44000) return null;
+          const decoded = new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000);
+          year = decoded.getUTCFullYear();
+          month = decoded.getUTCMonth() + 1;
+          day = decoded.getUTCDate();
+        } else {
+          // Format 5: Spanish/English text date ("15 de junio de 2004", "15-jun-2004", "3 abr. 2003")
+          const normalizedText = normalizeSearchText(trimmed).replace(/\./g, '');
+          const textDmyMatch =
+            /^(\d{1,2})\s*(?:de\s+|[-/]\s*)?([a-z]{3,12})\s*(?:de\s+|del\s+|[-/]\s*)?(\d{2,4})$/.exec(
+              normalizedText
+            );
+          const textMdyMatch =
+            !textDmyMatch
+              ? /^([a-z]{3,12})\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(normalizedText)
+              : null;
+
+          if (textDmyMatch && SPANISH_AND_EN_MONTHS[textDmyMatch[2]]) {
+            day = Number(textDmyMatch[1]);
+            month = SPANISH_AND_EN_MONTHS[textDmyMatch[2]];
+            const rawY = Number(textDmyMatch[3]);
+            year = rawY < 100 ? (rawY <= refYear % 100 ? 2000 + rawY : 1900 + rawY) : rawY;
+          } else if (textMdyMatch && SPANISH_AND_EN_MONTHS[textMdyMatch[1]]) {
+            month = SPANISH_AND_EN_MONTHS[textMdyMatch[1]];
+            day = Number(textMdyMatch[2]);
+            const rawY = Number(textMdyMatch[3]);
+            year = rawY < 100 ? (rawY <= refYear % 100 ? 2000 + rawY : 1900 + rawY) : rawY;
+          } else {
+            // Format 6: 4-digit birth year only
+            const yearOnlyMatch = /^(\d{4})$/.exec(trimmed);
+            if (yearOnlyMatch) {
+              year = Number(yearOnlyMatch[1]);
+              month = 1;
+              day = 1;
+            } else {
+              // Format 7: General JS Date string fallback (e.g. "Tue Jun 15 2004 00:00:00 GMT-0400")
+              const parsedMs = Date.parse(trimmed);
+              if (Number.isNaN(parsedMs)) return null;
+              const d = new Date(parsedMs);
+              year = d.getUTCFullYear();
+              month = d.getUTCMonth() + 1;
+              day = d.getUTCDate();
+            }
+          }
+        }
+      }
     }
   }
 
@@ -163,10 +271,6 @@ export function calculateExactAgeFromDob(
     return null;
   }
 
-  const refYear = referenceDate.getFullYear();
-  const refMonth = referenceDate.getMonth() + 1;
-  const refDay = referenceDate.getDate();
-
   let age = refYear - year;
   if (refMonth < month || (refMonth === month && refDay < day)) {
     age -= 1;
@@ -174,6 +278,186 @@ export function calculateExactAgeFromDob(
 
   if (age < 15 || age > 65) return null;
   return age;
+}
+
+export interface PlayerPrivateDobRow {
+  playerId: string;
+  rut?: string;
+  numeroMatricula?: string;
+  correoInstitucional?: string;
+  fechaNacimiento?: string;
+}
+
+export interface UserDobRow {
+  linkedPlayerId?: string | null;
+  email?: string;
+  fechaNacimiento?: string;
+}
+
+function normalizeRutKey(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const cleaned = raw.toUpperCase().replace(/[^0-9K]/g, '');
+  return cleaned.length >= 7 ? cleaned : '';
+}
+
+function normalizeMatriculaKey(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const cleaned = raw.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  return cleaned.length >= 6 ? cleaned : '';
+}
+
+function normalizeEmailKey(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const cleaned = raw.trim().toLowerCase();
+  return cleaned.includes('@') ? cleaned : '';
+}
+
+function buildStrictThreePartNameKey(p: {
+  nombre?: string;
+  apellidoPaterno?: string;
+  apellidoMaterno?: string;
+}): string {
+  const n = normalizeSearchText(p.nombre || '');
+  const ap = normalizeSearchText(p.apellidoPaterno || '');
+  const am = normalizeSearchText(p.apellidoMaterno || '');
+  if (!n || !ap || !am) return '';
+  return `${n}|${ap}|${am}`;
+}
+
+/**
+ * Resolves exact integer ages server-side for every player by combining:
+ * 1) `player_private.fecha_nacimiento` (primary PII store in Turso),
+ * 2) legacy unstripped `players.data_json.fechaNacimiento`,
+ * 3) `users.fechaNacimiento` via `linked_player_id` or institutional email, and
+ * 4) cross-discipline propagation for multi-sport UFRO students sharing RUT,
+ *    matrícula, institutional email, or unambiguous 3-part full name.
+ * Returns only non-PII integer ages (`Record<playerId, age>`).
+ */
+export function buildPlayerAgesById(params: {
+  players: Array<
+    Pick<Player, 'id' | 'nombre' | 'apellidoPaterno' | 'apellidoMaterno' | 'fechaNacimiento'>
+  >;
+  privateRows?: PlayerPrivateDobRow[];
+  userRows?: UserDobRow[];
+  referenceDate?: Date;
+}): Record<string, number> {
+  const { players, privateRows = [], userRows = [], referenceDate = new Date() } = params;
+
+  const privateByPlayerId = new Map<string, PlayerPrivateDobRow>();
+  for (const row of privateRows) {
+    if (row.playerId) {
+      privateByPlayerId.set(row.playerId, row);
+    }
+  }
+
+  const userAgeByLinkedPlayerId = new Map<string, number>();
+  const userAgeByEmail = new Map<string, number>();
+  for (const u of userRows) {
+    const age = calculateExactAgeFromDob(u.fechaNacimiento, referenceDate);
+    if (age === null) continue;
+    const linked = (u.linkedPlayerId || '').trim();
+    if (linked && !userAgeByLinkedPlayerId.has(linked)) {
+      userAgeByLinkedPlayerId.set(linked, age);
+    }
+    const emailKey = normalizeEmailKey(u.email);
+    if (emailKey && !userAgeByEmail.has(emailKey)) {
+      userAgeByEmail.set(emailKey, age);
+    }
+  }
+
+  // Pass 1: direct resolution per playerId + build cross-discipline identity indices
+  const directAges = new Map<string, number>();
+  const ageByRut = new Map<string, number>();
+  const ageByMatricula = new Map<string, number>();
+  const ageByEmail = new Map<string, number>(userAgeByEmail);
+  const agesByFullName = new Map<string, Set<number>>();
+
+  for (const row of privateRows) {
+    const age = calculateExactAgeFromDob(row.fechaNacimiento, referenceDate);
+    if (age === null) continue;
+    if (row.playerId) directAges.set(row.playerId, age);
+    const rutKey = normalizeRutKey(row.rut);
+    if (rutKey && !ageByRut.has(rutKey)) ageByRut.set(rutKey, age);
+    const matKey = normalizeMatriculaKey(row.numeroMatricula);
+    if (matKey && !ageByMatricula.has(matKey)) ageByMatricula.set(matKey, age);
+    const emailKey = normalizeEmailKey(row.correoInstitucional);
+    if (emailKey && !ageByEmail.has(emailKey)) ageByEmail.set(emailKey, age);
+  }
+
+  for (const p of players) {
+    let age: number | null = directAges.get(p.id) ?? null;
+    if (age === null) {
+      age = calculateExactAgeFromDob(p.fechaNacimiento, referenceDate);
+    }
+    if (age === null) {
+      age = userAgeByLinkedPlayerId.get(p.id) ?? null;
+    }
+    if (age === null) {
+      const priv = privateByPlayerId.get(p.id);
+      const emailKey = normalizeEmailKey(priv?.correoInstitucional);
+      if (emailKey) {
+        age = ageByEmail.get(emailKey) ?? null;
+      }
+    }
+
+    if (age !== null) {
+      directAges.set(p.id, age);
+      const priv = privateByPlayerId.get(p.id);
+      const rutKey = normalizeRutKey(priv?.rut);
+      if (rutKey && !ageByRut.has(rutKey)) ageByRut.set(rutKey, age);
+      const matKey = normalizeMatriculaKey(priv?.numeroMatricula);
+      if (matKey && !ageByMatricula.has(matKey)) ageByMatricula.set(matKey, age);
+      const emailKey = normalizeEmailKey(priv?.correoInstitucional);
+      if (emailKey && !ageByEmail.has(emailKey)) ageByEmail.set(emailKey, age);
+
+      const fullNameKey = buildStrictThreePartNameKey(p);
+      if (fullNameKey) {
+        let set = agesByFullName.get(fullNameKey);
+        if (!set) {
+          set = new Set<number>();
+          agesByFullName.set(fullNameKey, set);
+        }
+        set.add(age);
+      }
+    }
+  }
+
+  // Pass 2: fill multi-discipline records whose second registration omitted fechaNacimiento
+  const result: Record<string, number> = {};
+  for (const p of players) {
+    let age: number | null = directAges.get(p.id) ?? null;
+    if (age === null) {
+      const priv = privateByPlayerId.get(p.id);
+      const rutKey = normalizeRutKey(priv?.rut);
+      const matKey = normalizeMatriculaKey(priv?.numeroMatricula);
+      const emailKey = normalizeEmailKey(priv?.correoInstitucional);
+      if (rutKey && ageByRut.has(rutKey)) {
+        age = ageByRut.get(rutKey)!;
+      } else if (matKey && ageByMatricula.has(matKey)) {
+        age = ageByMatricula.get(matKey)!;
+      } else if (emailKey && ageByEmail.has(emailKey)) {
+        age = ageByEmail.get(emailKey)!;
+      } else {
+        const fullNameKey = buildStrictThreePartNameKey(p);
+        const nameAges = fullNameKey ? agesByFullName.get(fullNameKey) : undefined;
+        if (nameAges && nameAges.size === 1) {
+          age = Array.from(nameAges)[0];
+        }
+      }
+    }
+    if (age !== null) {
+      result[p.id] = age;
+    }
+  }
+
+  // Also include any direct player_private entries whose player_id wasn't in `players`
+  for (const [pid, age] of directAges.entries()) {
+    if (result[pid] === undefined) {
+      result[pid] = age;
+    }
+  }
+
+  return result;
 }
 
 export function isAdminOrModeratorRole(role: UserRole | null | undefined): boolean {

@@ -11,7 +11,7 @@ import type {
   TotyBallotRecord,
 } from '../../types/tournament';
 import { computeCommunityToty, matchPlayerToPositionKey } from '../awardsEngine';
-import { calculateExactAgeFromDob } from '../tursoHelpers';
+import { calculateExactAgeFromDob, normalizeSearchText } from '../tursoHelpers';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type ClubExpectations,
@@ -62,7 +62,7 @@ export interface DtValuationAwardsContext {
   awardsSummary?: DtValuationAwardsSummary;
 }
 
-export const CURRENT_OVR_CALIBRATION_VERSION = 6;
+export const CURRENT_OVR_CALIBRATION_VERSION = 7;
 
 function clampAttr(v: number): number {
   return Math.max(38, Math.min(96, Math.round(v)));
@@ -2495,4 +2495,119 @@ export function recalibrateCareerSaveOvrs(
     ovrCalibrationVersion: CURRENT_OVR_CALIBRATION_VERSION,
   };
 }
+
+/**
+ * Non-destructively reconciles every real player's age inside a NOT F.C career
+ * against authoritative database ages (`awardsContext.awardsSummary.playerAgesById`
+ * and any hydrated `fechaNacimiento` on `allPlayers`), respecting `yearsElapsed`
+ * across seasons. Returns the exact same `career` reference if all ages already match.
+ */
+export function syncCareerRealPlayerAges(
+  career: DtCareerState,
+  allPlayers: Player[],
+  awardsContext?: DtValuationAwardsContext,
+  referenceDate?: Date
+): DtCareerState {
+  const realAgeById = new Map<string, number>();
+
+  const summaryAges = awardsContext?.awardsSummary?.playerAgesById;
+  if (summaryAges) {
+    for (const [pid, ageVal] of Object.entries(summaryAges)) {
+      if (
+        pid &&
+        typeof ageVal === 'number' &&
+        Number.isFinite(ageVal) &&
+        ageVal >= 15 &&
+        ageVal <= 65
+      ) {
+        realAgeById.set(pid, Math.round(ageVal));
+      }
+    }
+  }
+
+  // Also collect any direct fechaNacimiento present on hydrated players (e.g. admin session)
+  const agesByNormalizedName = new Map<string, Set<number>>();
+  for (const raw of allPlayers) {
+    let resolvedAge = realAgeById.get(raw.id) ?? null;
+    if (resolvedAge === null && raw.fechaNacimiento) {
+      const exact = calculateExactAgeFromDob(raw.fechaNacimiento, referenceDate);
+      if (exact !== null) {
+        resolvedAge = exact;
+        realAgeById.set(raw.id, exact);
+      }
+    }
+    if (resolvedAge !== null) {
+      const displayName = normalizeSearchText(
+        [raw.nombre, raw.apellidoPaterno].filter(Boolean).join(' ')
+      );
+      if (displayName) {
+        let set = agesByNormalizedName.get(displayName);
+        if (!set) {
+          set = new Set<number>();
+          agesByNormalizedName.set(displayName, set);
+        }
+        set.add(resolvedAge);
+      }
+    }
+  }
+
+  if (realAgeById.size === 0) return career;
+
+  const yearsElapsed = Math.max(0, (career.seasonYear ?? 2027) - 2027);
+  let changed = false;
+
+  const nextPlayers = career.players.map((p) => {
+    // Skip synthetic / generated freshman players
+    if (p.id.startsWith('dtp-synth-') || p.id.startsWith('dtp-mechon-')) {
+      return p;
+    }
+    let baseAge = realAgeById.get(p.id);
+    if (baseAge === undefined) {
+      const normName = normalizeSearchText(p.name);
+      const nameAges = normName ? agesByNormalizedName.get(normName) : undefined;
+      if (nameAges && nameAges.size === 1) {
+        baseAge = Array.from(nameAges)[0];
+      }
+    }
+    if (baseAge === undefined) return p;
+
+    const targetAge = baseAge + yearsElapsed;
+    const targetYearsToGrad = Math.max(1, 25 - targetAge);
+    if (p.age === targetAge && p.yearsToGraduate === targetYearsToGrad) {
+      return p;
+    }
+
+    changed = true;
+    const nextPotential =
+      yearsElapsed === 0
+        ? Math.min(
+            94,
+            Math.max(
+              p.ovr,
+              p.ovr + (targetAge <= 19 ? 8 : targetAge <= 21 ? 5 : targetAge <= 23 ? 3 : 1)
+            )
+          )
+        : Math.max(p.ovr, p.potential);
+    const nextMarketValue =
+      yearsElapsed === 0
+        ? computePlayerMarketValue(p.ovr, targetAge, nextPotential)
+        : p.marketValue;
+
+    return {
+      ...p,
+      age: targetAge,
+      yearsToGraduate: targetYearsToGrad,
+      potential: nextPotential,
+      marketValue: nextMarketValue,
+    };
+  });
+
+  if (!changed) return career;
+
+  return {
+    ...career,
+    players: nextPlayers,
+  };
+}
+
 

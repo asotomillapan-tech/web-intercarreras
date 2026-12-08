@@ -16,6 +16,7 @@ import {
   recalibrateCareerSaveOvrs,
   reconcileClubLineup,
   resolveNonClashingKitColors,
+  syncCareerRealPlayerAges,
   validateSquadAddition,
 } from './clubValuation';
 import { calculateExactAgeFromDob } from '../tursoHelpers';
@@ -2921,6 +2922,123 @@ describe('DT Career Domain Engine', () => {
 
     ddState = dismissDeadlineDay(ddState);
     assert.equal(ddState.deadlineDay?.dismissed, true);
+  });
+
+  it('syncCareerRealPlayerAges updates real database ages on already-calibrated saves while preserving synthetic players and season elapsed years', () => {
+    const teams = makeMockTeams();
+    const realPlayers: Player[] = [
+      {
+        id: 'p-real-1',
+        teamId: 't-d1-0',
+        disciplineId: 'f7-h-1',
+        dorsal: 10,
+        posicion: 'Delantero',
+        nombre: 'Anaís',
+        apellidoPaterno: 'Salamanca',
+        apellidoMaterno: 'Vega',
+        carrera: 'Ingeniería',
+        facultad: 'FICA',
+        rut: '',
+        numeroMatricula: '',
+        correoInstitucional: '',
+        nivelAcademico: 'Pregrado',
+        fechaNacimiento: '', // stripped public payload
+        fotografia: '',
+        esSeleccionadoUfro: true,
+        stats: {
+          partidosJugados: 6,
+          goles: 8,
+          asistencias: 3,
+          tarjetasAmarillas: 0,
+          tarjetasRojas: 0,
+          puntos: 0,
+          rebotes: 0,
+          triples: 0,
+          faltas: 0,
+          aces: 0,
+          bloqueos: 0,
+        },
+      },
+      {
+        id: 'p-real-2',
+        teamId: 't-d1-0',
+        disciplineId: 'f7-h-1',
+        dorsal: 1,
+        posicion: 'Arquero',
+        nombre: 'Matías',
+        apellidoPaterno: 'Reyes',
+        apellidoMaterno: 'Cruz',
+        carrera: 'Ingeniería',
+        facultad: 'FICA',
+        rut: '',
+        numeroMatricula: '',
+        correoInstitucional: '',
+        nivelAcademico: 'Pregrado',
+        fechaNacimiento: '1999-01-15', // direct hydrated DOB fallback
+        fotografia: '',
+        esSeleccionadoUfro: false,
+        stats: {
+          partidosJugados: 6,
+          goles: 0,
+          asistencias: 0,
+          tarjetasAmarillas: 0,
+          tarjetasRojas: 0,
+          puntos: 0,
+          rebotes: 0,
+          triples: 0,
+          faltas: 0,
+          aces: 0,
+          bloqueos: 0,
+        },
+      },
+    ];
+
+    // Simulate a save created BEFORE playerAgesById arrived (received fallback ages and current version)
+    const { clubs, players } = buildDisciplineUniverse('f7-h', teams, realPlayers, [] as Match[]);
+    const baseCareer = createNewCareerState({
+      managerName: 'DT Prueba',
+      gender: 'Masculino',
+      career: 'Ingeniería',
+      facultad: 'FICA',
+      disciplineGroup: 'f7-h',
+      clubs,
+      players: players.map((p) =>
+        p.id === 'p-real-1' ? { ...p, age: 19 } : p.id === 'p-real-2' ? { ...p, age: 20 } : p
+      ),
+      selectedClubId: 't-d1-0',
+    });
+
+    const refDate = new Date(2026, 5, 15); // 2026-06-15 -> 1999-01-15 is 27
+    const syncedS1 = syncCareerRealPlayerAges(
+      baseCareer,
+      realPlayers,
+      { awardsSummary: { playerAgesById: { 'p-real-1': 24 } } },
+      refDate
+    );
+
+    assert.notEqual(syncedS1, baseCareer, 'Should return updated career when real ages differ');
+    assert.equal(syncedS1.players.find((p) => p.id === 'p-real-1')!.age, 24);
+    assert.equal(syncedS1.players.find((p) => p.id === 'p-real-2')!.age, 27);
+
+    // Calling again with identical data must be a reference-preserving no-op
+    const noOp = syncCareerRealPlayerAges(
+      syncedS1,
+      realPlayers,
+      { awardsSummary: { playerAgesById: { 'p-real-1': 24 } } },
+      refDate
+    );
+    assert.equal(noOp, syncedS1, 'Already-synced career must return identical object reference');
+
+    // Season 2 (2028 -> yearsElapsed = 1) must apply realAge + 1
+    const season2Career: DtCareerState = { ...baseCareer, seasonYear: 2028 };
+    const syncedS2 = syncCareerRealPlayerAges(
+      season2Career,
+      realPlayers,
+      { awardsSummary: { playerAgesById: { 'p-real-1': 24 } } },
+      refDate
+    );
+    assert.equal(syncedS2.players.find((p) => p.id === 'p-real-1')!.age, 25);
+    assert.equal(syncedS2.players.find((p) => p.id === 'p-real-2')!.age, 28);
   });
 });
 

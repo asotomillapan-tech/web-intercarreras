@@ -286,4 +286,91 @@ test('parseFirestoreTotyBallotDocument and parseFirestoreTotyConfigDocument deco
   );
 });
 
+test('calculateExactAgeFromDob parses ISO, Chilean, dotted, timestamps, 2-digit year, Sheets serial, and Spanish text dates', async () => {
+  const { calculateExactAgeFromDob } = await import('./tursoHelpers.ts');
+  const ref = new Date(2026, 5, 15); // 2026-06-15
+
+  assert.equal(calculateExactAgeFromDob('2004-06-15', ref), 22);
+  assert.equal(calculateExactAgeFromDob('2004-06-16', ref), 21);
+  assert.equal(calculateExactAgeFromDob('2004/06/15', ref), 22);
+  assert.equal(calculateExactAgeFromDob('2004.06.15', ref), 22);
+  assert.equal(calculateExactAgeFromDob('2004-06-15T00:00:00.000Z', ref), 22);
+  assert.equal(calculateExactAgeFromDob('15/06/2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('15-06-2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('15.06.2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('15/06/2004 00:00:00', ref), 22);
+  assert.equal(calculateExactAgeFromDob('15 / 06 / 2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('06/25/2004', ref), 21); // US MM/DD/YYYY auto-correction
+  assert.equal(calculateExactAgeFromDob('15/06/04', ref), 22);
+  assert.equal(calculateExactAgeFromDob('20-08-99', ref), 26);
+  assert.equal(calculateExactAgeFromDob('38153', ref), 22); // Excel/Sheets serial for 2004-06-15
+  assert.equal(calculateExactAgeFromDob('15 de junio de 2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('16 jun 2004', ref), 21);
+  assert.equal(calculateExactAgeFromDob('3 abr. 2003', ref), 23);
+  assert.equal(calculateExactAgeFromDob('Jun 15, 2004', ref), 22);
+  assert.equal(calculateExactAgeFromDob('', ref), null);
+  assert.equal(calculateExactAgeFromDob('N/A', ref), null);
+  assert.equal(calculateExactAgeFromDob('2020-01-01', ref), null);
+});
+
+test('buildPlayerAgesById resolves ages from player_private, users, and cross-discipline RUT/email/name links without false homonyms', async () => {
+  const { buildPlayerAgesById } = await import('./tursoHelpers.ts');
+  const ref = new Date(2026, 5, 15); // 2026-06-15
+
+  const players = [
+    // Stripped public players (fechaNacimiento: '') — primary Turso state
+    { id: 'p-f7', nombre: 'Anaís', apellidoPaterno: 'Salamanca', apellidoMaterno: 'Vega', fechaNacimiento: '' },
+    { id: 'p-vol', nombre: 'Anaís', apellidoPaterno: 'Salamanca', apellidoMaterno: 'Vega', fechaNacimiento: '' },
+    { id: 'p-user', nombre: 'Diego', apellidoPaterno: 'Rojas', apellidoMaterno: 'Soto', fechaNacimiento: '' },
+    { id: 'p-mail', nombre: 'Camila', apellidoPaterno: 'Fuentes', apellidoMaterno: 'Díaz', fechaNacimiento: '' },
+    // Homonyms with different ages must NOT overwrite a 3rd player with the same name
+    { id: 'p-hom1', nombre: 'Juan', apellidoPaterno: 'Pérez', apellidoMaterno: 'López', fechaNacimiento: '' },
+    { id: 'p-hom2', nombre: 'Juan', apellidoPaterno: 'Pérez', apellidoMaterno: 'López', fechaNacimiento: '' },
+    { id: 'p-hom3', nombre: 'Juan', apellidoPaterno: 'Pérez', apellidoMaterno: 'López', fechaNacimiento: '' },
+  ];
+
+  const privateRows = [
+    {
+      playerId: 'p-f7',
+      rut: '20.111.222-3',
+      numeroMatricula: '20221234',
+      correoInstitucional: 'a.salamanca@ufromail.cl',
+      fechaNacimiento: '15/06/2003', // 23
+    },
+    {
+      // Second discipline registration omitted DOB, shares RUT with different punctuation
+      playerId: 'p-vol',
+      rut: '20111222-3',
+      numeroMatricula: '',
+      correoInstitucional: '',
+      fechaNacimiento: '',
+    },
+    {
+      playerId: 'p-mail',
+      rut: '',
+      numeroMatricula: '',
+      correoInstitucional: 'c.fuentes@ufromail.cl',
+      fechaNacimiento: '',
+    },
+    { playerId: 'p-hom1', fechaNacimiento: '2001-01-10' }, // 25
+    { playerId: 'p-hom2', fechaNacimiento: '2005-01-10' }, // 21
+  ];
+
+  const userRows = [
+    { linkedPlayerId: 'p-user', email: 'd.rojas@ufromail.cl', fechaNacimiento: '2000-02-20' }, // 26
+    { linkedPlayerId: null, email: 'c.fuentes@ufromail.cl', fechaNacimiento: '2006-05-01' }, // 20
+  ];
+
+  const ages = buildPlayerAgesById({ players, privateRows, userRows, referenceDate: ref });
+
+  assert.equal(ages['p-f7'], 23);
+  assert.equal(ages['p-vol'], 23); // cross-discipline propagated via RUT
+  assert.equal(ages['p-user'], 26); // resolved from linked user profile
+  assert.equal(ages['p-mail'], 20); // resolved from matching institutional email in users
+  assert.equal(ages['p-hom1'], 25);
+  assert.equal(ages['p-hom2'], 21);
+  assert.equal(ages['p-hom3'], undefined); // conflicting homonyms -> NOT guessed
+});
+
+
 

@@ -4,8 +4,8 @@ import path from 'path';
 import type { Client, InValue } from '@libsql/client';
 import { ensureTursoSchema, isTursoConfigured } from './tursoClient.ts';
 import {
+  buildPlayerAgesById,
   buildPlayerSearchText,
-  calculateExactAgeFromDob,
   canActorEditPlayer,
   canActorManageTransfer,
   canActorReadPlayerPii,
@@ -1185,6 +1185,8 @@ export function createTursoRouter({
     try {
       const [
         playersRs,
+        playerPrivateRs,
+        usersRs,
         teamsRs,
         ballotsRs,
         configsRs,
@@ -1195,6 +1197,11 @@ export function createTursoRouter({
       ] = await client.batch(
         [
           { sql: 'SELECT data_json FROM players ORDER BY apellido_paterno ASC, nombre ASC', args: [] },
+          {
+            sql: 'SELECT player_id, rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private',
+            args: [],
+          },
+          { sql: 'SELECT linked_player_id, email, data_json FROM users', args: [] },
           { sql: 'SELECT data_json FROM teams', args: [] },
           { sql: 'SELECT data_json FROM toty_ballots', args: [] },
           { sql: 'SELECT discipline_id, data_json FROM toty_configs', args: [] },
@@ -1210,15 +1217,33 @@ export function createTursoRouter({
         .map((row) => safeParseJson<Player | null>(row.data_json, null))
         .filter((p): p is Player => Boolean(p));
 
-      // Compute exact current age from registered fechaNacimiento BEFORE stripping DOB PII
+      const privateRows = playerPrivateRs.rows.map((row) => ({
+        playerId: String(row.player_id || ''),
+        rut: String(row.rut || ''),
+        numeroMatricula: String(row.numero_matricula || ''),
+        correoInstitucional: String(row.correo_institucional || ''),
+        fechaNacimiento: String(row.fecha_nacimiento || ''),
+      }));
+
+      const userRows = usersRs.rows.map((row) => {
+        const parsed = safeParseJson<AppUserProfile | null>(row.data_json, null);
+        return {
+          linkedPlayerId:
+            (row.linked_player_id ? String(row.linked_player_id) : parsed?.linkedPlayerId) ?? null,
+          email: String(row.email || parsed?.email || ''),
+          fechaNacimiento: typeof parsed?.fechaNacimiento === 'string' ? parsed.fechaNacimiento : '',
+        };
+      });
+
+      // Compute exact current age from registered fechaNacimiento across player_private, players, and users
+      // strictly server-side — raw DOB/RUT/email PII is NEVER returned in the public payload.
       const now = new Date();
-      const playerAgesById: Record<string, number> = {};
-      for (const rawPlayer of rawPlayers) {
-        const exactAge = calculateExactAgeFromDob(rawPlayer.fechaNacimiento, now);
-        if (exactAge !== null) {
-          playerAgesById[rawPlayer.id] = exactAge;
-        }
-      }
+      const playerAgesById = buildPlayerAgesById({
+        players: rawPlayers,
+        privateRows,
+        userRows,
+        referenceDate: now,
+      });
 
       const players = rawPlayers.map((p) => {
         const stripped = stripPlayerPii(p);
@@ -1356,7 +1381,7 @@ export function createTursoRouter({
         }
       }
 
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=180');
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
       res.json({
         players,
         awardsSummary: {

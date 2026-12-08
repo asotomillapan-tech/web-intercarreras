@@ -56,6 +56,7 @@ import {
   isGenericPositionText,
   recalibrateCareerSaveOvrs,
   reconcileClubLineup,
+  syncCareerRealPlayerAges,
   type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import {
@@ -461,22 +462,37 @@ export function DtCareerGame({
     };
   }, []);
 
-  // Automatically upgrade any pre-v6 saved career slot once local saves & 2026 valuation data are ready
+  // Automatically upgrade pre-v7 saves (only once authoritative valuation data actually arrived)
+  // and continuously reconcile exact real database ages onto all local, active, and cloud-resumed careers.
   useEffect(() => {
     if (!valuationLoaded || !localLoaded) return;
-    let changed = false;
-    const nextSlots: Record<DtSaveSlotIndex, DtCareerState | null> = { ...savedSlots };
-    const upgradedSlots: Array<{ slot: DtSaveSlotIndex; data: DtCareerState }> = [];
-    for (const slotNum of [1, 2, 3] as DtSaveSlotIndex[]) {
-      const slotCareer = savedSlots[slotNum];
-      if (slotCareer && slotCareer.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
-        const upgraded = recalibrateCareerSaveOvrs(
-          slotCareer,
+    const hasAuthoritativeValuation = valuationAwardsSummary !== null;
+
+    const upgradeAndSyncCareer = (target: DtCareerState): DtCareerState => {
+      let next = target;
+      if (
+        hasAuthoritativeValuation &&
+        next.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION
+      ) {
+        next = recalibrateCareerSaveOvrs(
+          next,
           state.teams,
           effectivePlayers,
           state.matches,
           awardsContext
         );
+      }
+      return syncCareerRealPlayerAges(next, effectivePlayers, awardsContext);
+    };
+
+    let changed = false;
+    const nextSlots: Record<DtSaveSlotIndex, DtCareerState | null> = { ...savedSlots };
+    const upgradedSlots: Array<{ slot: DtSaveSlotIndex; data: DtCareerState }> = [];
+    for (const slotNum of [1, 2, 3] as DtSaveSlotIndex[]) {
+      const slotCareer = savedSlots[slotNum];
+      if (!slotCareer) continue;
+      const upgraded = upgradeAndSyncCareer(slotCareer);
+      if (upgraded !== slotCareer) {
         nextSlots[slotNum] = upgraded;
         upgradedSlots.push({ slot: slotNum, data: upgraded });
         changed = true;
@@ -500,26 +516,28 @@ export function DtCareerGame({
         });
       }
     }
-    if (career && career.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION) {
-      const upgraded = recalibrateCareerSaveOvrs(
-        career,
-        state.teams,
-        effectivePlayers,
-        state.matches,
-        awardsContext
-      );
-      const now = Date.now();
-      careerRef.current = upgraded;
-      setCareer(upgraded);
-      setSavedSlots((prev) => ({ ...prev, [activeSlot]: upgraded }));
-      void persistCareerSlotLocal(activeSlot, upgraded, now);
+    if (career) {
+      const upgraded = upgradeAndSyncCareer(career);
+      if (upgraded !== career) {
+        const now = Date.now();
+        careerRef.current = upgraded;
+        setCareer(upgraded);
+        setSavedSlots((prev) => ({ ...prev, [activeSlot]: upgraded }));
+        void persistCareerSlotLocal(activeSlot, upgraded, now);
+        if (isAuthenticated) {
+          scheduleCloudSync(activeSlot, upgraded, now);
+        }
+      }
     }
   }, [
     valuationLoaded,
+    valuationAwardsSummary,
     localLoaded,
     savedSlots,
     career,
     activeSlot,
+    isAuthenticated,
+    scheduleCloudSync,
     state.teams,
     effectivePlayers,
     state.matches,
@@ -833,18 +851,22 @@ export function DtCareerGame({
     customExpectations: ClubExpectations;
   }) => {
     if (!setupDraft) return;
-    const newCareer = createNewCareerState({
-      managerName: setupDraft.name,
-      gender: setupDraft.gender,
-      career: setupDraft.career,
-      facultad: setupDraft.facultad,
-      disciplineGroup: payload.disciplineGroup,
-      clubs: payload.clubs,
-      players: payload.players,
-      selectedClubId: payload.selectedClubId,
-      customBudget: payload.customBudget,
-      customExpectations: payload.customExpectations,
-    });
+    const newCareer = syncCareerRealPlayerAges(
+      createNewCareerState({
+        managerName: setupDraft.name,
+        gender: setupDraft.gender,
+        career: setupDraft.career,
+        facultad: setupDraft.facultad,
+        disciplineGroup: payload.disciplineGroup,
+        clubs: payload.clubs,
+        players: payload.players,
+        selectedClubId: payload.selectedClubId,
+        customBudget: payload.customBudget,
+        customExpectations: payload.customExpectations,
+      }),
+      effectivePlayers,
+      awardsContext
+    );
     userPickedSlotRef.current = true;
     commitCareer(activeSlotRef.current, newCareer, { immediateCloud: true });
     setScreen('active');
