@@ -37,6 +37,8 @@ interface NavbarProps {
   onOpenMatchModal: (match: Match) => void;
   onInspectTeam?: (teamId: string) => void;
   onInspectPlayer?: (player: Player) => void;
+  onOpenReminders?: () => void;
+  remindersEnabled?: boolean;
 }
 
 export function Navbar({
@@ -52,6 +54,8 @@ export function Navbar({
   onOpenMatchModal,
   onInspectTeam,
   onInspectPlayer,
+  onOpenReminders,
+  remindersEnabled,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -287,7 +291,7 @@ export function Navbar({
             </kbd>
           </button>
           <PWAInstallButton variant="navbar" />
-          {currentUser && (
+          {currentUser ? (
             <div className="relative">
               <button
                 type="button"
@@ -313,17 +317,31 @@ export function Navbar({
                     transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
                     className="absolute right-0 mt-2.5 w-80 sm:w-96 rounded-2xl bg-[#0e0e13] text-zinc-100 border border-white/[0.1] shadow-2xl shadow-black/80 overflow-hidden z-50"
                   >
-                    <div className="px-4 py-3 flex items-center justify-between border-b border-white/[0.08] bg-white/[0.02]">
+                    <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02]">
                       <span className="text-xs font-medium text-zinc-200">
                         Notificaciones ({notifications.length})
                       </span>
-                      <a
-                        href={getSectionPath('cuenta')}
-                        onClick={(e) => handleLinkClick(e, 'cuenta')}
-                        className="text-xs text-[#9aa5ff] hover:text-white transition-colors cursor-pointer"
-                      >
-                        Gestionar
-                      </a>
+                      <div className="flex items-center gap-3">
+                        {onOpenReminders && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onOpenReminders();
+                            }}
+                            className="text-xs text-[#c8ceff] hover:text-white transition-colors cursor-pointer"
+                          >
+                            Recordatorios
+                          </button>
+                        )}
+                        <a
+                          href={getSectionPath('cuenta')}
+                          onClick={(e) => handleLinkClick(e, 'cuenta')}
+                          className="text-xs text-[#9aa5ff] hover:text-white transition-colors cursor-pointer"
+                        >
+                          Gestionar
+                        </a>
+                      </div>
                     </div>
                     <div className="max-h-80 overflow-y-auto divide-y divide-white/[0.06]">
                       {notifications.length === 0 ? (
@@ -360,6 +378,24 @@ export function Navbar({
                 )}
               </AnimatePresence>
             </div>
+          ) : (
+            onOpenReminders && (
+              <button
+                type="button"
+                onClick={onOpenReminders}
+                aria-label="Configurar recordatorios de partidos e inscripciones"
+                className={`relative inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full border transition-colors cursor-pointer ${
+                  remindersEnabled
+                    ? 'bg-[#707ef9]/20 border-[#707ef9]/45 text-[#d8ddff]'
+                    : 'bg-white/[0.03] border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {remindersEnabled && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            )
           )}
 
           {currentUser ? (

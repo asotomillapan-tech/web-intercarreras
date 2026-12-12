@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Bot,
+  FileWarning,
   Gavel,
   Loader2,
   RotateCcw,
@@ -40,6 +41,11 @@ interface NotBotPanelProps {
   activeDocumentScope?: RegulationScope;
   prefillRequest?: { nonce: number; prompt: string; mode: 'consulta' | 'situacion' } | null;
   onJumpToCitation?: (citation: NotBotCitation) => void;
+  onCreateClaimFromVerdict?: (payload: {
+    verdict: string;
+    citedArticle: string;
+    description: string;
+  }) => void;
 }
 
 const CONSULTA_PROMPTS = [
@@ -60,6 +66,7 @@ export function NotBotPanel({
   activeDocumentScope,
   prefillRequest,
   onJumpToCitation,
+  onCreateClaimFromVerdict,
 }: NotBotPanelProps) {
   const [mode, setMode] = useState<'consulta' | 'situacion'>('consulta');
   const [scope, setScope] = useState<RegulationScope | 'ALL'>('ALL');
@@ -388,6 +395,38 @@ export function NotBotPanel({
                       Nota: Para casos no contemplados expresamente en las bases publicadas, la
                       decisión final corresponde a la Organización o Comisión Disciplinaria UFRO.
                     </p>
+                  )}
+
+                  {onCreateClaimFromVerdict && (
+                    <div className="pt-2 border-t border-white/[0.07] flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstCitation = msg.citedSections?.[0];
+                          const citedArticle = firstCitation
+                            ? `${firstCitation.sectionHeading}${
+                                firstCitation.documentTitle
+                                  ? ` (${firstCitation.documentTitle})`
+                                  : ''
+                              }`
+                            : '';
+                          const msgIndex = messages.findIndex((m) => m.id === msg.id);
+                          const prevUserMsg =
+                            msgIndex > 0 && messages[msgIndex - 1]?.role === 'user'
+                              ? messages[msgIndex - 1].text
+                              : '';
+                          onCreateClaimFromVerdict({
+                            verdict: msg.verdict || 'Criterio NotBot',
+                            citedArticle,
+                            description: prevUserMsg || msg.text,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-[#707ef9]/20 border border-white/[0.1] hover:border-[#707ef9]/45 text-[11px] font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                      >
+                        <FileWarning className="w-3 h-3 text-[#a5b0ff]" />
+                        <span>Ingresar reclamo formal con este criterio</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )

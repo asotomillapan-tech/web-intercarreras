@@ -125,11 +125,15 @@ const PressGalleryPanel = lazy(() =>
 const RefereeAssignmentPanel = lazy(() =>
   import('./RefereeAssignmentPanel').then((m) => ({ default: m.RefereeAssignmentPanel }))
 );
+const ClaimsPanel = lazy(() =>
+  import('./ClaimsPanel').then((m) => ({ default: m.ClaimsPanel }))
+);
 
 export type PanelSubTab =
   | 'resumen'
   | 'arbitro'
   | 'designaciones'
+  | 'reclamos'
   | 'galeria'
   | 'portada'
   | 'noticias'
@@ -247,7 +251,7 @@ const GENERAL_SUB_TABS: PanelSubTab[] = [
 ];
 
 const PRESS_SUB_TABS: PanelSubTab[] = ['galeria', 'noticias'];
-const REFEREE_SUB_TABS: PanelSubTab[] = ['designaciones', 'arbitro'];
+const REFEREE_SUB_TABS: PanelSubTab[] = ['designaciones', 'arbitro', 'reclamos'];
 
 function resolvePanelForSubTab(subTab: PanelSubTab): OfficialPanelId {
   if (PRESS_SUB_TABS.includes(subTab)) return 'prensa';
@@ -791,6 +795,7 @@ export function AdminRefereeView({
     }
     if (effectivePanel === 'arbitraje' && canRefPanel) {
       if (subTab === 'designaciones' && canAssign) return 'designaciones';
+      if (subTab === 'reclamos') return 'reclamos';
       if (subTab === 'arbitro' && canReferee) return 'arbitro';
       return canAssign ? 'designaciones' : 'arbitro';
     }
@@ -1035,6 +1040,13 @@ export function AdminRefereeView({
                     Mesa Arbitral ({scopedRefereeMatches.length})
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setSubTab('reclamos')}
+                  className={subTabClass(effectiveSubTab === 'reclamos')}
+                >
+                  Reclamos y Disciplina
+                </button>
               </>
             )}
           </div>
@@ -1373,6 +1385,7 @@ export function AdminRefereeView({
                     homeTeam={homeTeam}
                     awayTeam={awayTeam}
                     matchPlayers={matchPlayers}
+                    seasonMatches={state.matches}
                     recorderName={recorderDisplayName}
                     canEditAttendance={canEditActiveMatch}
                     onUpdateMatch={onUpdateMatch}
@@ -1986,6 +1999,15 @@ export function AdminRefereeView({
             onSaveHomeFeatured={onSaveHomeFeatured}
             onSaveSeasonLaunchSettings={onSaveSeasonLaunchSettings}
             onPreviewHome={onPreviewHome}
+          />
+        )}
+        {effectivePanel === 'arbitraje' && effectiveSubTab === 'reclamos' && canRefPanel && (
+          <ClaimsPanel
+            temporada={state.temporada}
+            currentUser={currentUser}
+            matches={state.matches}
+            teams={state.teams}
+            onOpenAuth={onOpenAuth}
           />
         )}
         </Suspense>

@@ -65,7 +65,7 @@ import { MatchFilterBar } from './MatchFilterBar';
 import { EDITORIAL_EASE, RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { TeamCrest } from './TeamCrest';
-import hero2027FallbackUrl from '../assets/images/ufro_intercarreras_2027_hero_1796995078321.jpg';
+import hero2027FallbackUrl from '../assets/images/ufro_intercarreras_2027_hero_1796995078321.webp';
 
 interface HomeViewProps {
   state: TournamentState;
@@ -74,6 +74,8 @@ interface HomeViewProps {
   editorialPhotos: Editorial2025Photos | null;
   availableArchiveSeason?: string | null;
   onSelectArchiveSeason?: (season: string) => void;
+  onOpenReminders?: () => void;
+  onOpenPalmares?: () => void;
   onSelectDiscipline: (id: DisciplineId) => void;
   onNavigate: (section: NavSection) => void;
   onInspectPlayer: (player: Player) => void;
@@ -100,6 +102,8 @@ export function HomeView({
   editorialPhotos,
   availableArchiveSeason,
   onSelectArchiveSeason,
+  onOpenReminders,
+  onOpenPalmares,
   onSelectDiscipline,
   onNavigate,
   onInspectPlayer,
@@ -365,6 +369,8 @@ export function HomeView({
             state={state}
             availableArchiveSeason={availableArchiveSeason}
             onSelectArchiveSeason={onSelectArchiveSeason}
+            onOpenReminders={onOpenReminders}
+            onOpenPalmares={onOpenPalmares}
             onNavigateCta={navigateBlockCta}
             onNavigate={onNavigate}
           />

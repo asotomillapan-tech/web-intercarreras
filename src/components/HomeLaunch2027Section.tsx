@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, ArrowRight, BookOpen, Calendar, ChevronRight, Sparkles } from 'lucide-react';
+import { Archive, ArrowRight, Bell, BookOpen, Calendar, ChevronRight, Sparkles, Trophy } from 'lucide-react';
 import { DISCIPLINES } from '../data/ufroSeed';
 import {
   computeSeasonLaunchCountdown,
@@ -20,6 +20,8 @@ interface HomeLaunch2027SectionProps {
   state: TournamentState;
   availableArchiveSeason?: string | null;
   onSelectArchiveSeason?: (season: string) => void;
+  onOpenReminders?: () => void;
+  onOpenPalmares?: () => void;
   onNavigateCta: (section: HomeBlockCtaSection | undefined, fallback: NavSection) => void;
   onNavigate: (section: NavSection) => void;
 }
@@ -48,6 +50,8 @@ export function HomeLaunch2027Section({
   state,
   availableArchiveSeason,
   onSelectArchiveSeason,
+  onOpenReminders,
+  onOpenPalmares,
   onNavigateCta,
   onNavigate,
 }: HomeLaunch2027SectionProps) {
@@ -224,7 +228,7 @@ export function HomeLaunch2027Section({
               </div>
             )}
 
-            {/* Utility Footer Strip: Direct access to Bases/NotBot + Historical Archive 2026 + TOTY */}
+            {/* Utility Footer Strip: Direct access to Bases/NotBot + Historical Archive + Palmarés + Reminders */}
             <div className="flex flex-wrap items-center justify-between gap-4 px-5 sm:px-7 py-3.5 border-t border-white/[0.08] bg-white/[0.015] text-xs">
               <div className="flex flex-wrap items-center gap-5">
                 <button
@@ -235,6 +239,17 @@ export function HomeLaunch2027Section({
                   <BookOpen className="w-3.5 h-3.5 text-[#a5b0ff]" />
                   <span>Bases oficiales y asistente NotBot</span>
                 </button>
+
+                {onOpenPalmares && (
+                  <button
+                    type="button"
+                    onClick={onOpenPalmares}
+                    className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5 text-amber-300/90" />
+                    <span>Palmarés e Historial</span>
+                  </button>
+                )}
 
                 {availableArchiveSeason && onSelectArchiveSeason && (
                   <button
@@ -248,16 +263,29 @@ export function HomeLaunch2027Section({
                 )}
               </div>
 
-              {totyPublic && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('toty')}
-                  className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-[#c8ceff] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
-                  <span>Ver gala TOTY</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-4">
+                {onOpenReminders && (
+                  <button
+                    type="button"
+                    onClick={onOpenReminders}
+                    className="inline-flex items-center gap-1.5 text-[#c8ceff] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>Activar recordatorios {state.temporada}</span>
+                  </button>
+                )}
+
+                {totyPublic && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('toty')}
+                    className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-[#c8ceff] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>Ver gala TOTY</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </RevealSection>

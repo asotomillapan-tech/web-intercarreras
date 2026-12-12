@@ -1117,6 +1117,126 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // Admin-Only PDF Regulation Extractor (converts uploaded UFRO PDF bases into structured Markdown)
+  app.post('/api/ai/extract-regulation-pdf', requireFirebaseAuth, async (req, res) => {
+    try {
+      const authedUser = (req as express.Request & { firebaseUser?: { uid: string; email?: string } })
+        .firebaseUser;
+      if (!authedUser?.uid) {
+        res.status(401).json({ error: 'Sesión no verificada.' });
+        return;
+      }
+
+      if (isTursoConfigured()) {
+        const client = await ensureTursoSchema();
+        const roleRs = await client.execute({
+          sql: 'SELECT role FROM users WHERE uid = ? LIMIT 1',
+          args: [authedUser.uid],
+        });
+        const role = roleRs.rows.length > 0 ? String(roleRs.rows[0].role || '') : '';
+        const isPrimaryAdmin =
+          (authedUser.email || '').toLowerCase() === 'a.sotomillapan@gmail.com';
+        if (role !== 'admin' && role !== 'moderador' && !isPrimaryAdmin) {
+          res.status(403).json({
+            error: 'Solo administración puede importar reglamentos desde PDF.',
+          });
+          return;
+        }
+      }
+
+      const { pdfBase64, fileName } = (req.body || {}) as {
+        pdfBase64?: unknown;
+        fileName?: unknown;
+      };
+      if (typeof pdfBase64 !== 'string' || pdfBase64.length < 40) {
+        res.status(400).json({ error: 'Falta el archivo PDF codificado.' });
+        return;
+      }
+      const cleanBase64 = pdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
+      if (cleanBase64.length > 11_000_000) {
+        res.status(413).json({ error: 'El PDF excede el tamaño máximo permitido (8 MB).' });
+        return;
+      }
+      const headerProbe = Buffer.from(cleanBase64.slice(0, 16), 'base64').toString('ascii');
+      if (!headerProbe.startsWith('%PDF-')) {
+        res.status(400).json({ error: 'El archivo seleccionado no es un PDF válido.' });
+        return;
+      }
+
+      const safeFileName =
+        typeof fileName === 'string' ? fileName.trim().slice(0, 120) : 'Bases_UFRO.pdf';
+
+      const ai = createGeminiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: 'application/pdf',
+                  data: cleanBase64,
+                },
+              },
+              {
+                text: `Extrae fielmente TODO el contenido reglamentario de este PDF oficial del Campeonato Intercarreras UFRO (${safeFileName}).
+Organiza el texto en formato Markdown limpio usando:
+- "## Capítulo ..." para capítulos o títulos principales
+- "### Artículo ..." para cada artículo o regla numerada
+- "- punto" para listas de requisitos, sanciones o incisos
+- "**texto**" para cifras clave (minutos, marcadores W.O., tarjetas, plazos).
+No resumas ni omitas reglas, sanciones ni cifras del documento original.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestedTitle: { type: Type.STRING },
+              suggestedSummary: { type: Type.STRING },
+              markdownContent: { type: Type.STRING },
+            },
+          },
+        },
+      });
+
+      const parsed = parseAiJsonResponse<{
+        suggestedTitle?: string;
+        suggestedSummary?: string;
+        markdownContent?: string;
+      }>(response.text);
+
+      const markdownContent = String(parsed.markdownContent || '').trim().slice(0, 80_000);
+      if (markdownContent.length < 20) {
+        res.status(422).json({
+          error: 'No se pudo extraer texto legible del PDF. Verifica que no esté vacío o dañado.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        suggestedTitle: String(parsed.suggestedTitle || '')
+          .trim()
+          .slice(0, 140),
+        suggestedSummary: String(parsed.suggestedSummary || '')
+          .trim()
+          .slice(0, 380),
+        markdownContent,
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Error procesando el archivo PDF.';
+      console.error('[Bases PDF Extract] Error:', err);
+      res.status(500).json({ error: `No se pudo procesar el PDF: ${message}` });
+    }
+  });
+
   // Return clean JSON 404 for unknown /api/* paths
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Ruta de API no encontrada.' });

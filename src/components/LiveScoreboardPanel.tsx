@@ -36,6 +36,7 @@ import {
   getNormalizedMatchAttendance,
   selectStartersWithAttendance,
 } from '../domain/attendanceEngine';
+import { computeMatchDisciplineAlerts } from '../domain/disciplineAlertsEngine';
 import type { Match, MatchEvent, Player, SportType, Team } from '../types/tournament';
 import { MatchAttendancePanel } from './MatchAttendancePanel';
 import { SportScoreboard } from './SportScoreboard';
@@ -47,6 +48,7 @@ interface LiveScoreboardPanelProps {
   homeTeam?: Team;
   awayTeam?: Team;
   matchPlayers: Player[];
+  seasonMatches?: Match[];
   recorderName?: string;
   canEditAttendance?: boolean;
   onUpdateMatch: (match: Match, scorerPlayerId?: string, statDelta?: PlayerStatDelta) => void;
@@ -127,6 +129,7 @@ export function LiveScoreboardPanel({
   homeTeam,
   awayTeam,
   matchPlayers,
+  seasonMatches = [],
   recorderName,
   canEditAttendance = true,
   onUpdateMatch,
@@ -134,6 +137,15 @@ export function LiveScoreboardPanel({
   const rules = SPORT_LIVE_RULES[sportType];
   const liveState = useMemo(() => getNormalizedLiveState(match, sportType), [match, sportType]);
   const playerCounters = useMemo(() => computePlayerMatchCounters(match.events), [match.events]);
+  const disciplineAlerts = useMemo(
+    () =>
+      computeMatchDisciplineAlerts({
+        targetMatch: match,
+        seasonMatches,
+        matchPlayers,
+      }),
+    [match, seasonMatches, matchPlayers]
+  );
 
   // Clock runtime state (persisted to Firestore on pause, adjust, period change, or action)
   const [clockSeconds, setClockSeconds] = useState<number>(liveState.clockSeconds);
@@ -634,6 +646,59 @@ export function LiveScoreboardPanel({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Automatic Discipline & Suspension Alerts (Art. 5: 3 amarillas / tarjeta roja) */}
+      {disciplineAlerts.alerts.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-amber-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                Alertas Disciplinarias Automáticas ({disciplineAlerts.alerts.length})
+              </span>
+            </p>
+            <span className="text-[11px] text-amber-200/80">Bases UFRO · Art. 5</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {disciplineAlerts.alerts.map((al) => {
+              const teamName =
+                al.teamId === match.homeTeamId
+                  ? homeTeam?.sigla ?? 'Local'
+                  : awayTeam?.sigla ?? 'Visita';
+              const isSuspended = al.severity === 'suspended';
+              return (
+                <div
+                  key={al.playerId}
+                  className={`rounded-xl border px-3 py-2 text-xs space-y-1 ${
+                    isSuspended
+                      ? 'bg-red-500/15 border-red-500/40 text-red-100'
+                      : 'bg-[#0c0c12]/80 border-amber-500/30 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium truncate">
+                      #{al.dorsal} {al.playerName} ({teamName})
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 px-2 py-0.5 rounded-full ${
+                        isSuspended
+                          ? 'bg-red-500/30 text-red-100'
+                          : 'bg-amber-500/25 text-amber-200'
+                      }`}
+                    >
+                      {al.shortBadge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-85 leading-snug">{al.reason}</p>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

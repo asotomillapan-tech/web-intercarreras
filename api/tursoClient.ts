@@ -216,6 +216,19 @@ const SCHEMA_STATEMENTS: string[] = [
     updated_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_regulations_season_pub ON regulations(temporada, published, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS claims (
+    id TEXT PRIMARY KEY,
+    temporada TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendiente',
+    submitted_by_uid TEXT NOT NULL,
+    team_id TEXT,
+    match_id TEXT,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_claims_season_status ON claims(temporada, status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_claims_submitter ON claims(submitted_by_uid, created_at DESC)`,
 ];
 
 /**

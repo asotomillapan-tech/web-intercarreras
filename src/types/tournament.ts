@@ -611,6 +611,15 @@ export type HomeBlockCtaSection =
 
 export type RegulationScope = 'general' | 'futbol7' | 'basquetbol' | 'voleibol' | DisciplineId;
 
+export interface RegulationRevision {
+  version: string;
+  summary: string;
+  content: string;
+  updatedAt: string;
+  updatedBy?: string;
+  changeNote?: string;
+}
+
 export interface RegulationDocument {
   id: string;
   temporada: string;
@@ -621,8 +630,46 @@ export interface RegulationDocument {
   content: string;
   published: boolean;
   pdfUrl?: string;
+  changeNote?: string;
+  revisions?: RegulationRevision[];
   authorUid?: string;
   authorName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ClaimCategory =
+  | 'suplantacion'
+  | 'jugador_suspendido'
+  | 'error_planilla'
+  | 'walkover'
+  | 'conducta'
+  | 'otro';
+
+export type ClaimStatus = 'pendiente' | 'en_revision' | 'acogido' | 'rechazado';
+
+export interface TournamentClaim {
+  id: string;
+  temporada: string;
+  disciplineId?: DisciplineId | 'general';
+  matchId?: string;
+  matchLabel?: string;
+  teamId?: string;
+  teamName?: string;
+  category: ClaimCategory;
+  title: string;
+  description: string;
+  citedArticle?: string;
+  notBotVerdict?: string;
+  withinWindow24h: boolean;
+  status: ClaimStatus;
+  submittedByUid: string;
+  submittedByName: string;
+  submittedByRole: UserRole;
+  resolutionNote?: string;
+  resolvedByUid?: string;
+  resolvedByName?: string;
+  resolvedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

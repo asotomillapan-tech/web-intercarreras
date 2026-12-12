@@ -25,6 +25,7 @@ import {
   stripPlayerPii,
   stripTeamPrivateFields,
 } from '../src/domain/tursoHelpers.ts';
+import { isRefereeChiefRole } from '../src/domain/rbacEngine.ts';
 import {
   isTotyVotingClosed,
   parseTotyDeadlineMs,
@@ -61,10 +62,15 @@ import {
   normalizeHomeBlocksConfig,
   validateHomeBlocksConfigOnSave,
 } from '../src/domain/homeBlocksEngine.ts';
-import { validateRegulationPayload } from '../src/domain/regulationsEngine.ts';
+import {
+  appendRegulationRevision,
+  validateRegulationPayload,
+} from '../src/domain/regulationsEngine.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
+  ClaimCategory,
+  ClaimStatus,
   DisciplineFormatConfig,
   DisciplineId,
   DisciplineTotyConfig,
@@ -73,6 +79,7 @@ import type {
   MvpVoteRecord,
   NewsArticle,
   PhotoEntry,
+  TournamentClaim,
   Player,
   PlayerStats,
   PositionAwardVoteRecord,
@@ -4384,9 +4391,15 @@ export function createTursoRouter({
           : null;
 
       const now = new Date().toISOString();
+      const revisions = appendRegulationRevision(
+        existing,
+        checked.data.content,
+        checked.data.version
+      );
       const doc: RegulationDocument = {
         id,
         ...checked.data,
+        revisions,
         authorUid: existing?.authorUid || actor.uid,
         authorName: actor.displayName || existing?.authorName || 'Organización UFRO',
         createdAt: existing?.createdAt || now,
@@ -4436,6 +4449,259 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] DELETE /regulations/:id failed:', err);
       res.status(500).json({ error: 'No se pudo eliminar el reglamento.' });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 16. Official Formal Claims (Reclamos conectados a Bases, NotBot y Mesa Arbitral)
+  // -------------------------------------------------------------------------
+  const VALID_CLAIM_CATEGORIES = new Set<ClaimCategory>([
+    'suplantacion',
+    'jugador_suspendido',
+    'error_planilla',
+    'walkover',
+    'conducta',
+    'otro',
+  ]);
+  const VALID_CLAIM_STATUSES = new Set<ClaimStatus>([
+    'pendiente',
+    'en_revision',
+    'acogido',
+    'rechazado',
+  ]);
+
+  router.get('/claims', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(403).json({ error: 'Debes iniciar sesión con un perfil válido.' });
+        return;
+      }
+      const isOfficial =
+        isAdminOrModeratorRole(actor.role) || isRefereeChiefRole(actor.role);
+      const temporada =
+        typeof req.query.temporada === 'string' && /^20\d{2}$/.test(req.query.temporada.trim())
+          ? req.query.temporada.trim()
+          : '';
+
+      const where: string[] = [];
+      const args: InValue[] = [];
+      if (temporada) {
+        where.push('temporada = ?');
+        args.push(temporada);
+      }
+      if (!isOfficial) {
+        if (actor.delegatedTeamId) {
+          where.push('(submitted_by_uid = ? OR team_id = ?)');
+          args.push(actor.uid, actor.delegatedTeamId);
+        } else {
+          where.push('submitted_by_uid = ?');
+          args.push(actor.uid);
+        }
+      }
+
+      const sql = `SELECT data_json FROM claims ${
+        where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
+      } ORDER BY created_at DESC LIMIT 200`;
+      const rs = await client.execute({ sql, args });
+      const claims: TournamentClaim[] = rs.rows
+        .map((row) => safeParseJson<TournamentClaim | null>(row.data_json, null))
+        .filter((c): c is TournamentClaim => Boolean(c && c.id && c.title));
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ claims });
+    } catch (err) {
+      console.error('[Turso] GET /claims failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar los reclamos oficiales.' });
+    }
+  });
+
+  router.post('/claims', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      const allowedSubmitter =
+        actor &&
+        (isAdminOrModeratorRole(actor.role) ||
+          actor.role === 'delegado' ||
+          actor.role === 'arbitro' ||
+          isRefereeChiefRole(actor.role));
+      if (!actor || !allowedSubmitter) {
+        res.status(403).json({
+          error:
+            'Solo delegados, árbitros y organización pueden ingresar reclamos formales.',
+        });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const temporada = String(body.temporada ?? '2027').trim();
+      if (!/^20\d{2}$/.test(temporada)) {
+        res.status(400).json({ error: 'Temporada inválida para el reclamo.' });
+        return;
+      }
+      const title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : '';
+      const description =
+        typeof body.description === 'string' ? body.description.trim().slice(0, 2400) : '';
+      if (title.length < 5 || description.length < 15) {
+        res.status(400).json({
+          error: 'Completa un título (mín. 5 caracteres) y detalle verificable (mín. 15 caracteres).',
+        });
+        return;
+      }
+
+      const rawCategory = String(body.category ?? 'otro') as ClaimCategory;
+      const category: ClaimCategory = VALID_CLAIM_CATEGORIES.has(rawCategory)
+        ? rawCategory
+        : 'otro';
+
+      const rawDisc = typeof body.disciplineId === 'string' ? body.disciplineId.trim() : '';
+      const disciplineId: DisciplineId | 'general' =
+        rawDisc && isValidDisciplineId(rawDisc) ? rawDisc : 'general';
+
+      const matchId =
+        typeof body.matchId === 'string' && isValidEntityId(body.matchId.trim())
+          ? body.matchId.trim()
+          : undefined;
+      const matchLabel =
+        typeof body.matchLabel === 'string' ? body.matchLabel.trim().slice(0, 160) : undefined;
+      const teamId =
+        typeof body.teamId === 'string' && isValidEntityId(body.teamId.trim())
+          ? body.teamId.trim()
+          : actor.delegatedTeamId || undefined;
+      const teamName =
+        typeof body.teamName === 'string' ? body.teamName.trim().slice(0, 120) : undefined;
+      const citedArticle =
+        typeof body.citedArticle === 'string'
+          ? body.citedArticle.trim().slice(0, 220)
+          : undefined;
+      const notBotVerdict =
+        typeof body.notBotVerdict === 'string'
+          ? body.notBotVerdict.trim().slice(0, 260)
+          : undefined;
+      const withinWindow24h = Boolean(body.withinWindow24h ?? true);
+
+      const now = new Date().toISOString();
+      const id = `claim-${temporada}-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+
+      const claim: TournamentClaim = {
+        id,
+        temporada,
+        disciplineId,
+        matchId,
+        matchLabel: matchLabel || undefined,
+        teamId,
+        teamName: teamName || undefined,
+        category,
+        title,
+        description,
+        citedArticle: citedArticle || undefined,
+        notBotVerdict: notBotVerdict || undefined,
+        withinWindow24h,
+        status: 'pendiente',
+        submittedByUid: actor.uid,
+        submittedByName: actor.displayName || actor.email || 'Delegado UFRO',
+        submittedByRole: actor.role,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO claims (id, temporada, status, submitted_by_uid, team_id, match_id, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          claim.id,
+          claim.temporada,
+          claim.status,
+          claim.submittedByUid,
+          claim.teamId ?? null,
+          claim.matchId ?? null,
+          JSON.stringify(claim),
+          now,
+          now,
+        ],
+      });
+
+      res.status(201).json({ ok: true, claim });
+    } catch (err) {
+      console.error('[Turso] POST /claims failed:', err);
+      res.status(500).json({ error: 'No se pudo registrar el reclamo formal.' });
+    }
+  });
+
+  router.patch('/claims/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const id = String(req.params.id || '').trim();
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de reclamo inválido.' });
+      return;
+    }
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({
+          error: 'Solo la Organización o Comisión Disciplinaria puede resolver reclamos.',
+        });
+        return;
+      }
+
+      const existingRs = await client.execute({
+        sql: 'SELECT data_json FROM claims WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      if (existingRs.rows.length === 0) {
+        res.status(404).json({ error: 'Reclamo no encontrado.' });
+        return;
+      }
+      const existing = safeParseJson<TournamentClaim | null>(existingRs.rows[0].data_json, null);
+      if (!existing) {
+        res.status(404).json({ error: 'Registro de reclamo dañado.' });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const rawStatus = String(body.status ?? existing.status) as ClaimStatus;
+      if (!VALID_CLAIM_STATUSES.has(rawStatus)) {
+        res.status(400).json({ error: 'Estado de reclamo inválido.' });
+        return;
+      }
+      const resolutionNote =
+        typeof body.resolutionNote === 'string'
+          ? body.resolutionNote.trim().slice(0, 1200)
+          : existing.resolutionNote;
+
+      const now = new Date().toISOString();
+      const updated: TournamentClaim = {
+        ...existing,
+        status: rawStatus,
+        resolutionNote: resolutionNote || undefined,
+        resolvedByUid: actor.uid,
+        resolvedByName: actor.displayName || actor.email || 'Organización UFRO',
+        resolvedAt: rawStatus === 'acogido' || rawStatus === 'rechazado' ? now : existing.resolvedAt,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: 'UPDATE claims SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
+        args: [updated.status, JSON.stringify(updated), now, id],
+      });
+
+      res.json({ ok: true, claim: updated });
+    } catch (err) {
+      console.error('[Turso] PATCH /claims/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo actualizar la resolución del reclamo.' });
     }
   });
 

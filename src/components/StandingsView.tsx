@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Award, Lock, Medal, Star, Trophy } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
 import {
@@ -21,9 +21,20 @@ import type {
 } from '../types/tournament';
 import { MatchFilterBar } from './MatchFilterBar';
 import { SectionKicker } from './MotionPrimitives';
+import { SectionLoadingFallback } from './SectionLoadingFallback';
+
+const PalmaresHistoryPanel = lazy(() =>
+  import('./PalmaresHistoryPanel').then((m) => ({ default: m.PalmaresHistoryPanel }))
+);
 
 interface StandingsViewProps {
   state: TournamentState;
+  fullState?: TournamentState;
+  availableSeasons?: string[];
+  viewingSeason?: string;
+  activeSeason?: string;
+  onSelectSeason?: (season: string) => void;
+  initialSubTab?: 'grupos' | 'playoffs' | 'partidos' | 'palmares';
   currentUser: AppUserProfile | null;
   selectedDiscipline: DisciplineId;
   onSelectDiscipline: (id: DisciplineId) => void;
@@ -48,6 +59,12 @@ function formatShortMatchDate(fecha: string): string {
 
 export function StandingsView({
   state,
+  fullState,
+  availableSeasons,
+  viewingSeason,
+  activeSeason,
+  onSelectSeason,
+  initialSubTab = 'grupos',
   currentUser,
   selectedDiscipline,
   onSelectDiscipline,
@@ -56,7 +73,12 @@ export function StandingsView({
   onToggleFavoriteTeam,
   onOpenAuth,
 }: StandingsViewProps) {
-  const [subTab, setSubTab] = useState<'grupos' | 'playoffs' | 'partidos'>('grupos');
+  const [subTab, setSubTab] = useState<'grupos' | 'playoffs' | 'partidos' | 'palmares'>(
+    initialSubTab
+  );
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [matchDisciplineFilter, setMatchDisciplineFilter] = useState<'ALL' | DisciplineId>(
     selectedDiscipline
@@ -223,6 +245,18 @@ export function StandingsView({
               >
                 Partidos ({disciplineMatches.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('palmares')}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  subTab === 'palmares'
+                    ? 'bg-[#707ef9] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Palmarés e Historial</span>
+              </button>
             </div>
           </div>
 
@@ -256,7 +290,18 @@ export function StandingsView({
 
       {/* Main Content */}
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        {subTab === 'grupos' ? (
+        {subTab === 'palmares' ? (
+          <Suspense fallback={<SectionLoadingFallback label="Cargando palmarés e historial..." />}>
+            <PalmaresHistoryPanel
+              fullState={fullState ?? state}
+              availableSeasons={availableSeasons ?? [state.temporada]}
+              viewingSeason={viewingSeason ?? state.temporada}
+              activeSeason={activeSeason ?? state.temporada}
+              onSelectSeason={onSelectSeason ?? (() => undefined)}
+              onInspectTeam={onInspectTeam}
+            />
+          </Suspense>
+        ) : subTab === 'grupos' ? (
           <div className="space-y-10">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-1.5">

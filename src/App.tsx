@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Archive, ArrowLeft, X } from 'lucide-react';
+import { AlertCircle, Archive, ArrowLeft, BellRing, Trophy, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import type { PanelSubTab } from './components/AdminRefereeView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -11,6 +11,13 @@ import { Navbar } from './components/Navbar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SectionLoadingFallback } from './components/SectionLoadingFallback';
 import { isAdminOrModerator } from './domain/rbacEngine';
+import {
+  computeUpcomingReminderItems,
+  loadReminderPreferences,
+  saveReminderPreferences,
+  type ReminderPreferences,
+  type ScheduledReminderItem,
+} from './domain/remindersEngine';
 import {
   filterTournamentStateForSeason,
   getAvailableSeasons,
@@ -84,14 +91,34 @@ const MatchMvpModal = lazy(() =>
 const AuthModal = lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
+const RemindersCenterModal = lazy(() =>
+  import('./components/RemindersCenterModal').then((m) => ({ default: m.RemindersCenterModal }))
+);
+
+function readSeasonQueryParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('temporada')?.trim() ?? '';
+  return /^20\d{2}$/.test(raw) ? raw : null;
+}
 
 function AppContent() {
   const [initialBoot] = useState(buildInitialBootSnapshot);
   const [state, setState] = useState<TournamentState>(() => initialBoot.state);
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineId>('f7-h-1');
   const [panelInitialSubTab, setPanelInitialSubTab] = useState<PanelSubTab>('arbitro');
+  const [standingsInitialTab, setStandingsInitialTab] = useState<'grupos' | 'palmares'>('grupos');
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
-  const [viewingSeason, setViewingSeason] = useState<string>(() => initialBoot.state.temporada || '2026');
+  const initialUrlSeasonRef = useRef<string | null>(readSeasonQueryParam());
+  const [viewingSeason, setViewingSeason] = useState<string>(
+    () => initialUrlSeasonRef.current || initialBoot.state.temporada || '2026'
+  );
+  const [remindersModalOpen, setRemindersModalOpen] = useState(false);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() =>
+    loadReminderPreferences()
+  );
+  const [activeReminderToast, setActiveReminderToast] = useState<ScheduledReminderItem | null>(
+    null
+  );
 
   const stateRef = useRef(state);
   const currentUserRoleRef = useRef<UserRole | null>(null);
@@ -100,8 +127,31 @@ function AppContent() {
   }, [state]);
 
   useEffect(() => {
+    if (initialUrlSeasonRef.current) return;
     setViewingSeason(state.temporada || '2026');
   }, [state.temporada]);
+
+  const handleSelectSeason = useCallback(
+    (nextSeason: string) => {
+      initialUrlSeasonRef.current = null;
+      setViewingSeason(nextSeason);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (nextSeason === stateRef.current.temporada) {
+          url.searchParams.delete('temporada');
+        } else {
+          url.searchParams.set('temporada', nextSeason);
+        }
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    },
+    []
+  );
+
+  const handleUpdateReminderPrefs = useCallback((next: ReminderPreferences) => {
+    setReminderPrefs(next);
+    saveReminderPreferences(next);
+  }, []);
 
   const availableSeasons = useMemo(() => getAvailableSeasons(state), [state]);
   const displayState = useMemo(
@@ -348,6 +398,61 @@ function AppContent() {
     [openPanelSubTab, openTeamModal]
   );
 
+  // Foreground PWA reminder watcher (checks every 60s when enabled & tab visible)
+  useEffect(() => {
+    if (!reminderPrefs.enabled) return;
+    const runCheck = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const favIds = Array.from(
+        new Set([
+          ...reminderPrefs.localFavoriteTeamIds,
+          ...(currentUser?.favoriteTeamIds ?? []),
+        ])
+      );
+      const dueItems = computeUpcomingReminderItems({
+        state: activeSeasonState,
+        favoriteTeamIds: favIds,
+        minutesBefore: reminderPrefs.minutesBefore,
+        notifyRegistrationWindows: reminderPrefs.notifyRegistrationWindows,
+      }).filter((item) => item.isDueNow && !reminderPrefs.notifiedKeys.includes(item.key));
+
+      if (dueItems.length === 0) return;
+      const first = dueItems[0];
+      setActiveReminderToast(first);
+
+      const nextPrefs: ReminderPreferences = {
+        ...reminderPrefs,
+        notifiedKeys: [...reminderPrefs.notifiedKeys, first.key].slice(-100),
+      };
+      setReminderPrefs(nextPrefs);
+      saveReminderPreferences(nextPrefs);
+
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(first.title, {
+            body: first.detail,
+            icon: '/pwa-192x192.png',
+          });
+        } catch {
+          // Fallback already shown via in-app toast
+        }
+      }
+    };
+
+    runCheck();
+    const timer = window.setInterval(runCheck, 60_000);
+    return () => window.clearInterval(timer);
+  }, [reminderPrefs, activeSeasonState, currentUser?.favoriteTeamIds]);
+
+  const handleOpenPalmares = useCallback(() => {
+    setStandingsInitialTab('palmares');
+    handleNavigate('posiciones');
+  }, [handleNavigate]);
+
   const isFullscreenTotyReveal = activeSection === 'toty';
   const showArchiveBanner =
     !isFullscreenTotyReveal &&
@@ -367,12 +472,17 @@ function AppContent() {
           viewingSeason={viewingSeason}
           activeSeason={state.temporada}
           availableSeasons={availableSeasons}
-          onSelectSeason={setViewingSeason}
-          onNavigate={handleNavigate}
+          onSelectSeason={handleSelectSeason}
+          onNavigate={(sec) => {
+            if (sec === 'posiciones') setStandingsInitialTab('grupos');
+            handleNavigate(sec);
+          }}
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenMatchModal={(match) => openMatchModal(match.id)}
           onInspectTeam={(teamId) => openTeamModal(teamId)}
           onInspectPlayer={handleInspectPlayerFromHome}
+          onOpenReminders={() => setRemindersModalOpen(true)}
+          remindersEnabled={reminderPrefs.enabled}
         />
       )}
 
@@ -391,14 +501,24 @@ function AppContent() {
                 Estás consultando los datos históricos de la temporada {viewingSeason} en modo lectura.
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setViewingSeason(state.temporada)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Volver a Temporada {state.temporada}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenPalmares}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-zinc-200 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                <span>Ver Palmarés</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectSeason(state.temporada)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Volver a Temporada {state.temporada}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -478,7 +598,9 @@ function AppContent() {
                     selectedDiscipline={selectedDiscipline}
                     editorialPhotos={editorialPhotos}
                     availableArchiveSeason={availableArchiveSeason}
-                    onSelectArchiveSeason={setViewingSeason}
+                    onSelectArchiveSeason={handleSelectSeason}
+                    onOpenReminders={() => setRemindersModalOpen(true)}
+                    onOpenPalmares={handleOpenPalmares}
                     onSelectDiscipline={setSelectedDiscipline}
                     onNavigate={handleNavigate}
                     onInspectPlayer={handleInspectPlayerFromHome}
@@ -496,6 +618,12 @@ function AppContent() {
                 {activeSection === 'posiciones' && (
                   <StandingsView
                     state={displayState}
+                    fullState={state}
+                    availableSeasons={availableSeasons}
+                    viewingSeason={viewingSeason}
+                    activeSeason={state.temporada}
+                    onSelectSeason={handleSelectSeason}
+                    initialSubTab={standingsInitialTab}
                     currentUser={currentUser}
                     selectedDiscipline={selectedDiscipline}
                     onSelectDiscipline={setSelectedDiscipline}
@@ -574,6 +702,9 @@ function AppContent() {
                     activeSeason={state.temporada}
                     availableSeasons={availableSeasons}
                     currentUser={currentUser}
+                    matches={displayState.matches}
+                    teams={displayState.teams}
+                    onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}
 
@@ -790,7 +921,55 @@ function AppContent() {
             onOpenPrivacy={() => handleNavigate('privacidad')}
           />
         )}
+
+        {remindersModalOpen && (
+          <RemindersCenterModal
+            open={remindersModalOpen}
+            state={activeSeasonState}
+            currentUser={currentUser}
+            preferences={reminderPrefs}
+            onUpdatePreferences={handleUpdateReminderPrefs}
+            onToggleAccountFavoriteTeam={handleToggleFavoriteTeam}
+            onClose={() => setRemindersModalOpen(false)}
+          />
+        )}
       </Suspense>
+
+      {activeReminderToast && (
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 z-50 max-w-sm rounded-2xl border border-[#707ef9]/45 bg-[#0e101c]/95 backdrop-blur-md p-4 shadow-2xl shadow-black/80 space-y-2"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#c8ceff]">
+              <BellRing className="w-4 h-4 shrink-0" />
+              <span>Recordatorio Intercarreras</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveReminderToast(null)}
+              aria-label="Cerrar recordatorio"
+              className="text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-sm font-medium text-white">{activeReminderToast.title}</p>
+          <p className="text-xs text-zinc-400">{activeReminderToast.detail}</p>
+          {activeReminderToast.matchId && (
+            <button
+              type="button"
+              onClick={() => {
+                openMatchModal(activeReminderToast.matchId!);
+                setActiveReminderToast(null);
+              }}
+              className="text-xs font-medium text-[#a5b0ff] hover:text-white cursor-pointer"
+            >
+              Ver ficha del partido →
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

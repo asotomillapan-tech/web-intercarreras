@@ -1,4 +1,9 @@
-import type { DisciplineId, RegulationDocument, RegulationScope } from '../types/tournament.ts';
+import type {
+  DisciplineId,
+  RegulationDocument,
+  RegulationRevision,
+  RegulationScope,
+} from '../types/tournament.ts';
 
 export const REGULATION_SCOPE_OPTIONS: ReadonlyArray<{
   value: RegulationScope;
@@ -126,6 +131,7 @@ export function validateRegulationPayload(raw: unknown):
         content: string;
         published: boolean;
         pdfUrl?: string;
+        changeNote?: string;
       };
     }
   | { ok: false; error: string } {
@@ -161,6 +167,11 @@ export function validateRegulationPayload(raw: unknown):
     return { ok: false, error: 'El enlace del documento PDF debe comenzar con https:// o http://.' };
   }
 
+  const changeNote =
+    typeof obj.changeNote === 'string' && obj.changeNote.trim()
+      ? obj.changeNote.trim().slice(0, 260)
+      : undefined;
+
   return {
     ok: true,
     data: {
@@ -172,8 +183,104 @@ export function validateRegulationPayload(raw: unknown):
       content,
       published,
       pdfUrl: sanitizeRegulationPdfUrl(rawPdf),
+      changeNote,
     },
   };
+}
+
+export interface RegulationSectionDiffItem {
+  heading: string;
+  status: 'added' | 'removed' | 'modified' | 'unchanged';
+  beforeText: string;
+  afterText: string;
+}
+
+/**
+ * Computes a clean section-by-section comparison between two regulation versions
+ * so delegates and captains can immediately see added, modified, or removed articles.
+ */
+export function computeRegulationSectionDiff(
+  previousContent: string,
+  currentContent: string
+): RegulationSectionDiffItem[] {
+  const prevSections = parseRegulationSections(previousContent);
+  const nextSections = parseRegulationSections(currentContent);
+
+  const prevByKey = new Map<string, ParsedRegulationSection>();
+  for (const s of prevSections) {
+    prevByKey.set(normalizeRegulationSearch(s.heading), s);
+  }
+  const nextByKey = new Map<string, ParsedRegulationSection>();
+  for (const s of nextSections) {
+    nextByKey.set(normalizeRegulationSearch(s.heading), s);
+  }
+
+  const items: RegulationSectionDiffItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const nextSec of nextSections) {
+    const key = normalizeRegulationSearch(nextSec.heading);
+    seenKeys.add(key);
+    const prevSec = prevByKey.get(key);
+    const afterBody = nextSec.bodyLines.join('\n').trim();
+    if (!prevSec) {
+      items.push({
+        heading: nextSec.heading,
+        status: 'added',
+        beforeText: '',
+        afterText: afterBody,
+      });
+    } else {
+      const beforeBody = prevSec.bodyLines.join('\n').trim();
+      items.push({
+        heading: nextSec.heading,
+        status: beforeBody === afterBody ? 'unchanged' : 'modified',
+        beforeText: beforeBody,
+        afterText: afterBody,
+      });
+    }
+  }
+
+  for (const prevSec of prevSections) {
+    const key = normalizeRegulationSearch(prevSec.heading);
+    if (!seenKeys.has(key)) {
+      items.push({
+        heading: prevSec.heading,
+        status: 'removed',
+        beforeText: prevSec.bodyLines.join('\n').trim(),
+        afterText: '',
+      });
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Appends the previous version of a regulation to its revision history when its content
+ * or version label changes, capping stored history at 12 snapshots.
+ */
+export function appendRegulationRevision(
+  existing: RegulationDocument | null,
+  nextContent: string,
+  nextVersion: string
+): RegulationRevision[] {
+  const prevHistory = Array.isArray(existing?.revisions) ? existing.revisions : [];
+  if (!existing) return [];
+  const changed =
+    existing.content.trim() !== nextContent.trim() ||
+    existing.version.trim() !== nextVersion.trim();
+  if (!changed) return prevHistory.slice(0, 12);
+
+  const snapshot: RegulationRevision = {
+    version: existing.version || 'v1.0',
+    summary: existing.summary || '',
+    content: existing.content,
+    updatedAt: existing.updatedAt || existing.createdAt,
+    updatedBy: existing.authorName || 'Organización UFRO',
+    changeNote: existing.changeNote,
+  };
+  return [snapshot, ...prevHistory].slice(0, 12);
 }
 
 /**

@@ -14,7 +14,6 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'apple-touch-icon.png',
-          'og-intercarreras.png',
           'assets/aistudio/ISO_Color_7cae44f2.svg',
           'assets/aistudio/ISO_Claro_a9e448b9.svg',
         ],
@@ -54,12 +53,37 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/og-intercarreras.png',
+            '**/DtCareerGame-*.js',
+            '**/LeyendasGame-*.js',
+            '**/Admin*.js',
+            '**/LiveScoreboardPanel-*.js',
+            '**/MasterSheetsPanel-*.js',
+            '**/PressGalleryPanel-*.js',
+            '**/RefereeAssignmentPanel-*.js',
+            '**/vendor-charts-*.js',
+          ],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/.*\.js$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'intercarreras-lazy-chunks',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 14,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /\/assets\/aistudio\/.*/i,
               handler: 'CacheFirst',
