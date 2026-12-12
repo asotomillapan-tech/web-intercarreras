@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -78,20 +78,53 @@ import type {
   UserRole,
   VotingSectionsConfig,
 } from '../types/tournament';
-import { AdminAwardsManager } from './AdminAwardsManager';
-import { AdminHomeBlocksEditor } from './AdminHomeBlocksEditor';
-import { AdminMatchEditor } from './AdminMatchEditor';
-import { AdminNewsManager } from './AdminNewsManager';
-import { AdminPlayersManager } from './AdminPlayersManager';
-import { AdminTeamsManager } from './AdminTeamsManager';
-import { AdminTotyManager } from './AdminTotyManager';
-import { AdminFormatConfigSection } from './admin/AdminFormatConfigSection';
-import { AdminUsersRolesSection } from './admin/AdminUsersRolesSection';
-import { LiveScoreboardPanel } from './LiveScoreboardPanel';
-import { MasterSheetsPanel, type AutoSyncStatusInfo } from './MasterSheetsPanel';
 import { MatchFilterBar } from './MatchFilterBar';
-import { PressGalleryPanel } from './PressGalleryPanel';
-import { RefereeAssignmentPanel } from './RefereeAssignmentPanel';
+import type { AutoSyncStatusInfo } from './MasterSheetsPanel';
+import { SectionLoadingFallback } from './SectionLoadingFallback';
+
+const AdminAwardsManager = lazy(() =>
+  import('./AdminAwardsManager').then((m) => ({ default: m.AdminAwardsManager }))
+);
+const AdminHomeBlocksEditor = lazy(() =>
+  import('./AdminHomeBlocksEditor').then((m) => ({ default: m.AdminHomeBlocksEditor }))
+);
+const AdminMatchEditor = lazy(() =>
+  import('./AdminMatchEditor').then((m) => ({ default: m.AdminMatchEditor }))
+);
+const AdminNewsManager = lazy(() =>
+  import('./AdminNewsManager').then((m) => ({ default: m.AdminNewsManager }))
+);
+const AdminPlayersManager = lazy(() =>
+  import('./AdminPlayersManager').then((m) => ({ default: m.AdminPlayersManager }))
+);
+const AdminTeamsManager = lazy(() =>
+  import('./AdminTeamsManager').then((m) => ({ default: m.AdminTeamsManager }))
+);
+const AdminTotyManager = lazy(() =>
+  import('./AdminTotyManager').then((m) => ({ default: m.AdminTotyManager }))
+);
+const AdminFormatConfigSection = lazy(() =>
+  import('./admin/AdminFormatConfigSection').then((m) => ({
+    default: m.AdminFormatConfigSection,
+  }))
+);
+const AdminUsersRolesSection = lazy(() =>
+  import('./admin/AdminUsersRolesSection').then((m) => ({
+    default: m.AdminUsersRolesSection,
+  }))
+);
+const LiveScoreboardPanel = lazy(() =>
+  import('./LiveScoreboardPanel').then((m) => ({ default: m.LiveScoreboardPanel }))
+);
+const MasterSheetsPanel = lazy(() =>
+  import('./MasterSheetsPanel').then((m) => ({ default: m.MasterSheetsPanel }))
+);
+const PressGalleryPanel = lazy(() =>
+  import('./PressGalleryPanel').then((m) => ({ default: m.PressGalleryPanel }))
+);
+const RefereeAssignmentPanel = lazy(() =>
+  import('./RefereeAssignmentPanel').then((m) => ({ default: m.RefereeAssignmentPanel }))
+);
 
 export type PanelSubTab =
   | 'resumen'
@@ -189,6 +222,10 @@ interface AdminRefereeViewProps {
   }>;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
   onSaveHomeBlocks: (config: HomeBlocksConfig) => Promise<void>;
+  onSaveSeasonLaunchSettings?: (payload: {
+    temporada: string;
+    seasonLaunchDateISO: string | null;
+  }) => Promise<void>;
   onPreviewHome?: () => void;
   onRefreshUsers?: () => Promise<void> | void;
   syncHealth: SyncHealthSummary;
@@ -365,6 +402,7 @@ export function AdminRefereeView({
   onImportLocalTotyBackup,
   onSaveHomeFeatured,
   onSaveHomeBlocks,
+  onSaveSeasonLaunchSettings,
   onPreviewHome,
   onRefreshUsers,
   syncHealth,
@@ -1157,6 +1195,7 @@ export function AdminRefereeView({
         )}
 
         {/* ================= PANEL DE ARBITRAJE ================= */}
+        <Suspense fallback={<SectionLoadingFallback />}>
         {effectivePanel === 'arbitraje' &&
           effectiveSubTab === 'designaciones' &&
           canAssign &&
@@ -1795,8 +1834,8 @@ export function AdminRefereeView({
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                     {finishedWithoutSheet.slice(0, 6).map((m) => {
-                      const home = state.teams.find((t) => t.id === m.homeTeamId);
-                      const away = state.teams.find((t) => t.id === m.awayTeamId);
+                      const home = teamMap.get(m.homeTeamId);
+                      const away = teamMap.get(m.awayTeamId);
                       return (
                         <div
                           key={m.id}
@@ -1945,9 +1984,11 @@ export function AdminRefereeView({
             state={state}
             onSaveHomeBlocks={onSaveHomeBlocks}
             onSaveHomeFeatured={onSaveHomeFeatured}
+            onSaveSeasonLaunchSettings={onSaveSeasonLaunchSettings}
             onPreviewHome={onPreviewHome}
           />
         )}
+        </Suspense>
       </div>
     </div>
   );

@@ -55,6 +55,7 @@ import type {
   Player,
   TournamentState,
 } from '../types/tournament';
+import { HomeLaunch2027Section } from './HomeLaunch2027Section';
 import { HomeMatchCalendar } from './HomeMatchCalendar';
 import { HomeTotySpotlight } from './HomeTotySpotlight';
 import { isTotyRevealPublic } from '../domain/totyRevealEngine';
@@ -64,12 +65,15 @@ import { MatchFilterBar } from './MatchFilterBar';
 import { EDITORIAL_EASE, RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { TeamCrest } from './TeamCrest';
+import hero2027FallbackUrl from '../assets/images/ufro_intercarreras_2027_hero_1796995078321.jpg';
 
 interface HomeViewProps {
   state: TournamentState;
   currentUser: AppUserProfile | null;
   selectedDiscipline: DisciplineId;
   editorialPhotos: Editorial2025Photos | null;
+  availableArchiveSeason?: string | null;
+  onSelectArchiveSeason?: (season: string) => void;
   onSelectDiscipline: (id: DisciplineId) => void;
   onNavigate: (section: NavSection) => void;
   onInspectPlayer: (player: Player) => void;
@@ -94,6 +98,8 @@ export function HomeView({
   currentUser,
   selectedDiscipline,
   editorialPhotos,
+  availableArchiveSeason,
+  onSelectArchiveSeason,
   onSelectDiscipline,
   onNavigate,
   onInspectPlayer,
@@ -119,6 +125,7 @@ export function HomeView({
   const [newsArchiveQuery, setNewsArchiveQuery] = useState('');
 
   const [panoramaGroup, setPanoramaGroup] = useState<string>('Grupo A');
+  const [heroBgFailedSrc, setHeroBgFailedSrc] = useState<string | null>(null);
 
   const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
 
@@ -349,8 +356,29 @@ export function HomeView({
     const resolvedSubtitle = resolveHomeBlockText(block.subtitle, state.temporada);
 
     switch (block.id) {
+      case 'launch2027':
+        return (
+          <HomeLaunch2027Section
+            key="launch2027"
+            sectionIndex={sectionIndex}
+            block={block}
+            state={state}
+            availableArchiveSeason={availableArchiveSeason}
+            onSelectArchiveSeason={onSelectArchiveSeason}
+            onNavigateCta={navigateBlockCta}
+            onNavigate={onNavigate}
+          />
+        );
+
       case 'hero': {
-        const heroBgUrl = block.heroBackgroundUrl?.trim() || editorialPhotos?.heroUrl;
+        const primaryHeroSrc =
+          block.heroBackgroundUrl?.trim() || editorialPhotos?.heroUrl || hero2027FallbackUrl;
+        const heroBgUrl =
+          heroBgFailedSrc === primaryHeroSrc
+            ? primaryHeroSrc === hero2027FallbackUrl
+              ? null
+              : hero2027FallbackUrl
+            : primaryHeroSrc;
         return (
           <section key="hero" className="relative overflow-hidden border-b border-white/[0.06]">
             <div className="absolute inset-0 pointer-events-none">
@@ -361,9 +389,10 @@ export function HomeView({
                     block.heroBackgroundUrl?.trim()
                       ? 'Imagen destacada de portada del Campeonato Intercarreras UFRO'
                       : editorialPhotos?.heroCaption ||
-                        'Fotografía oficial del Campeonato Intercarreras UFRO'
+                        'Cancha oficial nocturna del Campeonato Intercarreras UFRO en Temuco'
                   }
-                  className="w-full h-full object-cover object-center opacity-45 scale-[1.02]"
+                  onError={() => setHeroBgFailedSrc(primaryHeroSrc)}
+                  className="w-full h-full object-cover object-center opacity-50 scale-[1.02]"
                   referrerPolicy="no-referrer"
                 />
               ) : (
@@ -644,7 +673,7 @@ export function HomeView({
                       onClick={() => onNavigate('galeria')}
                       className="px-4 py-2 rounded-full border border-white/[0.14] hover:border-white/30 text-zinc-200 text-xs cursor-pointer"
                     >
-                      Galería 2025
+                      Galería oficial
                     </button>
                     {currentUser?.role === 'admin' && onOpenFeaturedManager && (
                       <button

@@ -28,12 +28,15 @@ describe('navigationRoutes', () => {
         ['votaciones', '/votaciones'],
         ['minijuegos', '/minijuegos'],
         ['galeria', '/galeria'],
+        ['bases', '/bases'],
         ['inscripciones', '/inscripciones'],
       ]
     );
     assert.equal(getSectionPath('inicio'), '/');
     assert.equal(getSectionPath('toty'), '/toty');
     assert.equal(resolveSectionFromPath('/toty'), 'toty');
+    assert.equal(getSectionPath('bases'), '/bases');
+    assert.equal(resolveSectionFromPath('/bases'), 'bases');
   });
 
   it('round-trips every NavSection between getSectionPath and resolveSectionFromPath', () => {
@@ -51,6 +54,8 @@ describe('navigationRoutes', () => {
     assert.equal(resolveSectionFromPath('/TABLA-POSICIONES/'), 'posiciones');
     assert.equal(resolveSectionFromPath('/posiciones'), 'posiciones');
     assert.equal(resolveSectionFromPath('/GALERIA/'), 'galeria');
+    assert.equal(resolveSectionFromPath('/reglamento'), 'bases');
+    assert.equal(resolveSectionFromPath('/notbot'), 'bases');
     assert.equal(resolveSectionFromPath('/politica-de-privacidad'), 'privacidad');
     assert.equal(resolveSectionFromPath('/ruta-inexistente'), 'inicio');
   });

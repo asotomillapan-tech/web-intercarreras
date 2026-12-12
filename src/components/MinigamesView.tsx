@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
@@ -21,9 +21,15 @@ import type {
   LeyendasLeaderboardEntry,
   TournamentState,
 } from '../types/tournament';
-import { LeyendasGame } from './LeyendasGame';
-import { DtCareerGame } from './dtCareer/DtCareerGame';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
+import { SectionLoadingFallback } from './SectionLoadingFallback';
+
+const LeyendasGame = lazy(() =>
+  import('./LeyendasGame').then((m) => ({ default: m.LeyendasGame }))
+);
+const DtCareerGame = lazy(() =>
+  import('./dtCareer/DtCareerGame').then((m) => ({ default: m.DtCareerGame }))
+);
 
 interface MinigamesViewProps {
   state: TournamentState;
@@ -53,24 +59,28 @@ export function MinigamesView({
 
   if (activeGame === 'leyendas') {
     return (
-      <LeyendasGame
-        state={state}
-        currentUser={currentUser}
-        onOpenAuth={onOpenAuth}
-        onSaveLeyendasEntry={onSaveLeyendasEntry}
-        onBackToHub={() => setActiveGame('hub')}
-      />
+      <Suspense fallback={<SectionLoadingFallback />}>
+        <LeyendasGame
+          state={state}
+          currentUser={currentUser}
+          onOpenAuth={onOpenAuth}
+          onSaveLeyendasEntry={onSaveLeyendasEntry}
+          onBackToHub={() => setActiveGame('hub')}
+        />
+      </Suspense>
     );
   }
 
   if (activeGame === 'dt-career') {
     return (
-      <DtCareerGame
-        state={state}
-        currentUser={currentUser}
-        onOpenAuth={onOpenAuth}
-        onBackToHub={() => setActiveGame('hub')}
-      />
+      <Suspense fallback={<SectionLoadingFallback />}>
+        <DtCareerGame
+          state={state}
+          currentUser={currentUser}
+          onOpenAuth={onOpenAuth}
+          onBackToHub={() => setActiveGame('hub')}
+        />
+      </Suspense>
     );
   }
 

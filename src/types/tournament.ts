@@ -73,6 +73,7 @@ export interface Team {
   logrosAnteriores?: string;
   capitanCorreo?: string;
   createdByUid?: string;
+  temporada?: string;
 }
 
 export interface PlayerStats {
@@ -108,6 +109,7 @@ export interface Player {
   fechaNacimiento: string;
   fotografia: string;
   esSeleccionadoUfro: boolean;
+  temporada?: string;
   stats: PlayerStats;
 }
 
@@ -220,6 +222,7 @@ export interface Match {
   /** UID of the assigned referee user for scoped visibility in Mesa Arbitral. */
   assignedRefereeUid?: string;
   assignedRefereeName?: string;
+  temporada?: string;
   scoresheetValidation?: ScoresheetValidationRecord;
 }
 
@@ -263,6 +266,7 @@ export interface TransferRecord {
   approvedAt?: string;
   rejectedByUid?: string;
   rejectedAt?: string;
+  temporada?: string;
   updatedAt?: string;
 }
 
@@ -368,6 +372,7 @@ export interface MvpVoteRecord {
   teamId: string;
   voterUid: string;
   voterName: string;
+  temporada?: string;
   createdAt: string;
 }
 
@@ -443,6 +448,7 @@ export interface NewsArticle {
   authorUid: string;
   authorName: string;
   authorRole: 'admin' | 'moderador' | 'prensa';
+  temporada?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -581,6 +587,7 @@ export interface HomeFeaturedConfig {
 
 export type HomeBlockId =
   | 'hero'
+  | 'launch2027'
   | 'toty'
   | 'news'
   | 'calendar'
@@ -595,11 +602,45 @@ export type HomeBlockCtaSection =
   | 'jugadores'
   | 'votaciones'
   | 'toty'
+  | 'bases'
   | 'galeria'
   | 'inscripciones'
   | 'transferencias-publicas'
   | 'minijuegos'
   | 'noticias';
+
+export type RegulationScope = 'general' | 'futbol7' | 'basquetbol' | 'voleibol' | DisciplineId;
+
+export interface RegulationDocument {
+  id: string;
+  temporada: string;
+  title: string;
+  scope: RegulationScope;
+  version: string;
+  summary: string;
+  content: string;
+  published: boolean;
+  pdfUrl?: string;
+  authorUid?: string;
+  authorName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotBotCitation {
+  documentTitle: string;
+  sectionHeading: string;
+  quote: string;
+}
+
+export interface NotBotResponse {
+  verdict: string;
+  answer: string;
+  citedSections: NotBotCitation[];
+  confidence: 'alta' | 'media' | 'insuficiente';
+  needsOfficialConfirmation: boolean;
+  documentsConsulted: number;
+}
 
 export interface HomeBlockConfig {
   id: HomeBlockId;
@@ -654,6 +695,8 @@ export interface TotyRevealConfig {
 
 export interface TournamentState {
   temporada: string;
+  /** Optional ISO-8601 kickoff timestamp for the upcoming season countdown (e.g. Intercarreras 2027). */
+  seasonLaunchDateISO?: string;
   homeFeatured?: HomeFeaturedConfig;
   /** Admin-editable block order, visibility, headings, and CTAs for the public home page. */
   homeBlocks?: HomeBlocksConfig;

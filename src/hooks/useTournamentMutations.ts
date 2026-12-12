@@ -2,6 +2,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { DISCIPLINE_MAP } from '../data/ufroSeed';
 import { applyStatDeltaClamped, type PlayerStatDelta } from '../domain/liveMatchEngine';
 import { canManageNews, isAdminOrModerator } from '../domain/rbacEngine';
+import { resolveRecordSeason } from '../domain/seasonArchiveEngine';
 import type { DeletedEntityIds } from '../domain/sheetsMergeEngine';
 import { generateEquitableGroups, generateRoundRobinMatches } from '../domain/tournamentEngine';
 import {
@@ -95,6 +96,7 @@ export function useTournamentMutations({
       teamId: player.teamId,
       voterUid: currentUser.uid,
       voterName: currentUser.displayName,
+      temporada: stateRef.current.temporada,
       createdAt: new Date().toISOString(),
     };
 
@@ -248,9 +250,13 @@ export function useTournamentMutations({
 
   const handleAddPlayerToTeam = (newPlayer: Player) => {
     if (!currentUser) return;
-    setState((prev) => ({ ...prev, players: [newPlayer, ...prev.players] }));
-    queueMasterSyncForDiscipline(newPlayer.disciplineId);
-    void saveFirestorePlayer(newPlayer, true, currentUser.role).catch((err) =>
+    const taggedPlayer: Player = {
+      ...newPlayer,
+      temporada: newPlayer.temporada || stateRef.current.temporada,
+    };
+    setState((prev) => ({ ...prev, players: [taggedPlayer, ...prev.players] }));
+    queueMasterSyncForDiscipline(taggedPlayer.disciplineId);
+    void saveFirestorePlayer(taggedPlayer, true, currentUser.role).catch((err) =>
       reportCloudError('Error registrando estudiante en la base de datos', err)
     );
   };
@@ -275,7 +281,11 @@ export function useTournamentMutations({
     if (!currentUser || !isAdminOrModerator(currentUser)) {
       throw new Error('No tienes permisos de administración para crear equipos.');
     }
-    const enriched: Team = { ...team, createdByUid: currentUser.uid };
+    const enriched: Team = {
+      ...team,
+      createdByUid: currentUser.uid,
+      temporada: team.temporada || stateRef.current.temporada,
+    };
     try {
       const saved = await saveFirestoreTeam(enriched, currentUser.uid, true, currentUser.role);
       const canonicalTeam: Team = {
@@ -406,10 +416,14 @@ export function useTournamentMutations({
 
   const handleAddNews = async (article: NewsArticle) => {
     if (!canManageNews(currentUser)) return;
-    await saveFirestoreNewsArticle(article, true);
+    const taggedArticle: NewsArticle = {
+      ...article,
+      temporada: article.temporada || stateRef.current.temporada,
+    };
+    await saveFirestoreNewsArticle(taggedArticle, true);
     setState((prev) => ({
       ...prev,
-      news: [article, ...prev.news],
+      news: [taggedArticle, ...prev.news],
     }));
   };
 
@@ -499,29 +513,41 @@ export function useTournamentMutations({
 
   const handleAdminAddMatch = (newMatch: Match) => {
     if (!currentUser || !isAdminOrModerator(currentUser)) return;
+    const taggedMatch: Match = {
+      ...newMatch,
+      temporada: newMatch.temporada || stateRef.current.temporada,
+    };
     setState((prev) => ({
       ...prev,
-      matches: [newMatch, ...prev.matches],
+      matches: [taggedMatch, ...prev.matches],
     }));
-    queueMasterSyncForDiscipline(newMatch.disciplineId);
-    void saveFirestoreMatch(newMatch, true, currentUser.role).catch((err) =>
+    queueMasterSyncForDiscipline(taggedMatch.disciplineId);
+    void saveFirestoreMatch(taggedMatch, true, currentUser.role).catch((err) =>
       reportCloudError('Error programando nuevo encuentro en la base de datos', err)
     );
   };
 
   const handleRegisterTeam = (team: Team, roster: Player[]) => {
     if (!currentUser) return;
+    const activeSeason = stateRef.current.temporada;
+    const taggedTeam: Team = { ...team, temporada: team.temporada || activeSeason };
+    const taggedRoster: Player[] = roster.map((p) => ({
+      ...p,
+      temporada: p.temporada || activeSeason,
+    }));
     setState((prev) => ({
       ...prev,
-      teams: [...prev.teams, team],
-      players: [...roster, ...prev.players],
+      teams: [...prev.teams, taggedTeam],
+      players: [...taggedRoster, ...prev.players],
     }));
-    queueMasterSyncForDiscipline(team.disciplineId);
+    queueMasterSyncForDiscipline(taggedTeam.disciplineId);
 
     void (async () => {
       try {
-        await saveFirestoreTeam(team, currentUser.uid, true);
-        await Promise.all(roster.map((p) => saveFirestorePlayer(p, true, currentUser.role)));
+        await saveFirestoreTeam(taggedTeam, currentUser.uid, true);
+        await Promise.all(
+          taggedRoster.map((p) => saveFirestorePlayer(p, true, currentUser.role))
+        );
       } catch (err) {
         reportCloudError('Error guardando inscripción del equipo en la base de datos', err);
       }
@@ -530,7 +556,11 @@ export function useTournamentMutations({
 
   const handleCreateTransferRequest = (transfer: TransferRecord) => {
     if (!currentUser || currentUser.role !== 'delegado') return;
-    const enrichedTransfer: TransferRecord = { ...transfer, createdByUid: currentUser.uid };
+    const enrichedTransfer: TransferRecord = {
+      ...transfer,
+      createdByUid: currentUser.uid,
+      temporada: transfer.temporada || stateRef.current.temporada,
+    };
     setState((prev) => ({
       ...prev,
       transfers: [enrichedTransfer, ...prev.transfers],
@@ -589,15 +619,20 @@ export function useTournamentMutations({
     let rebuiltMatchesForCloud: Match[] = [];
 
     if (rebuildGroups) {
-      const otherTeams = state.teams.filter((t) => t.disciplineId !== disciplineId);
-      const discTeams = state.teams.filter((t) => t.disciplineId === disciplineId);
+      const activeSeason = stateRef.current.temporada;
+      const otherTeams = state.teams.filter(
+        (t) => t.disciplineId !== disciplineId || resolveRecordSeason(t) !== activeSeason
+      );
+      const discTeams = state.teams.filter(
+        (t) => t.disciplineId === disciplineId && resolveRecordSeason(t) === activeSeason
+      );
       regroupedForCloud = generateEquitableGroups(discTeams, config.numGrupos);
       nextTeams = [...otherTeams, ...regroupedForCloud];
 
-      oldMatchIdsToDelete = state.matches
-        .filter((m) => m.disciplineId === disciplineId)
-        .map((m) => m.id);
-      const otherMatches = state.matches.filter((m) => m.disciplineId !== disciplineId);
+      const isActiveSeasonMatch = (m: Match) =>
+        m.disciplineId === disciplineId && resolveRecordSeason(m) === activeSeason;
+      oldMatchIdsToDelete = state.matches.filter(isActiveSeasonMatch).map((m) => m.id);
+      const otherMatches = state.matches.filter((m) => !isActiveSeasonMatch(m));
       const meta = DISCIPLINE_MAP[disciplineId];
       const refId =
         meta.sportType === 'futbol7'
@@ -606,15 +641,17 @@ export function useTournamentMutations({
           ? 'ref-vl-1'
           : 'ref-bk-1';
       const groups = Array.from(new Set(regroupedForCloud.map((t) => t.groupName))).sort();
-      rebuiltMatchesForCloud = groups.flatMap((g) =>
-        generateRoundRobinMatches(
-          disciplineId,
-          g,
-          regroupedForCloud.filter((t) => t.groupName === g),
-          meta.sedePrincipal,
-          refId
+      rebuiltMatchesForCloud = groups
+        .flatMap((g) =>
+          generateRoundRobinMatches(
+            disciplineId,
+            g,
+            regroupedForCloud.filter((t) => t.groupName === g),
+            meta.sedePrincipal,
+            refId
+          )
         )
-      );
+        .map((m) => ({ ...m, temporada: activeSeason }));
       nextMatches = [...otherMatches, ...rebuiltMatchesForCloud];
     }
 
@@ -700,6 +737,30 @@ export function useTournamentMutations({
     });
   };
 
+  const handleSaveSeasonLaunchSettings = async (payload: {
+    temporada: string;
+    seasonLaunchDateISO: string | null;
+  }) => {
+    const res = await saveFirestoreSettings({
+      temporada: payload.temporada,
+      seasonLaunchDateISO: payload.seasonLaunchDateISO,
+    });
+    const savedSeason = res.temporada ?? payload.temporada;
+    const savedLaunchIso =
+      res.seasonLaunchDateISO !== undefined
+        ? res.seasonLaunchDateISO || undefined
+        : payload.seasonLaunchDateISO || undefined;
+    setState((prev) => {
+      const next = {
+        ...prev,
+        temporada: savedSeason,
+        seasonLaunchDateISO: savedLaunchIso,
+      };
+      saveCachedPublicTournamentState(next);
+      return next;
+    });
+  };
+
   return {
     handleVoteMvp,
     handleSaveAwardNominees,
@@ -729,5 +790,6 @@ export function useTournamentMutations({
     handleSaveHomeFeatured,
     handleSaveHomeBlocks,
     handleSaveVotingSections,
+    handleSaveSeasonLaunchSettings,
   };
 }

@@ -6,9 +6,12 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface FooterProps {
   onNavigate: (section: NavSection) => void;
   hasOpenRegistrations?: boolean;
+  temporada?: string;
 }
 
-export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps) {
+export function Footer({ onNavigate, hasOpenRegistrations = true, temporada }: FooterProps) {
+  const parsedSeason = Number(temporada);
+  const copyrightYear = Number.isFinite(parsedSeason) && parsedSeason >= 2027 ? parsedSeason : 2027;
   const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>, section: NavSection) => {
     if (!isPrimarySpaNavigationClick(event)) return;
     event.preventDefault();
@@ -133,6 +136,15 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
                   Galería
                 </a>
               </li>
+              <li>
+                <a
+                  href={getSectionPath('bases')}
+                  onClick={(e) => handleLinkClick(e, 'bases')}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Bases y NotBot
+                </a>
+              </li>
             </ul>
           </div>
 
@@ -194,7 +206,9 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
         </div>
 
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-600">
-          <span>© 2026 Campeonato Intercarreras · UFRO, Temuco</span>
+          <span className="tabular-nums">
+            © {copyrightYear} Campeonato Intercarreras · UFRO, Temuco
+          </span>
           <div className="flex flex-wrap items-center gap-5">
             <a
               href={getSectionPath('privacidad')}
@@ -203,7 +217,7 @@ export function Footer({ onNavigate, hasOpenRegistrations = true }: FooterProps)
             >
               Política de Privacidad
             </a>
-            <span>División de Deportes UFRO</span>
+            <span>División de Deportes UFRO · Rumbo a 2027</span>
           </div>
         </div>
       </div>

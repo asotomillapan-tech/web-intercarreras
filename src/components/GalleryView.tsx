@@ -58,7 +58,7 @@ export function GalleryView({
   onOpenAuth,
 }: GalleryViewProps) {
   const [activeTab, setActiveTab] = useState<'drive' | 'webdb' | 'studio'>('drive');
-  const [archiveSeason, setArchiveSeason] = useState<'2025' | '2026'>('2025');
+  const [archiveSeason, setArchiveSeason] = useState<'2025' | 'active'>('2025');
 
   // Google Drive Archive Explorer State
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbNode[]>([
@@ -148,6 +148,10 @@ export function GalleryView({
   }, [state.driveUploadRootFolderId, state.driveUploadRootFolderName]);
 
   useEffect(() => {
+    setSeason(state.temporada);
+  }, [state.temporada]);
+
+  useEffect(() => {
     return () => {
       if (previewObjectUrl) {
         URL.revokeObjectURL(previewObjectUrl);
@@ -155,7 +159,7 @@ export function GalleryView({
     };
   }, [previewObjectUrl]);
 
-  const switchArchiveSeason = (nextSeason: '2025' | '2026') => {
+  const switchArchiveSeason = (nextSeason: '2025' | 'active') => {
     setArchiveSeason(nextSeason);
     if (nextSeason === '2025') {
       setBreadcrumbs([{ id: UFRO_DRIVE_2025_FOLDER_ID, name: 'Archivo 2025' }]);
@@ -439,7 +443,7 @@ export function GalleryView({
   const driveFiles = driveItems.filter((i) => !i.isFolder);
 
   const activeDriveExternalUrl =
-    archiveSeason === '2026' && state.driveUploadRootFolderId
+    archiveSeason === 'active' && state.driveUploadRootFolderId
       ? `https://drive.google.com/drive/folders/${state.driveUploadRootFolderId}`
       : UFRO_DRIVE_2025_URL;
 
@@ -522,9 +526,9 @@ export function GalleryView({
                 {state.driveUploadRootFolderId && (
                   <button
                     type="button"
-                    onClick={() => switchArchiveSeason('2026')}
+                    onClick={() => switchArchiveSeason('active')}
                     className={`px-4 py-2 rounded-full text-xs font-medium cursor-pointer transition-colors border ${
-                      archiveSeason === '2026'
+                      archiveSeason === 'active'
                         ? 'bg-[#707ef9] text-white border-[#707ef9]'
                         : 'bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white'
                     }`}
@@ -911,7 +915,7 @@ export function GalleryView({
                     <p className="text-xs text-amber-200 rounded-2xl bg-amber-500/10 border border-amber-500/25 p-3.5">
                       {isAdmin
                         ? 'Crea una carpeta oficial en tu Drive o pega el enlace de una carpeta compartida.'
-                        : 'Un Administrador debe vincular la Carpeta Raíz 2026 para habilitar subidas.'}
+                        : `Un Administrador debe vincular la Carpeta Raíz ${state.temporada} para habilitar subidas.`}
                     </p>
                   )}
 
@@ -1095,7 +1099,7 @@ export function GalleryView({
                         type="text"
                         value={season}
                         onChange={(e) => setSeason(e.target.value)}
-                        placeholder="2026"
+                        placeholder={state.temporada || '2027'}
                         className="w-full rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 py-2.5 text-sm tabular-nums text-zinc-100 focus:outline-none focus:border-[#707ef9]"
                       />
                     </div>

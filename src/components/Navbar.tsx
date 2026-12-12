@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Bell, Calendar, LogIn, Menu, Search, Shield, Sparkles, User, Users, X } from 'lucide-react';
+import { Archive, Bell, BookOpen, Calendar, LogIn, Menu, Search, Shield, Sparkles, User, Users, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { DISCIPLINE_MAP, LOGO_LIGHT_SVG } from '../data/ufroSeed';
 import {
@@ -28,6 +28,10 @@ interface NavbarProps {
   activeSection: NavSection;
   currentUser: AppUserProfile | null;
   state: TournamentState;
+  viewingSeason?: string;
+  activeSeason?: string;
+  availableSeasons?: string[];
+  onSelectSeason?: (season: string) => void;
   onNavigate: (section: NavSection) => void;
   onOpenAuth: () => void;
   onOpenMatchModal: (match: Match) => void;
@@ -39,6 +43,10 @@ export function Navbar({
   activeSection,
   currentUser,
   state,
+  viewingSeason,
+  activeSeason,
+  availableSeasons,
+  onSelectSeason,
   onNavigate,
   onOpenAuth,
   onOpenMatchModal,
@@ -234,8 +242,38 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Right Controls: Global Search + Install PWA + Notifications + Account / Login + Panel */}
+        {/* Right Controls: Season Switcher + Global Search + Install PWA + Notifications + Account / Login + Panel */}
         <div className="flex items-center gap-2 shrink-0">
+          {availableSeasons && availableSeasons.length > 1 && onSelectSeason && viewingSeason && (
+            <div className="hidden md:flex items-center relative">
+              <Archive
+                className={`w-3.5 h-3.5 absolute left-3 pointer-events-none ${
+                  activeSeason && viewingSeason !== activeSeason
+                    ? 'text-[#a5b0ff]'
+                    : 'text-zinc-400'
+                }`}
+              />
+              <select
+                aria-label="Seleccionar temporada o archivo histórico"
+                value={viewingSeason}
+                onChange={(e) => onSelectSeason(e.target.value)}
+                className={`h-9 pl-8 pr-3 rounded-full border text-xs font-medium tabular-nums cursor-pointer focus:outline-none focus:border-[#707ef9] transition-colors ${
+                  activeSeason && viewingSeason !== activeSeason
+                    ? 'bg-[#707ef9]/15 border-[#707ef9]/45 text-[#d8ddff]'
+                    : 'bg-white/[0.03] border-white/[0.1] hover:border-white/25 text-zinc-200'
+                }`}
+              >
+                {availableSeasons.map((season) => (
+                  <option key={season} value={season} className="bg-[#0e0e14] text-zinc-100">
+                    {activeSeason && season !== activeSeason
+                      ? `Archivo ${season}`
+                      : `Temporada ${season}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
@@ -396,6 +434,40 @@ export function Navbar({
             className="lg:hidden overflow-hidden bg-[#08080c] border-t border-white/[0.08]"
           >
             <div className="pwa-mobile-drawer px-4 py-4 space-y-1">
+              {availableSeasons && availableSeasons.length > 1 && onSelectSeason && viewingSeason && (
+                <div className="pb-3 mb-2 border-b border-white/[0.08] space-y-2">
+                  <p className="px-1 text-[11px] font-mono uppercase tracking-[0.16em] text-zinc-500 flex items-center gap-1.5">
+                    <Archive className="w-3 h-3 text-[#a5b0ff]" />
+                    <span>Temporada y archivo histórico</span>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {availableSeasons.map((season) => {
+                      const isSelected = viewingSeason === season;
+                      const isArchive = Boolean(activeSeason && season !== activeSeason);
+                      return (
+                        <button
+                          key={season}
+                          type="button"
+                          onClick={() => {
+                            onSelectSeason(season);
+                            setMobileOpen(false);
+                          }}
+                          className={`px-3.5 py-2 rounded-xl border text-xs font-medium tabular-nums cursor-pointer transition-colors ${
+                            isSelected
+                              ? isArchive
+                                ? 'bg-[#707ef9]/20 border-[#707ef9]/50 text-[#e0e4ff]'
+                                : 'bg-white text-[#050507] border-white'
+                              : 'bg-white/[0.03] border-white/[0.1] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {isArchive ? `Archivo ${season}` : `Temporada ${season}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {visibleNavItems.map((item) => {
                 const isActive = activeSection === item.id;
                 const showPendingCount =
@@ -547,6 +619,14 @@ export function Navbar({
                         className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 cursor-pointer"
                       >
                         Tablas y Playoffs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelect('bases')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 cursor-pointer"
+                      >
+                        <BookOpen className="w-3 h-3 text-[#a5b0ff]" />
+                        <span>Bases y NotBot</span>
                       </button>
                       {totyIsPublic && (
                         <button

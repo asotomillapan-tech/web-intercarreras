@@ -28,6 +28,7 @@ interface CachedPhotosEnvelope {
 export function sanitizePublicStateForCache(state: Partial<TournamentState>): Partial<TournamentState> {
   return {
     temporada: state.temporada,
+    seasonLaunchDateISO: state.seasonLaunchDateISO,
     homeFeatured: state.homeFeatured,
     homeBlocks: state.homeBlocks,
     driveUploadRootFolderId: state.driveUploadRootFolderId,

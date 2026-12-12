@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,18 +12,23 @@ import {
   Image as ImageIcon,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
   DEFAULT_HOME_BLOCKS_CONFIG,
   HOME_BLOCK_CTA_OPTIONS,
   HOME_BLOCK_META,
+  buildIntercarreras2027PresetBlocks,
   formatBlockIndex,
   getDefaultHomeBlock,
   moveHomeBlock,
   normalizeHomeBlocksConfig,
+  normalizeSeasonYearInput,
   resolveHomeBlockText,
+  resolveSeasonLaunchIso,
 } from '../domain/homeBlocksEngine';
+import { isoToLocalDateAndTime, localDateAndTimeToIso } from '../domain/totyCountdown';
 import type {
   HomeBlockConfig,
   HomeBlockCtaSection,
@@ -37,6 +43,10 @@ interface AdminHomeBlocksEditorProps {
   state: TournamentState;
   onSaveHomeBlocks: (config: HomeBlocksConfig) => Promise<void>;
   onSaveHomeFeatured: (config: HomeFeaturedConfig) => Promise<void>;
+  onSaveSeasonLaunchSettings?: (payload: {
+    temporada: string;
+    seasonLaunchDateISO: string | null;
+  }) => Promise<void>;
   onPreviewHome?: () => void;
 }
 
@@ -44,6 +54,7 @@ export function AdminHomeBlocksEditor({
   state,
   onSaveHomeBlocks,
   onSaveHomeFeatured,
+  onSaveSeasonLaunchSettings,
   onPreviewHome,
 }: AdminHomeBlocksEditorProps) {
   const persistedConfig = useMemo(
@@ -56,9 +67,30 @@ export function AdminHomeBlocksEditor({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const initialLaunchLocal = useMemo(
+    () => isoToLocalDateAndTime(resolveSeasonLaunchIso(state.seasonLaunchDateISO)),
+    [state.seasonLaunchDateISO]
+  );
+  const [seasonYearDraft, setSeasonYearDraft] = useState<string>(state.temporada || '2026');
+  const [launchDateDraft, setLaunchDateDraft] = useState<string>(initialLaunchLocal.date);
+  const [launchTimeDraft, setLaunchTimeDraft] = useState<string>(initialLaunchLocal.time || '09:00');
+  const [savingSeason, setSavingSeason] = useState(false);
+  const [seasonFeedback, setSeasonFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
   useEffect(() => {
     setBlocks(persistedConfig.blocks);
   }, [persistedConfig]);
+
+  useEffect(() => {
+    setSeasonYearDraft(state.temporada || '2026');
+  }, [state.temporada]);
+
+  useEffect(() => {
+    setLaunchDateDraft(initialLaunchLocal.date);
+    setLaunchTimeDraft(initialLaunchLocal.time || '09:00');
+  }, [initialLaunchLocal.date, initialLaunchLocal.time]);
 
   const isDirty = useMemo(() => {
     return JSON.stringify(blocks) !== JSON.stringify(persistedConfig.blocks);
@@ -153,6 +185,63 @@ export function AdminHomeBlocksEditor({
     }
   };
 
+  const handleApply2027Preset = () => {
+    setFeedback({
+      type: 'ok',
+      text: 'Textos de lanzamiento Intercarreras 2027 cargados en el borrador. Revisa y presiona "Guardar portada" para publicarlos.',
+    });
+    setBlocks((prev) => buildIntercarreras2027PresetBlocks(prev));
+    setSelectedId('launch2027');
+  };
+
+  const handleSaveSeasonSettings = async () => {
+    if (!onSaveSeasonLaunchSettings) return;
+    setSeasonFeedback(null);
+    const normalizedSeason = normalizeSeasonYearInput(seasonYearDraft);
+    if (!normalizedSeason) {
+      setSeasonFeedback({
+        type: 'err',
+        text: 'Ingresa un año de temporada válido de 4 dígitos (por ejemplo 2026 o 2027).',
+      });
+      return;
+    }
+
+    let nextLaunchIso: string | null = null;
+    if (launchDateDraft.trim()) {
+      const converted = localDateAndTimeToIso(launchDateDraft, launchTimeDraft || '09:00');
+      if (!converted) {
+        setSeasonFeedback({
+          type: 'err',
+          text: 'Fecha u hora de puntapié inicial inválida.',
+        });
+        return;
+      }
+      nextLaunchIso = converted;
+    }
+
+    setSavingSeason(true);
+    try {
+      await onSaveSeasonLaunchSettings({
+        temporada: normalizedSeason,
+        seasonLaunchDateISO: nextLaunchIso,
+      });
+      setSeasonFeedback({
+        type: 'ok',
+        text: `Temporada activa cambiada a ${normalizedSeason}. Los datos de temporadas anteriores quedan disponibles en el Archivo Histórico.`,
+      });
+    } catch (err: unknown) {
+      setSeasonFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo guardar la temporada y fecha de lanzamiento.',
+      });
+    } finally {
+      setSavingSeason(false);
+    }
+  };
+
   const inputCls =
     'w-full rounded-xl bg-[#050507] border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#707ef9]';
 
@@ -235,6 +324,137 @@ export function AdminHomeBlocksEditor({
           <span>{feedback.text}</span>
         </div>
       )}
+
+      {/* Season & Intercarreras 2027 Launch Control Card */}
+      <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+          <div className="space-y-1">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[#a5b0ff]">
+              Lanzamiento Intercarreras 2027
+            </p>
+            <h3 className="text-lg font-medium text-white">
+              Temporada activa y cuenta regresiva
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Al cambiar la temporada activa a 2027, el sitio muestra únicamente los registros de
+              2027 y los datos de 2026 pasan automáticamente al Archivo Histórico 2026 consultable
+              desde el encabezado.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleApply2027Preset}
+            disabled={saving}
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-[40px] rounded-full border border-[#707ef9]/40 bg-[#707ef9]/12 hover:bg-[#707ef9]/22 text-xs font-medium text-[#d8ddff] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start lg:self-auto"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>Aplicar textos de lanzamiento 2027</span>
+          </button>
+        </div>
+
+        {seasonFeedback && (
+          <div
+            role="status"
+            className={`px-4 py-3 rounded-xl border text-xs flex items-center gap-2.5 ${
+              seasonFeedback.type === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-red-500/10 border-red-500/30 text-red-200'
+            }`}
+          >
+            {seasonFeedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{seasonFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-4 space-y-2">
+            <label htmlFor="admin-season-year" className="block text-xs text-zinc-400">
+              Temporada activa
+            </label>
+            <div className="flex items-center gap-2">
+              {(['2026', '2027'] as const).map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => {
+                    setSeasonFeedback(null);
+                    setSeasonYearDraft(yr);
+                  }}
+                  className={`px-3.5 min-h-[42px] rounded-xl border text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                    seasonYearDraft === yr
+                      ? 'bg-white text-[#050507] border-white'
+                      : 'bg-[#050507] text-zinc-300 border-white/[0.1] hover:border-white/25'
+                  }`}
+                >
+                  {yr}
+                </button>
+              ))}
+              <input
+                id="admin-season-year"
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={seasonYearDraft}
+                onChange={(e) => {
+                  setSeasonFeedback(null);
+                  setSeasonYearDraft(e.target.value.replace(/[^\d]/g, '').slice(0, 4));
+                }}
+                placeholder="2027"
+                className={`${inputCls} tabular-nums max-w-[100px]`}
+              />
+            </div>
+          </div>
+
+          <div className="md:col-span-3 space-y-2">
+            <label htmlFor="admin-launch-date" className="block text-xs text-zinc-400">
+              Fecha puntapié inicial
+            </label>
+            <input
+              id="admin-launch-date"
+              type="date"
+              value={launchDateDraft}
+              onChange={(e) => {
+                setSeasonFeedback(null);
+                setLaunchDateDraft(e.target.value);
+              }}
+              className={`${inputCls} tabular-nums`}
+            />
+          </div>
+
+          <div className="md:col-span-2 space-y-2">
+            <label htmlFor="admin-launch-time" className="block text-xs text-zinc-400">
+              Hora (Chile)
+            </label>
+            <input
+              id="admin-launch-time"
+              type="time"
+              value={launchTimeDraft}
+              onChange={(e) => {
+                setSeasonFeedback(null);
+                setLaunchTimeDraft(e.target.value);
+              }}
+              className={`${inputCls} tabular-nums`}
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <button
+              type="button"
+              onClick={handleSaveSeasonSettings}
+              disabled={savingSeason || !onSaveSeasonLaunchSettings}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 min-h-[42px] rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{savingSeason ? 'Guardando...' : 'Guardar temporada y fecha'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Two-column Block Manager + Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

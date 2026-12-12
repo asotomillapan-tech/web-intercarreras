@@ -5,9 +5,12 @@ import type { NavSection } from './Navbar';
 
 interface PrivacyPolicyViewProps {
   onNavigate: (section: NavSection) => void;
+  temporada?: string;
 }
 
-export function PrivacyPolicyView({ onNavigate }: PrivacyPolicyViewProps) {
+export function PrivacyPolicyView({ onNavigate, temporada }: PrivacyPolicyViewProps) {
+  const parsedSeason = Number(temporada);
+  const displayYear = Number.isFinite(parsedSeason) && parsedSeason >= 2027 ? parsedSeason : 2027;
   return (
     <div className="bg-[#050507] text-zinc-100 min-h-[80vh]">
       {/* Obsidian Editorial Header */}
@@ -31,7 +34,7 @@ export function PrivacyPolicyView({ onNavigate }: PrivacyPolicyViewProps) {
             el Campeonato Intercarreras de la Universidad de La Frontera.
           </p>
           <p className="text-xs text-zinc-500 tabular-nums">
-            Última actualización: 2026 · Vigente para todos los usuarios y roles
+            Última actualización: {displayYear} · Vigente para todos los usuarios y roles
           </p>
         </div>
       </div>

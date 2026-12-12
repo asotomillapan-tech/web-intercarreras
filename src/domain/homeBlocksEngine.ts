@@ -7,6 +7,7 @@ import type {
 
 export const HOME_BLOCK_IDS: readonly HomeBlockId[] = [
   'hero',
+  'launch2027',
   'toty',
   'news',
   'calendar',
@@ -16,12 +17,15 @@ export const HOME_BLOCK_IDS: readonly HomeBlockId[] = [
   'disciplines',
 ] as const;
 
+export const DEFAULT_SEASON_2027_LAUNCH_ISO = '2027-03-15T12:00:00.000Z';
+
 export const HOME_BLOCK_CTA_SECTIONS: readonly HomeBlockCtaSection[] = [
   'posiciones',
   'equipos',
   'jugadores',
   'votaciones',
   'toty',
+  'bases',
   'galeria',
   'inscripciones',
   'transferencias-publicas',
@@ -38,6 +42,7 @@ export const HOME_BLOCK_CTA_OPTIONS: ReadonlyArray<{
   { value: 'jugadores', label: 'Directorio de Jugadores' },
   { value: 'votaciones', label: 'Centro de Votaciones' },
   { value: 'toty', label: 'Revelación TOTY' },
+  { value: 'bases', label: 'Bases y NotBot' },
   { value: 'galeria', label: 'Galería Fotográfica' },
   { value: 'transferencias-publicas', label: 'Mercado de Transferencias' },
   { value: 'inscripciones', label: 'Inscripciones' },
@@ -74,6 +79,16 @@ export const HOME_BLOCK_META: Record<HomeBlockId, HomeBlockMeta> = {
     hasMetricsToggle: true,
     hasFeaturedCard: true,
     hasHeroBackground: true,
+  },
+  launch2027: {
+    id: 'launch2027',
+    adminLabel: 'Lanzamiento Intercarreras 2027',
+    adminDescription:
+      'Cuenta regresiva en vivo al puntapié inicial 2027 y accesos directos a inscripciones, bases oficiales y NotBot.',
+    hasTitleAccent: true,
+    hasPrimaryCta: true,
+    primaryCtaHasDestination: true,
+    hasSecondaryCta: true,
   },
   toty: {
     id: 'toty',
@@ -158,6 +173,19 @@ const DEFAULT_BLOCKS_BY_ID: Record<HomeBlockId, HomeBlockConfig> = {
     secondaryCtaLabel: 'Galería oficial',
     secondaryCtaSection: 'galeria',
     showMetricsStrip: true,
+  },
+  launch2027: {
+    id: 'launch2027',
+    visible: true,
+    kicker: 'Rumbo a Intercarreras 2027',
+    title: 'Temporada',
+    titleAccent: '2027',
+    subtitle:
+      'Cuenta regresiva oficial en Campus Andrés Bello: 8 disciplinas universitarias, bases renovadas con asistente NotBot y estadísticas verificadas fecha a fecha.',
+    primaryCtaLabel: 'Inscribir equipo',
+    primaryCtaSection: 'inscripciones',
+    secondaryCtaLabel: 'Bases y NotBot',
+    secondaryCtaSection: 'bases',
   },
   toty: {
     id: 'toty',
@@ -313,7 +341,7 @@ function sanitizeBlockEntry(raw: unknown, id: HomeBlockId): HomeBlockConfig {
 }
 
 /**
- * Always returns all 8 blocks in saved order, appending any missing default blocks
+ * Always returns all homepage blocks in saved order, appending any missing default blocks
  * and discarding duplicates or unknown block IDs.
  */
 export function normalizeHomeBlocksConfig(raw: unknown): HomeBlocksConfig {
@@ -463,3 +491,186 @@ export function moveHomeBlock(
   next.splice(target, 0, moved);
   return next;
 }
+
+export interface SeasonLaunchCountdownSnapshot {
+  targetIso: string;
+  targetMs: number;
+  isLive: boolean;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+}
+
+export function resolveSeasonLaunchIso(rawIso?: string | null): string {
+  if (typeof rawIso === 'string' && rawIso.trim()) {
+    const parsed = Date.parse(rawIso.trim());
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return DEFAULT_SEASON_2027_LAUNCH_ISO;
+}
+
+export function computeSeasonLaunchCountdown(
+  targetIso?: string | null,
+  nowMs: number = Date.now()
+): SeasonLaunchCountdownSnapshot {
+  const normalizedIso = resolveSeasonLaunchIso(targetIso);
+  const targetMs = Date.parse(normalizedIso);
+  const diffMs = Math.max(0, targetMs - nowMs);
+  if (diffMs === 0) {
+    return {
+      targetIso: normalizedIso,
+      targetMs,
+      isLive: true,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+    };
+  }
+  const totalSeconds = Math.floor(diffMs / 1000);
+  return {
+    targetIso: normalizedIso,
+    targetMs,
+    isLive: false,
+    days: Math.floor(totalSeconds / 86400),
+    hours: Math.floor((totalSeconds % 86400) / 3600),
+    minutes: Math.floor((totalSeconds % 3600) / 60),
+    seconds: totalSeconds % 60,
+  };
+}
+
+export type LaunchRoadmapStageStatus = 'completada' | 'en_curso' | 'proxima';
+
+export interface LaunchRoadmapStage {
+  index: string;
+  id: 'convocatoria' | 'inscripciones' | 'fase_regular' | 'playoffs';
+  title: string;
+  windowLabel: string;
+  detail: string;
+  status: LaunchRoadmapStageStatus;
+  statusLabel: string;
+}
+
+export function buildLaunch2027Roadmap(params: {
+  nowMs: number;
+  openRegCount: number;
+  totalDisciplines: number;
+  has2027Matches: boolean;
+  launchTargetMs: number;
+}): LaunchRoadmapStage[] {
+  const { nowMs, openRegCount, totalDisciplines, has2027Matches, launchTargetMs } = params;
+  const seasonStarted = has2027Matches || nowMs >= launchTargetMs;
+  const regOpen = openRegCount > 0;
+
+  const convocatoriaStatus: LaunchRoadmapStageStatus =
+    seasonStarted || regOpen ? 'completada' : 'en_curso';
+  const inscripcionesStatus: LaunchRoadmapStageStatus = seasonStarted
+    ? 'completada'
+    : regOpen
+    ? 'en_curso'
+    : 'proxima';
+  const faseRegularStatus: LaunchRoadmapStageStatus = seasonStarted ? 'en_curso' : 'proxima';
+  const playoffsStatus: LaunchRoadmapStageStatus = 'proxima';
+
+  const statusText = (s: LaunchRoadmapStageStatus): string =>
+    s === 'completada' ? 'Completada' : s === 'en_curso' ? 'En curso' : 'Próxima';
+
+  return [
+    {
+      index: '01.',
+      id: 'convocatoria',
+      title: 'Convocatoria y bases 2027',
+      windowLabel: 'Diciembre 2026 – Febrero 2027',
+      detail: 'Publicación de bases técnicas, cupos por rama y actualización de planteles universitarios.',
+      status: convocatoriaStatus,
+      statusLabel: statusText(convocatoriaStatus),
+    },
+    {
+      index: '02.',
+      id: 'inscripciones',
+      title: 'Inscripciones y sorteo de grupos',
+      windowLabel: 'Febrero – Marzo 2027',
+      detail: regOpen
+        ? `${openRegCount} de ${totalDisciplines} disciplinas con registro habilitado para capitanías y carreras.`
+        : `Validación de nóminas UFRO y sorteo de llaves para las ${totalDisciplines} categorías oficiales.`,
+      status: inscripcionesStatus,
+      statusLabel: statusText(inscripcionesStatus),
+    },
+    {
+      index: '03.',
+      id: 'fase_regular',
+      title: 'Fase regular y mercado de pases',
+      windowLabel: 'Marzo – Septiembre 2027',
+      detail: 'Fechas semanales en Campus Andrés Bello, estadísticas verificadas, MVP en vivo y ventana de transferencias.',
+      status: faseRegularStatus,
+      statusLabel: statusText(faseRegularStatus),
+    },
+    {
+      index: '04.',
+      id: 'playoffs',
+      title: 'Playoffs y Gala TOTY 2027',
+      windowLabel: 'Octubre – Diciembre 2027',
+      detail: 'Llaves directas eliminatorias, finales universitarias y elección del Equipo del Año UFRO.',
+      status: playoffsStatus,
+      statusLabel: statusText(playoffsStatus),
+    },
+  ];
+}
+
+export function buildIntercarreras2027PresetBlocks(
+  currentBlocks: readonly HomeBlockConfig[]
+): HomeBlockConfig[] {
+  const normalized = normalizeHomeBlocksConfig({ blocks: [...currentBlocks] }).blocks;
+  const heroDefault = getDefaultHomeBlock('hero');
+  const launchDefault = getDefaultHomeBlock('launch2027');
+
+  const updated = normalized.map((block) => {
+    if (block.id === 'hero') {
+      return {
+        ...block,
+        visible: true,
+        kicker: 'UFRO · Lanzamiento Temporada {temporada}',
+        title: 'Campeonato',
+        titleAccent: 'Intercarreras',
+        titleSuffix: '2027',
+        subtitle:
+          'Nueva temporada universitaria en Temuco: 8 disciplinas oficiales, planteles actualizados, votación MVP en vivo y seguimiento completo desde la fecha 1.',
+        primaryCtaLabel: 'Inscribir equipo',
+        primaryCtaSection: 'inscripciones' as HomeBlockCtaSection,
+        secondaryCtaLabel: 'Tablas y archivo',
+        secondaryCtaSection: 'posiciones' as HomeBlockCtaSection,
+        showMetricsStrip: heroDefault.showMetricsStrip,
+      };
+    }
+    if (block.id === 'launch2027') {
+      return {
+        ...launchDefault,
+        visible: true,
+      };
+    }
+    return { ...block };
+  });
+
+  // Ensure launch2027 sits immediately after hero for maximum visibility
+  const heroIdx = updated.findIndex((b) => b.id === 'hero');
+  const launchIdx = updated.findIndex((b) => b.id === 'launch2027');
+  if (heroIdx !== -1 && launchIdx !== -1 && launchIdx !== heroIdx + 1) {
+    const [launchBlock] = updated.splice(launchIdx, 1);
+    const nextHeroIdx = updated.findIndex((b) => b.id === 'hero');
+    updated.splice(nextHeroIdx + 1, 0, launchBlock);
+  }
+  return updated;
+}
+
+export function normalizeSeasonYearInput(raw: unknown): string | null {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  const trimmed = String(raw).trim();
+  if (!/^20\d{2}$/.test(trimmed)) return null;
+  const yearNum = Number(trimmed);
+  if (!Number.isInteger(yearNum) || yearNum < 2024 || yearNum > 2035) return null;
+  return String(yearNum);
+}
+

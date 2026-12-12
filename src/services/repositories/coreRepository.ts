@@ -52,6 +52,7 @@ export async function fetchCorePublicTournamentSnapshot(): Promise<CorePublicFet
 
 export async function saveFirestoreSettings(settings: {
   temporada: string;
+  seasonLaunchDateISO?: string | null;
   drive2025FolderId?: string;
   driveUploadRootFolderId?: string;
   driveUploadRootFolderName?: string;
@@ -65,9 +66,17 @@ export async function saveFirestoreSettings(settings: {
   totyVotingDeadline?: string | null;
   totyRevealAt?: string | null;
   totyRevealConfig?: TotyRevealConfig;
-}): Promise<{ ok: boolean; totyRevealConfig?: TotyRevealConfig; homeBlocks?: HomeBlocksConfig }> {
+}): Promise<{
+  ok: boolean;
+  temporada?: string;
+  seasonLaunchDateISO?: string | null;
+  totyRevealConfig?: TotyRevealConfig;
+  homeBlocks?: HomeBlocksConfig;
+}> {
   return tursoRequest<{
     ok: boolean;
+    temporada?: string;
+    seasonLaunchDateISO?: string | null;
     totyRevealConfig?: TotyRevealConfig;
     homeBlocks?: HomeBlocksConfig;
   }>('/settings', {

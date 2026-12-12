@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Archive, ArrowLeft, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import type { PanelSubTab } from './components/AdminRefereeView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -11,6 +11,11 @@ import { Navbar } from './components/Navbar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SectionLoadingFallback } from './components/SectionLoadingFallback';
 import { isAdminOrModerator } from './domain/rbacEngine';
+import {
+  filterTournamentStateForSeason,
+  getAvailableSeasons,
+  resolveRecordSeason,
+} from './domain/seasonArchiveEngine';
 import { shouldShowPublicReadNotice } from './domain/syncHealthEngine';
 import { isVotingSectionEnabled } from './domain/votingConfig';
 import { useSheetsAutoSync } from './hooks/useSheetsAutoSync';
@@ -64,6 +69,9 @@ const TotyRevealView = lazy(() =>
 const PrivacyPolicyView = lazy(() =>
   import('./components/PrivacyPolicyView').then((m) => ({ default: m.PrivacyPolicyView }))
 );
+const BasesView = lazy(() =>
+  import('./components/BasesView').then((m) => ({ default: m.BasesView }))
+);
 const NewsArticleModal = lazy(() =>
   import('./components/NewsArticleModal').then((m) => ({ default: m.NewsArticleModal }))
 );
@@ -83,12 +91,32 @@ function AppContent() {
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineId>('f7-h-1');
   const [panelInitialSubTab, setPanelInitialSubTab] = useState<PanelSubTab>('arbitro');
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
+  const [viewingSeason, setViewingSeason] = useState<string>(() => initialBoot.state.temporada || '2026');
 
   const stateRef = useRef(state);
   const currentUserRoleRef = useRef<UserRole | null>(null);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    setViewingSeason(state.temporada || '2026');
+  }, [state.temporada]);
+
+  const availableSeasons = useMemo(() => getAvailableSeasons(state), [state]);
+  const displayState = useMemo(
+    () => filterTournamentStateForSeason(state, viewingSeason),
+    [state, viewingSeason]
+  );
+  const activeSeasonState = useMemo(
+    () => filterTournamentStateForSeason(state, state.temporada),
+    [state]
+  );
+  const isViewingArchive = viewingSeason !== state.temporada;
+  const availableArchiveSeason = useMemo(() => {
+    if (viewingSeason !== state.temporada) return null;
+    return availableSeasons.find((season) => season !== state.temporada) ?? null;
+  }, [availableSeasons, viewingSeason, state.temporada]);
 
   // 1. Direct URL Routing & Deep-Links (/equipos/:id, /partidos/:id, /noticias/:id)
   const {
@@ -265,6 +293,7 @@ function AppContent() {
     handleSaveHomeFeatured,
     handleSaveHomeBlocks,
     handleSaveVotingSections,
+    handleSaveSeasonLaunchSettings,
   } = useTournamentMutations({
     state,
     setState,
@@ -320,6 +349,13 @@ function AppContent() {
   );
 
   const isFullscreenTotyReveal = activeSection === 'toty';
+  const showArchiveBanner =
+    !isFullscreenTotyReveal &&
+    isViewingArchive &&
+    activeSection !== 'panel' &&
+    activeSection !== 'bases' &&
+    activeSection !== 'minijuegos' &&
+    activeSection !== 'privacidad';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050507] text-zinc-100">
@@ -327,7 +363,11 @@ function AppContent() {
         <Navbar
           activeSection={activeSection}
           currentUser={currentUser}
-          state={state}
+          state={displayState}
+          viewingSeason={viewingSeason}
+          activeSeason={state.temporada}
+          availableSeasons={availableSeasons}
+          onSelectSeason={setViewingSeason}
           onNavigate={handleNavigate}
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenMatchModal={(match) => openMatchModal(match.id)}
@@ -336,9 +376,36 @@ function AppContent() {
         />
       )}
 
+      {showArchiveBanner && (
+        <div
+          role="status"
+          className="bg-[#0d0e1a] border-b border-[#707ef9]/35 text-zinc-100 px-4 py-2.5 text-xs"
+        >
+          <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Archive className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+              <span className="font-medium text-white tabular-nums">
+                Archivo Histórico · Temporada {viewingSeason}
+              </span>
+              <span className="hidden sm:inline text-zinc-400">
+                Estás consultando los datos históricos de la temporada {viewingSeason} en modo lectura.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewingSeason(state.temporada)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Volver a Temporada {state.temporada}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {!isFullscreenTotyReveal &&
         !(activeSection === 'panel' && isAdminOrModerator(currentUser)) &&
-        !(activeSection !== 'privacidad' && initialSyncPhase === 'error') &&
+        !(activeSection !== 'privacidad' && activeSection !== 'bases' && initialSyncPhase === 'error') &&
         shouldShowPublicReadNotice({
           summary: syncHealth,
           dismissedKind: dismissedPublicNoticeKind,
@@ -392,7 +459,7 @@ function AppContent() {
       )}
 
       <main className="flex-1">
-        {activeSection !== 'privacidad' && initialSyncPhase !== 'ready' ? (
+        {activeSection !== 'privacidad' && activeSection !== 'bases' && initialSyncPhase !== 'ready' ? (
           <InitialLoadSkeleton
             phase={initialSyncPhase}
             errorDetail={initialSyncErrorDetail}
@@ -406,10 +473,12 @@ function AppContent() {
               <PageTransition key={activeSection}>
                 {activeSection === 'inicio' && (
                   <HomeView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     selectedDiscipline={selectedDiscipline}
                     editorialPhotos={editorialPhotos}
+                    availableArchiveSeason={availableArchiveSeason}
+                    onSelectArchiveSeason={setViewingSeason}
                     onSelectDiscipline={setSelectedDiscipline}
                     onNavigate={handleNavigate}
                     onInspectPlayer={handleInspectPlayerFromHome}
@@ -426,7 +495,7 @@ function AppContent() {
 
                 {activeSection === 'posiciones' && (
                   <StandingsView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     selectedDiscipline={selectedDiscipline}
                     onSelectDiscipline={setSelectedDiscipline}
@@ -439,7 +508,7 @@ function AppContent() {
 
                 {activeSection === 'equipos' && (
                   <TeamsView
-                    state={state}
+                    state={displayState}
                     selectedDiscipline={selectedDiscipline}
                     currentUser={currentUser}
                     onSelectDiscipline={setSelectedDiscipline}
@@ -451,7 +520,7 @@ function AppContent() {
 
                 {activeSection === 'jugadores' && (
                   <PlayersView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     selectedPlayer={inspectedPlayer}
                     onSelectPlayer={setInspectedPlayer}
@@ -464,7 +533,7 @@ function AppContent() {
 
                 {activeSection === 'votaciones' && (
                   <VotationsView
-                    state={state}
+                    state={displayState}
                     selectedDiscipline={selectedDiscipline}
                     currentUser={currentUser}
                     onSelectDiscipline={setSelectedDiscipline}
@@ -491,7 +560,7 @@ function AppContent() {
 
                 {activeSection === 'galeria' && (
                   <GalleryView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     onAddPhoto={handleAddPhoto}
                     onDeletePhoto={handleDeletePhoto}
@@ -500,9 +569,17 @@ function AppContent() {
                   />
                 )}
 
+                {activeSection === 'bases' && (
+                  <BasesView
+                    activeSeason={state.temporada}
+                    availableSeasons={availableSeasons}
+                    currentUser={currentUser}
+                  />
+                )}
+
                 {activeSection === 'inscripciones' && (
                   <RegistrationView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     onRegisterTeam={handleRegisterTeam}
                     onUpdateTeam={handleUpdateTeam}
@@ -515,7 +592,7 @@ function AppContent() {
 
                 {activeSection === 'transferencias' && (
                   <TransfersView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     onCreateTransferRequest={handleCreateTransferRequest}
                     onApproveTransferRequest={handleApproveTransferRequest}
@@ -528,7 +605,7 @@ function AppContent() {
 
                 {activeSection === 'transferencias-publicas' && (
                   <PublicTransfersView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     onInspectTeam={(teamId) => openTeamModal(teamId)}
                     onNavigate={handleNavigate}
@@ -537,7 +614,7 @@ function AppContent() {
 
                 {activeSection === 'cuenta' && (
                   <AccountView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onToggleFavoriteTeam={handleToggleFavoriteTeam}
@@ -552,7 +629,7 @@ function AppContent() {
 
                 {activeSection === 'panel' && (
                   <AdminRefereeView
-                    state={state}
+                    state={activeSeasonState}
                     currentUser={currentUser}
                     editorialPhotos={editorialPhotos}
                     initialSubTab={panelInitialSubTab}
@@ -602,6 +679,7 @@ function AppContent() {
                     onImportLocalTotyBackup={handleImportLocalTotyBackup}
                     onSaveHomeFeatured={handleSaveHomeFeatured}
                     onSaveHomeBlocks={handleSaveHomeBlocks}
+                    onSaveSeasonLaunchSettings={handleSaveSeasonLaunchSettings}
                     onPreviewHome={() => handleNavigate('inicio')}
                     onRefreshUsers={handleRefreshUsers}
                     syncHealth={syncHealth}
@@ -612,7 +690,7 @@ function AppContent() {
 
                 {activeSection === 'toty' && (
                   <TotyRevealView
-                    state={state}
+                    state={displayState}
                     currentUser={currentUser}
                     publicLineups={publicTotyRevealLineups}
                     loadingPublicLineups={publicTotyRevealLoading}
@@ -623,7 +701,7 @@ function AppContent() {
                 )}
 
                 {activeSection === 'privacidad' && (
-                  <PrivacyPolicyView onNavigate={handleNavigate} />
+                  <PrivacyPolicyView onNavigate={handleNavigate} temporada={state.temporada} />
                 )}
               </PageTransition>
             </AnimatePresence>
@@ -634,6 +712,7 @@ function AppContent() {
       {!isFullscreenTotyReveal && (
         <Footer
           onNavigate={handleNavigate}
+          temporada={state.temporada}
           hasOpenRegistrations={Object.values(state.configs).some(
             (c) => c.inscripcionesAbiertas
           )}
@@ -650,39 +729,53 @@ function AppContent() {
           />
         )}
 
-        {inspectedTeam && (
-          <TeamProfileModal
-            team={inspectedTeam}
-            teams={state.teams}
-            players={state.players}
-            matches={state.matches}
-            mvpVotes={state.mvpVotes}
-            currentUser={currentUser}
-            onClose={() => openTeamModal(null)}
-            onToggleFavoriteTeam={handleToggleFavoriteTeam}
-            onOpenMatchModal={(match) => openMatchModal(match.id)}
-            onInspectPlayer={handleInspectPlayerFromHome}
-            onAdminEditMatch={handleAdminEditMatch}
-            onLoadTeamPlayers={handleLoadTeamPlayers}
-          />
-        )}
+        {inspectedTeam && (() => {
+          const teamSeason = resolveRecordSeason(inspectedTeam);
+          const modalState =
+            teamSeason === viewingSeason
+              ? displayState
+              : filterTournamentStateForSeason(state, teamSeason);
+          return (
+            <TeamProfileModal
+              team={inspectedTeam}
+              teams={modalState.teams}
+              players={modalState.players}
+              matches={modalState.matches}
+              mvpVotes={modalState.mvpVotes}
+              currentUser={currentUser}
+              onClose={() => openTeamModal(null)}
+              onToggleFavoriteTeam={handleToggleFavoriteTeam}
+              onOpenMatchModal={(match) => openMatchModal(match.id)}
+              onInspectPlayer={handleInspectPlayerFromHome}
+              onAdminEditMatch={handleAdminEditMatch}
+              onLoadTeamPlayers={handleLoadTeamPlayers}
+            />
+          );
+        })()}
 
-        {activeModalMatch && (
-          <MatchMvpModal
-            match={activeModalMatch}
-            teams={state.teams}
-            players={state.players}
-            mvpVotes={state.mvpVotes}
-            currentUser={currentUser}
-            onClose={() => openMatchModal(null)}
-            onVoteMvp={handleVoteMvp}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onOpenMatchInReferee={handleOpenMatchInReferee}
-            onToggleFavoriteTeam={handleToggleFavoriteTeam}
-            onLoadTeamPlayers={handleLoadTeamPlayers}
-            potmVotingEnabled={isVotingSectionEnabled(state.votingSections, 'potm')}
-          />
-        )}
+        {activeModalMatch && (() => {
+          const matchSeason = resolveRecordSeason(activeModalMatch);
+          const modalState =
+            matchSeason === viewingSeason
+              ? displayState
+              : filterTournamentStateForSeason(state, matchSeason);
+          return (
+            <MatchMvpModal
+              match={activeModalMatch}
+              teams={modalState.teams}
+              players={modalState.players}
+              mvpVotes={modalState.mvpVotes}
+              currentUser={currentUser}
+              onClose={() => openMatchModal(null)}
+              onVoteMvp={handleVoteMvp}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenMatchInReferee={handleOpenMatchInReferee}
+              onToggleFavoriteTeam={handleToggleFavoriteTeam}
+              onLoadTeamPlayers={handleLoadTeamPlayers}
+              potmVotingEnabled={isVotingSectionEnabled(state.votingSections, 'potm')}
+            />
+          );
+        })()}
 
         {authModalOpen && (
           <AuthModal

@@ -61,6 +61,7 @@ import {
   normalizeHomeBlocksConfig,
   validateHomeBlocksConfigOnSave,
 } from '../src/domain/homeBlocksEngine.ts';
+import { validateRegulationPayload } from '../src/domain/regulationsEngine.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -76,6 +77,7 @@ import type {
   PlayerStats,
   PositionAwardVoteRecord,
   RefereeRosterEntry,
+  RegulationDocument,
   SportType,
   Team,
   TotyBallotRecord,
@@ -97,6 +99,7 @@ export type AuthedRequest = Request & { firebaseUser?: VerifiedFirebaseUser };
 export interface TursoRouterDeps {
   verifyFirebaseIdToken: (idToken: string) => Promise<VerifiedFirebaseUser>;
   requireFirebaseAuth: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+  onRegulationsMutated?: () => void;
 }
 
 const ALL_DISCIPLINE_IDS: DisciplineId[] = [
@@ -334,6 +337,7 @@ async function tryOptionalAuth(
 export function createTursoRouter({
   verifyFirebaseIdToken,
   requireFirebaseAuth,
+  onRegulationsMutated,
 }: TursoRouterDeps): express.Router {
   const router = express.Router();
 
@@ -2176,6 +2180,26 @@ export function createTursoRouter({
           : {};
       const incomingBody = (req.body || {}) as Record<string, unknown>;
       const merged: Record<string, unknown> = { ...existing, ...incomingBody };
+      if ('temporada' in incomingBody) {
+        const rawSeason = String(incomingBody.temporada ?? '').trim();
+        const seasonNum = Number(rawSeason);
+        if (!/^20\d{2}$/.test(rawSeason) || !Number.isInteger(seasonNum) || seasonNum < 2024 || seasonNum > 2035) {
+          res.status(400).json({ error: 'Temporada inválida. Usa un año de 4 dígitos (por ejemplo 2026 o 2027).' });
+          return;
+        }
+        merged.temporada = rawSeason;
+      }
+      if ('seasonLaunchDateISO' in incomingBody) {
+        const rawLaunch = incomingBody.seasonLaunchDateISO;
+        if (rawLaunch === null || rawLaunch === '') {
+          delete merged.seasonLaunchDateISO;
+        } else if (typeof rawLaunch === 'string' && Number.isFinite(Date.parse(rawLaunch.trim()))) {
+          merged.seasonLaunchDateISO = new Date(Date.parse(rawLaunch.trim())).toISOString();
+        } else {
+          res.status(400).json({ error: 'Fecha y hora de lanzamiento de temporada inválida.' });
+          return;
+        }
+      }
       if ('totyVotingDeadline' in incomingBody) {
         const rawDeadline = incomingBody.totyVotingDeadline;
         if (rawDeadline === null || rawDeadline === '') {
@@ -2242,6 +2266,9 @@ export function createTursoRouter({
       });
       res.json({
         ok: true,
+        ...(typeof merged.temporada === 'string' ? { temporada: merged.temporada } : {}),
+        seasonLaunchDateISO:
+          typeof merged.seasonLaunchDateISO === 'string' ? merged.seasonLaunchDateISO : null,
         ...(merged.totyRevealConfig
           ? {
               totyRevealConfig: toPublicTotyRevealConfig(
@@ -4269,6 +4296,146 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] DELETE /dt-career/saves/:slot failed:', err);
       res.status(500).json({ error: 'No se pudo eliminar la partida de la nube.' });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 16. Official Regulations ("Bases") CRUD (Public reads, Admin/Mod writes)
+  // -------------------------------------------------------------------------
+  router.get('/regulations', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const seasonQuery =
+        typeof req.query.temporada === 'string' && /^20\d{2}$/.test(req.query.temporada.trim())
+          ? req.query.temporada.trim()
+          : null;
+      const wantsDrafts = req.query.includeDrafts === '1' || req.query.includeDrafts === 'true';
+
+      let canSeeDrafts = false;
+      if (wantsDrafts) {
+        const fbUser = await tryOptionalAuth(req, verifyFirebaseIdToken);
+        if (fbUser) {
+          const actor = await resolveActorProfile(client, fbUser);
+          canSeeDrafts = Boolean(actor && isAdminOrModeratorRole(actor.role));
+        }
+      }
+
+      const conditions: string[] = [];
+      const args: InValue[] = [];
+      if (!canSeeDrafts) {
+        conditions.push('published = 1');
+      }
+      if (seasonQuery) {
+        conditions.push('temporada = ?');
+        args.push(seasonQuery);
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const rs = await client.execute({
+        sql: `SELECT data_json FROM regulations ${whereClause} ORDER BY temporada DESC, CASE WHEN scope = 'general' THEN 0 ELSE 1 END, updated_at DESC`,
+        args,
+      });
+
+      const regulations: RegulationDocument[] = rs.rows
+        .map((row) => safeParseJson<RegulationDocument | null>(row.data_json, null))
+        .filter((doc): doc is RegulationDocument => Boolean(doc && doc.id && doc.title));
+
+      res.setHeader(
+        'Cache-Control',
+        canSeeDrafts ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300'
+      );
+      res.json({ regulations });
+    } catch (err) {
+      console.error('[Turso] GET /regulations failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar las bases del campeonato.' });
+    }
+  });
+
+  router.put('/regulations/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const id = String(req.params.id || '').trim();
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de reglamento inválido.' });
+      return;
+    }
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({
+          error: 'Solo administración puede publicar o editar las bases oficiales.',
+        });
+        return;
+      }
+      const checked = validateRegulationPayload(req.body);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+
+      const existingRs = await client.execute({
+        sql: 'SELECT data_json FROM regulations WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      const existing =
+        existingRs.rows.length > 0
+          ? safeParseJson<RegulationDocument | null>(existingRs.rows[0].data_json, null)
+          : null;
+
+      const now = new Date().toISOString();
+      const doc: RegulationDocument = {
+        id,
+        ...checked.data,
+        authorUid: existing?.authorUid || actor.uid,
+        authorName: actor.displayName || existing?.authorName || 'Organización UFRO',
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO regulations (id, temporada, scope, published, data_json, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                temporada = excluded.temporada,
+                scope = excluded.scope,
+                published = excluded.published,
+                data_json = excluded.data_json,
+                updated_at = excluded.updated_at`,
+        args: [id, doc.temporada, doc.scope, doc.published ? 1 : 0, JSON.stringify(doc), now],
+      });
+
+      onRegulationsMutated?.();
+      res.json({ ok: true, regulation: doc });
+    } catch (err) {
+      console.error('[Turso] PUT /regulations/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar el reglamento.' });
+    }
+  });
+
+  router.delete('/regulations/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    const id = String(req.params.id || '').trim();
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de reglamento inválido.' });
+      return;
+    }
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administración puede eliminar reglamentos.' });
+        return;
+      }
+      await client.execute({
+        sql: 'DELETE FROM regulations WHERE id = ?',
+        args: [id],
+      });
+      onRegulationsMutated?.();
+      res.json({ ok: true, id });
+    } catch (err) {
+      console.error('[Turso] DELETE /regulations/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo eliminar el reglamento.' });
     }
   });
 

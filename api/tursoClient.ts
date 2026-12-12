@@ -207,6 +207,15 @@ const SCHEMA_STATEMENTS: string[] = [
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (uid, slot)
   )`,
+  `CREATE TABLE IF NOT EXISTS regulations (
+    id TEXT PRIMARY KEY,
+    temporada TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    published INTEGER NOT NULL DEFAULT 1,
+    data_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_regulations_season_pub ON regulations(temporada, published, updated_at DESC)`,
 ];
 
 /**

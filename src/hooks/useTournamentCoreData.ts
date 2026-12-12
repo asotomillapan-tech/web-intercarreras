@@ -384,6 +384,9 @@ export function useTournamentCoreData({
         setState((prev) => ({
           ...prev,
           temporada: core.settings?.temporada ?? prev.temporada,
+          seasonLaunchDateISO: core.settings
+            ? core.settings.seasonLaunchDateISO || undefined
+            : prev.seasonLaunchDateISO,
           homeFeatured:
             core.settings?.homeFeatured !== undefined
               ? core.settings.homeFeatured
