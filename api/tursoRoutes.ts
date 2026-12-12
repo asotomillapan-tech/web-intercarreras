@@ -76,9 +76,11 @@ import type {
   DisciplineTotyConfig,
   LeyendasLeaderboardEntry,
   Match,
+  MatchScheduleProposal,
   MvpVoteRecord,
   NewsArticle,
   PhotoEntry,
+  PickEmEntry,
   TournamentClaim,
   Player,
   PlayerStats,
@@ -4702,6 +4704,556 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] PATCH /claims/:id failed:', err);
       res.status(500).json({ error: 'No se pudo actualizar la resolución del reclamo.' });
+    }
+  });
+
+  // ============================================================================
+  // PICK'EM INTERCARRERAS UFRO (Pronósticos por temporada y disciplina)
+  // ============================================================================
+  const readPickEmLocks = async (client: Client): Promise<Record<string, boolean>> => {
+    const rs = await client.execute({
+      sql: 'SELECT data_json FROM settings WHERE id = ? LIMIT 1',
+      args: ['pickem_locks'],
+    });
+    if (rs.rows.length === 0) return {};
+    return safeParseJson<Record<string, boolean>>(rs.rows[0].data_json, {});
+  };
+
+  router.get('/pickem', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const temporada = String(req.query.temporada ?? '2027').trim();
+      const disciplineId = String(req.query.disciplineId ?? '').trim();
+      if (!/^20\d{2}$/.test(temporada) || !isValidDisciplineId(disciplineId)) {
+        res.status(400).json({ error: 'Temporada o disciplina inválida.' });
+        return;
+      }
+
+      const [entriesRs, locks] = await Promise.all([
+        client.execute({
+          sql: 'SELECT data_json FROM pickem_entries WHERE temporada = ? AND discipline_id = ? ORDER BY updated_at DESC LIMIT 300',
+          args: [temporada, disciplineId],
+        }),
+        readPickEmLocks(client),
+      ]);
+
+      const entries: PickEmEntry[] = entriesRs.rows
+        .map((row) => safeParseJson<PickEmEntry | null>(row.data_json, null))
+        .filter((e): e is PickEmEntry => Boolean(e && e.id && e.userUid));
+
+      const lockKey = `${temporada}:${disciplineId}`;
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ entries, locked: Boolean(locks[lockKey]) });
+    } catch (err) {
+      console.error('[Turso] GET /pickem failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar los pronósticos del Pick’Em.' });
+    }
+  });
+
+  router.put('/pickem', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(403).json({ error: 'Debes iniciar sesión para guardar tu Pick’Em.' });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const temporada = String(body.temporada ?? '2027').trim();
+      const disciplineId = String(body.disciplineId ?? '').trim();
+      if (!/^20\d{2}$/.test(temporada) || !isValidDisciplineId(disciplineId)) {
+        res.status(400).json({ error: 'Temporada o disciplina inválida.' });
+        return;
+      }
+
+      const locks = await readPickEmLocks(client);
+      const lockKey = `${temporada}:${disciplineId}`;
+      if (locks[lockKey] && !isAdminOrModeratorRole(actor.role)) {
+        res.status(423).json({
+          error: 'El Pick’Em para esta disciplina ya está cerrado por la organización.',
+        });
+        return;
+      }
+
+      // Sanitize groupRankings & playoffWinners
+      const rawGroupRankings =
+        body.groupRankings && typeof body.groupRankings === 'object'
+          ? (body.groupRankings as Record<string, unknown>)
+          : {};
+      const groupRankings: Record<string, string[]> = {};
+      for (const [groupKey, rawList] of Object.entries(rawGroupRankings).slice(0, 12)) {
+        const cleanGroup = groupKey.trim().slice(0, 32);
+        if (!cleanGroup || !Array.isArray(rawList)) continue;
+        const cleanIds = rawList
+          .filter((item): item is string => typeof item === 'string' && isValidEntityId(item.trim()))
+          .map((item) => item.trim())
+          .slice(0, 24);
+        if (cleanIds.length > 0) groupRankings[cleanGroup] = cleanIds;
+      }
+
+      const rawPlayoffs =
+        body.playoffWinners && typeof body.playoffWinners === 'object'
+          ? (body.playoffWinners as Record<string, unknown>)
+          : {};
+      const playoffWinners: Record<string, string> = {};
+      for (const [slotKey, rawTeam] of Object.entries(rawPlayoffs).slice(0, 32)) {
+        const cleanSlot = slotKey.trim().slice(0, 24);
+        if (
+          cleanSlot &&
+          typeof rawTeam === 'string' &&
+          isValidEntityId(rawTeam.trim())
+        ) {
+          playoffWinners[cleanSlot] = rawTeam.trim();
+        }
+      }
+
+      const championTeamId =
+        typeof body.championTeamId === 'string' && isValidEntityId(body.championTeamId.trim())
+          ? body.championTeamId.trim()
+          : playoffWinners['FINAL'] ?? '';
+
+      if (Object.keys(groupRankings).length === 0 && !championTeamId) {
+        res.status(400).json({
+          error: 'Completa al menos las posiciones de un grupo o tu campeón antes de guardar.',
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const id = `pickem_${temporada}_${disciplineId}_${actor.uid}`;
+      const existingRs = await client.execute({
+        sql: 'SELECT data_json FROM pickem_entries WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      const prev =
+        existingRs.rows.length > 0
+          ? safeParseJson<PickEmEntry | null>(existingRs.rows[0].data_json, null)
+          : null;
+
+      const entry: PickEmEntry = {
+        id,
+        temporada,
+        disciplineId,
+        userUid: actor.uid,
+        displayName: (actor.displayName || actor.email || 'Estudiante UFRO').slice(0, 80),
+        groupRankings,
+        playoffWinners,
+        championTeamId,
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO pickem_entries (id, temporada, discipline_id, user_uid, display_name, data_json, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                display_name = excluded.display_name,
+                data_json = excluded.data_json,
+                updated_at = excluded.updated_at`,
+        args: [
+          entry.id,
+          entry.temporada,
+          entry.disciplineId,
+          entry.userUid,
+          entry.displayName,
+          JSON.stringify(entry),
+          now,
+        ],
+      });
+
+      res.json({ ok: true, entry });
+    } catch (err) {
+      console.error('[Turso] PUT /pickem failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar tu pronóstico Pick’Em.' });
+    }
+  });
+
+  router.patch('/pickem/lock', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo Administración puede abrir o cerrar el Pick’Em.' });
+        return;
+      }
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const temporada = String(body.temporada ?? '2027').trim();
+      const disciplineId = String(body.disciplineId ?? '').trim();
+      if (!/^20\d{2}$/.test(temporada) || !isValidDisciplineId(disciplineId)) {
+        res.status(400).json({ error: 'Temporada o disciplina inválida.' });
+        return;
+      }
+      const locked = Boolean(body.locked);
+      const locks = await readPickEmLocks(client);
+      locks[`${temporada}:${disciplineId}`] = locked;
+      const now = new Date().toISOString();
+      await client.execute({
+        sql: `INSERT INTO settings (id, data_json, updated_at) VALUES (?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`,
+        args: ['pickem_locks', JSON.stringify(locks), now],
+      });
+      res.json({ ok: true, locked });
+    } catch (err) {
+      console.error('[Turso] PATCH /pickem/lock failed:', err);
+      res.status(500).json({ error: 'No se pudo actualizar el estado del Pick’Em.' });
+    }
+  });
+
+  // ============================================================================
+  // PROGRAMACIÓN DE PARTIDOS POR DELEGADOS (ACUERDO DE FECHA/HORA/CANCHA)
+  // ============================================================================
+  router.get('/schedule-proposals', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(403).json({ error: 'Debes iniciar sesión para ver propuestas de programación.' });
+        return;
+      }
+      const isOfficial =
+        isAdminOrModeratorRole(actor.role) || isRefereeChiefRole(actor.role);
+      if (!isOfficial && actor.role !== 'delegado') {
+        res.status(403).json({ error: 'Solo delegados y organización pueden gestionar horarios.' });
+        return;
+      }
+
+      const temporada =
+        typeof req.query.temporada === 'string' && /^20\d{2}$/.test(req.query.temporada.trim())
+          ? req.query.temporada.trim()
+          : '';
+
+      const where: string[] = [];
+      const args: InValue[] = [];
+      if (temporada) {
+        where.push('temporada = ?');
+        args.push(temporada);
+      }
+      if (!isOfficial) {
+        if (!actor.delegatedTeamId) {
+          res.json({ proposals: [] });
+          return;
+        }
+        where.push('(home_team_id = ? OR away_team_id = ?)');
+        args.push(actor.delegatedTeamId, actor.delegatedTeamId);
+      }
+
+      const sql = `SELECT data_json FROM schedule_proposals ${
+        where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
+      } ORDER BY created_at DESC LIMIT 200`;
+      const rs = await client.execute({ sql, args });
+      const proposals: MatchScheduleProposal[] = rs.rows
+        .map((row) => safeParseJson<MatchScheduleProposal | null>(row.data_json, null))
+        .filter((p): p is MatchScheduleProposal => Boolean(p && p.id && p.matchId));
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ proposals });
+    } catch (err) {
+      console.error('[Turso] GET /schedule-proposals failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar las propuestas de programación.' });
+    }
+  });
+
+  router.post('/schedule-proposals', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      const isOfficial = actor && isAdminOrModeratorRole(actor.role);
+      if (!actor || (!isOfficial && actor.role !== 'delegado')) {
+        res.status(403).json({
+          error: 'Solo delegados asignados y Administración pueden proponer horarios de partido.',
+        });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const matchId = typeof body.matchId === 'string' ? body.matchId.trim() : '';
+      const proposedFecha = typeof body.proposedFecha === 'string' ? body.proposedFecha.trim() : '';
+      const proposedHora = typeof body.proposedHora === 'string' ? body.proposedHora.trim() : '';
+      const proposedCancha =
+        typeof body.proposedCancha === 'string' ? body.proposedCancha.trim().slice(0, 80) : '';
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 400) : undefined;
+
+      if (!isValidEntityId(matchId)) {
+        res.status(400).json({ error: 'Partido inválido.' });
+        return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(proposedFecha) || !/^\d{2}:\d{2}$/.test(proposedHora)) {
+        res.status(400).json({ error: 'Ingresa una fecha (YYYY-MM-DD) y hora (HH:MM) válidas.' });
+        return;
+      }
+      if (proposedCancha.length < 2) {
+        res.status(400).json({ error: 'Especifica una cancha o recinto válido.' });
+        return;
+      }
+
+      // Verify match exists & is PROGRAMADO
+      const matchRs = await client.execute({
+        sql: 'SELECT data_json FROM matches WHERE id = ? LIMIT 1',
+        args: [matchId],
+      });
+      if (matchRs.rows.length === 0) {
+        res.status(404).json({ error: 'Encuentro no encontrado.' });
+        return;
+      }
+      const targetMatch = safeParseJson<Match | null>(matchRs.rows[0].data_json, null);
+      if (!targetMatch) {
+        res.status(404).json({ error: 'Datos del encuentro no disponibles.' });
+        return;
+      }
+      if (targetMatch.status !== 'PROGRAMADO') {
+        res.status(400).json({
+          error: 'Solo se puede reprogramar un encuentro que aún esté en estado PROGRAMADO.',
+        });
+        return;
+      }
+
+      if (
+        !isOfficial &&
+        actor.delegatedTeamId !== targetMatch.homeTeamId &&
+        actor.delegatedTeamId !== targetMatch.awayTeamId
+      ) {
+        res.status(403).json({
+          error: 'Solo puedes proponer horarios para encuentros donde participa tu equipo.',
+        });
+        return;
+      }
+
+      // Check for court + date + time collision with other active matches
+      const otherMatchesRs = await client.execute({
+        sql: "SELECT id, data_json FROM matches WHERE id != ? AND status != 'FINALIZADO'",
+        args: [matchId],
+      });
+      const normCancha = proposedCancha.toLowerCase();
+      for (const row of otherMatchesRs.rows) {
+        const other = safeParseJson<Match | null>(row.data_json, null);
+        if (!other) continue;
+        if (
+          (other.fecha || '').trim() === proposedFecha &&
+          (other.hora || '').trim() === proposedHora &&
+          (other.cancha || '').trim().toLowerCase() === normCancha
+        ) {
+          res.status(409).json({
+            error: `Conflicto de cancha: ya existe otro partido programado en ${proposedCancha} el ${proposedFecha} a las ${proposedHora}.`,
+          });
+          return;
+        }
+      }
+
+      const now = new Date().toISOString();
+      const temporada =
+        typeof body.temporada === 'string' && /^20\d{2}$/.test(body.temporada.trim())
+          ? body.temporada.trim()
+          : targetMatch.temporada || '2027';
+
+      const proposedByTeamId =
+        actor.delegatedTeamId &&
+        (actor.delegatedTeamId === targetMatch.homeTeamId ||
+          actor.delegatedTeamId === targetMatch.awayTeamId)
+          ? actor.delegatedTeamId
+          : targetMatch.homeTeamId;
+
+      const proposal: MatchScheduleProposal = {
+        id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        temporada,
+        matchId: targetMatch.id,
+        disciplineId: targetMatch.disciplineId,
+        homeTeamId: targetMatch.homeTeamId,
+        awayTeamId: targetMatch.awayTeamId,
+        proposedByUid: actor.uid,
+        proposedByName: (actor.displayName || actor.email || 'Delegado UFRO').slice(0, 80),
+        proposedByTeamId,
+        proposedFecha,
+        proposedHora,
+        proposedCancha,
+        note: note || undefined,
+        status: 'pendiente',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO schedule_proposals (
+                id, temporada, match_id, discipline_id, home_team_id, away_team_id,
+                status, proposed_by_uid, proposed_by_team_id, data_json, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          proposal.id,
+          proposal.temporada,
+          proposal.matchId,
+          proposal.disciplineId,
+          proposal.homeTeamId,
+          proposal.awayTeamId,
+          proposal.status,
+          proposal.proposedByUid,
+          proposal.proposedByTeamId,
+          JSON.stringify(proposal),
+          now,
+          now,
+        ],
+      });
+
+      res.status(201).json({ ok: true, proposal });
+    } catch (err) {
+      console.error('[Turso] POST /schedule-proposals failed:', err);
+      res.status(500).json({ error: 'No se pudo registrar la propuesta de horario.' });
+    }
+  });
+
+  router.patch('/schedule-proposals/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      const isOfficial = actor && isAdminOrModeratorRole(actor.role);
+      if (!actor || (!isOfficial && actor.role !== 'delegado')) {
+        res.status(403).json({ error: 'Sin permisos para responder propuestas de horario.' });
+        return;
+      }
+
+      const id = String(req.params.id ?? '').trim();
+      if (!isValidEntityId(id)) {
+        res.status(400).json({ error: 'ID de propuesta inválido.' });
+        return;
+      }
+
+      const propRs = await client.execute({
+        sql: 'SELECT data_json FROM schedule_proposals WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      if (propRs.rows.length === 0) {
+        res.status(404).json({ error: 'Propuesta no encontrada.' });
+        return;
+      }
+      const existing = safeParseJson<MatchScheduleProposal | null>(propRs.rows[0].data_json, null);
+      if (!existing) {
+        res.status(404).json({ error: 'Registro de propuesta dañado.' });
+        return;
+      }
+      if (existing.status !== 'pendiente') {
+        res.status(400).json({ error: 'Esta propuesta ya fue resuelta anteriormente.' });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const action = String(body.action ?? '').trim();
+      const responseNote =
+        typeof body.responseNote === 'string' ? body.responseNote.trim().slice(0, 400) : undefined;
+
+      const isHomeDelegate = actor.delegatedTeamId === existing.homeTeamId;
+      const isAwayDelegate = actor.delegatedTeamId === existing.awayTeamId;
+      const isCounterpartDelegate =
+        (isHomeDelegate || isAwayDelegate) &&
+        actor.delegatedTeamId !== existing.proposedByTeamId;
+      const isProposer = actor.uid === existing.proposedByUid || actor.delegatedTeamId === existing.proposedByTeamId;
+
+      if (action === 'cancel') {
+        if (!isOfficial && !isProposer) {
+          res.status(403).json({ error: 'Solo quien creó la propuesta puede cancelarla.' });
+          return;
+        }
+      } else if (action === 'accept' || action === 'reject') {
+        if (!isOfficial && !isCounterpartDelegate) {
+          res.status(403).json({
+            error:
+              'La confirmación o rechazo debe realizarla el delegado del equipo rival o Administración.',
+          });
+          return;
+        }
+      } else {
+        res.status(400).json({ error: 'Acción inválida (usa accept, reject o cancel).' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      let updatedMatch: Match | undefined;
+
+      if (action === 'accept') {
+        const matchRs = await client.execute({
+          sql: 'SELECT data_json FROM matches WHERE id = ? LIMIT 1',
+          args: [existing.matchId],
+        });
+        const targetMatch =
+          matchRs.rows.length > 0
+            ? safeParseJson<Match | null>(matchRs.rows[0].data_json, null)
+            : null;
+        if (!targetMatch || targetMatch.status !== 'PROGRAMADO') {
+          res.status(400).json({
+            error: 'El partido ya no está disponible para reprogramación.',
+          });
+          return;
+        }
+
+        // Re-check court conflict right before committing
+        const otherMatchesRs = await client.execute({
+          sql: "SELECT id, data_json FROM matches WHERE id != ? AND status != 'FINALIZADO'",
+          args: [targetMatch.id],
+        });
+        const normCancha = existing.proposedCancha.toLowerCase();
+        for (const row of otherMatchesRs.rows) {
+          const other = safeParseJson<Match | null>(row.data_json, null);
+          if (!other) continue;
+          if (
+            (other.fecha || '').trim() === existing.proposedFecha &&
+            (other.hora || '').trim() === existing.proposedHora &&
+            (other.cancha || '').trim().toLowerCase() === normCancha
+          ) {
+            res.status(409).json({
+              error: `Esa cancha y horario (${existing.proposedFecha} ${existing.proposedHora}) ya fue tomada por otro encuentro.`,
+            });
+            return;
+          }
+        }
+
+        updatedMatch = {
+          ...targetMatch,
+          fecha: existing.proposedFecha,
+          hora: existing.proposedHora,
+          cancha: existing.proposedCancha,
+        };
+        await client.execute({
+          sql: 'UPDATE matches SET data_json = ?, updated_at = ? WHERE id = ?',
+          args: [JSON.stringify(updatedMatch), now, updatedMatch.id],
+        });
+      }
+
+      const nextStatus =
+        action === 'accept' ? 'aprobada' : action === 'reject' ? 'rechazada' : 'cancelada';
+      const updatedProposal: MatchScheduleProposal = {
+        ...existing,
+        status: nextStatus,
+        respondedByUid: actor.uid,
+        respondedByName: (actor.displayName || actor.email || 'Delegado UFRO').slice(0, 80),
+        responseNote: responseNote || undefined,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: 'UPDATE schedule_proposals SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
+        args: [updatedProposal.status, JSON.stringify(updatedProposal), now, id],
+      });
+
+      res.json({ ok: true, proposal: updatedProposal, updatedMatch });
+    } catch (err) {
+      console.error('[Turso] PATCH /schedule-proposals/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo responder la propuesta de programación.' });
     }
   });
 

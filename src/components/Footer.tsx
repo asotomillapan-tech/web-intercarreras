@@ -182,6 +182,15 @@ export function Footer({ onNavigate, hasOpenRegistrations = true, temporada }: F
               </li>
               <li>
                 <a
+                  href={getSectionPath('kiosco')}
+                  onClick={(e) => handleLinkClick(e, 'kiosco')}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Pantalla Gigante
+                </a>
+              </li>
+              <li>
+                <a
                   href={getSectionPath('panel')}
                   onClick={(e) => handleLinkClick(e, 'panel')}
                   className="hover:text-white transition-colors cursor-pointer"

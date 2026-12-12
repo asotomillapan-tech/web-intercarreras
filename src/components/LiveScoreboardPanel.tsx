@@ -1342,6 +1342,7 @@ export function LiveScoreboardPanel({
         awayRoster={awayRoster}
         recorderName={recorderName}
         canEdit={canEditAttendance}
+        disciplineAlertsByPlayerId={disciplineAlerts.byPlayerId}
         onUpdateMatch={(updatedMatch) => onUpdateMatch(updatedMatch)}
         onUsePresentForLineup={(side) => {
           setLineupSide(side);

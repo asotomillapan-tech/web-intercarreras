@@ -10,6 +10,8 @@ export type NavSection =
   | 'inscripciones'
   | 'transferencias'
   | 'transferencias-publicas'
+  | 'delegado'
+  | 'kiosco'
   | 'cuenta'
   | 'panel'
   | 'toty'
@@ -44,6 +46,8 @@ export const SECTION_ROUTE_PATHS: Record<NavSection, string> = {
   inscripciones: '/inscripciones',
   transferencias: '/transferencias',
   'transferencias-publicas': '/transferencias-oficiales',
+  delegado: '/delegado',
+  kiosco: '/pantalla',
   cuenta: '/mi-cuenta',
   panel: '/panel',
   toty: '/toty',
@@ -62,6 +66,8 @@ export const SECTION_PAGE_TITLES: Record<NavSection, string> = {
   inscripciones: `Inscripciones · ${BASE_SITE_TITLE}`,
   transferencias: `Transferencias · ${BASE_SITE_TITLE}`,
   'transferencias-publicas': `Transferencias Oficiales · ${BASE_SITE_TITLE}`,
+  delegado: `Portal del Delegado · ${BASE_SITE_TITLE}`,
+  kiosco: `Pantalla Oficial · ${BASE_SITE_TITLE}`,
   cuenta: `Mi Cuenta · ${BASE_SITE_TITLE}`,
   panel: `Panel Oficial · ${BASE_SITE_TITLE}`,
   toty: `Revelación TOTY · ${BASE_SITE_TITLE}`,
@@ -89,6 +95,8 @@ const PATH_TO_SECTION_MAP: Readonly<Record<string, NavSection>> = {
   '/tabla-posiciones': 'posiciones',
   '/posiciones': 'posiciones',
   '/partidos': 'posiciones',
+  '/pickem': 'posiciones',
+  '/calculadora': 'posiciones',
   '/equipos': 'equipos',
   '/jugadores': 'jugadores',
   '/votaciones': 'votaciones',
@@ -102,6 +110,12 @@ const PATH_TO_SECTION_MAP: Readonly<Record<string, NavSection>> = {
   '/inscripciones': 'inscripciones',
   '/transferencias': 'transferencias',
   '/transferencias-oficiales': 'transferencias-publicas',
+  '/delegado': 'delegado',
+  '/mi-equipo': 'delegado',
+  '/portal-delegado': 'delegado',
+  '/pantalla': 'kiosco',
+  '/kiosco': 'kiosco',
+  '/pantalla-gigante': 'kiosco',
   '/mi-cuenta': 'cuenta',
   '/cuenta': 'cuenta',
   '/panel': 'panel',

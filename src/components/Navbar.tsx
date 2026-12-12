@@ -170,6 +170,11 @@ export function Navbar({
       ? [
           ...baseItems,
           {
+            id: 'delegado' as NavSection,
+            label: 'Mi Equipo',
+            href: getSectionPath('delegado'),
+          },
+          {
             id: 'transferencias' as NavSection,
             label: 'Transferencias',
             href: getSectionPath('transferencias'),

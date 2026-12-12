@@ -229,6 +229,33 @@ const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_claims_season_status ON claims(temporada, status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_claims_submitter ON claims(submitted_by_uid, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS pickem_entries (
+    id TEXT PRIMARY KEY,
+    temporada TEXT NOT NULL,
+    discipline_id TEXT NOT NULL,
+    user_uid TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pickem_season_disc ON pickem_entries(temporada, discipline_id, updated_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_pickem_unique_user ON pickem_entries(temporada, discipline_id, user_uid)`,
+  `CREATE TABLE IF NOT EXISTS schedule_proposals (
+    id TEXT PRIMARY KEY,
+    temporada TEXT NOT NULL,
+    match_id TEXT NOT NULL,
+    discipline_id TEXT NOT NULL,
+    home_team_id TEXT NOT NULL,
+    away_team_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendiente',
+    proposed_by_uid TEXT NOT NULL,
+    proposed_by_team_id TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sched_prop_season_status ON schedule_proposals(temporada, status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_sched_prop_match ON schedule_proposals(match_id, created_at DESC)`,
 ];
 
 /**

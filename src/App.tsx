@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AlertCircle, Archive, ArrowLeft, BellRing, Trophy, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import type { PanelSubTab } from './components/AdminRefereeView';
+import type { StandingsSubTab } from './components/StandingsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { HomeView } from './components/HomeView';
@@ -79,6 +80,12 @@ const PrivacyPolicyView = lazy(() =>
 const BasesView = lazy(() =>
   import('./components/BasesView').then((m) => ({ default: m.BasesView }))
 );
+const DelegatePortalView = lazy(() =>
+  import('./components/DelegatePortalView').then((m) => ({ default: m.DelegatePortalView }))
+);
+const KioskDisplayView = lazy(() =>
+  import('./components/KioskDisplayView').then((m) => ({ default: m.KioskDisplayView }))
+);
 const NewsArticleModal = lazy(() =>
   import('./components/NewsArticleModal').then((m) => ({ default: m.NewsArticleModal }))
 );
@@ -106,7 +113,7 @@ function AppContent() {
   const [state, setState] = useState<TournamentState>(() => initialBoot.state);
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineId>('f7-h-1');
   const [panelInitialSubTab, setPanelInitialSubTab] = useState<PanelSubTab>('arbitro');
-  const [standingsInitialTab, setStandingsInitialTab] = useState<'grupos' | 'palmares'>('grupos');
+  const [standingsInitialTab, setStandingsInitialTab] = useState<StandingsSubTab>('grupos');
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
   const initialUrlSeasonRef = useRef<string | null>(readSeasonQueryParam());
   const [viewingSeason, setViewingSeason] = useState<string>(
@@ -453,9 +460,9 @@ function AppContent() {
     handleNavigate('posiciones');
   }, [handleNavigate]);
 
-  const isFullscreenTotyReveal = activeSection === 'toty';
+  const isFullscreenView = activeSection === 'toty' || activeSection === 'kiosco';
   const showArchiveBanner =
-    !isFullscreenTotyReveal &&
+    !isFullscreenView &&
     isViewingArchive &&
     activeSection !== 'panel' &&
     activeSection !== 'bases' &&
@@ -464,7 +471,7 @@ function AppContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050507] text-zinc-100">
-      {!isFullscreenTotyReveal && (
+      {!isFullscreenView && (
         <Navbar
           activeSection={activeSection}
           currentUser={currentUser}
@@ -523,7 +530,7 @@ function AppContent() {
         </div>
       )}
 
-      {!isFullscreenTotyReveal &&
+      {!isFullscreenView &&
         !(activeSection === 'panel' && isAdminOrModerator(currentUser)) &&
         !(activeSection !== 'privacidad' && activeSection !== 'bases' && initialSyncPhase === 'error') &&
         shouldShowPublicReadNotice({
@@ -743,6 +750,25 @@ function AppContent() {
                   />
                 )}
 
+                {activeSection === 'delegado' && (
+                  <DelegatePortalView
+                    state={activeSeasonState}
+                    currentUser={currentUser}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                    onNavigate={handleNavigate}
+                    onOpenMatchModal={(match) => openMatchModal(match.id)}
+                    onUpdateMatch={handleUpdateMatch}
+                    onLoadTeamPlayers={handleLoadTeamPlayers}
+                  />
+                )}
+
+                {activeSection === 'kiosco' && (
+                  <KioskDisplayView
+                    state={displayState}
+                    onExit={() => handleNavigate('inicio')}
+                  />
+                )}
+
                 {activeSection === 'cuenta' && (
                   <AccountView
                     state={displayState}
@@ -812,6 +838,7 @@ function AppContent() {
                     onSaveHomeBlocks={handleSaveHomeBlocks}
                     onSaveSeasonLaunchSettings={handleSaveSeasonLaunchSettings}
                     onPreviewHome={() => handleNavigate('inicio')}
+                    onOpenKiosk={() => handleNavigate('kiosco')}
                     onRefreshUsers={handleRefreshUsers}
                     syncHealth={syncHealth}
                     onRetryCloudSync={handleRetryInitialSync}
@@ -840,7 +867,7 @@ function AppContent() {
         )}
       </main>
 
-      {!isFullscreenTotyReveal && (
+      {!isFullscreenView && (
         <Footer
           onNavigate={handleNavigate}
           temporada={state.temporada}
@@ -896,6 +923,8 @@ function AppContent() {
               teams={modalState.teams}
               players={modalState.players}
               mvpVotes={modalState.mvpVotes}
+              allSeasonMatches={state.matches}
+              allSeasonTeams={state.teams}
               currentUser={currentUser}
               onClose={() => openMatchModal(null)}
               onVoteMvp={handleVoteMvp}

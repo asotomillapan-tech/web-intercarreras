@@ -38,6 +38,7 @@ import { getChileWeekInfo, loadLeyendasAlbum } from '../domain/leyendasEngine';
 import { LeyendasAlbumPanel } from './leyendas/LeyendasAlbumPanel';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
+import { PlayerCheckInBadgeCard } from './PlayerCheckInBadgeCard';
 
 interface AccountViewProps {
   state: TournamentState;
@@ -406,10 +407,10 @@ export function AccountView({
               {currentUser.role === 'delegado' && (
                 <button
                   type="button"
-                  onClick={() => onNavigate('inscripciones')}
+                  onClick={() => onNavigate('delegado')}
                   className="px-5 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer"
                 >
-                  Gestionar mi equipo
+                  Portal del Delegado
                 </button>
               )}
               {currentUser.role === 'fotografo' && (
@@ -546,11 +547,18 @@ export function AccountView({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('delegado')}
+                className="px-4 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                Abrir Portal del Delegado
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate('inscripciones')}
-                className="px-4 py-2.5 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+                className="px-4 py-2.5 rounded-full border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
               >
                 Inscripciones y plantel
               </button>
@@ -754,6 +762,17 @@ export function AccountView({
             </div>
           </form>
         </RevealSection>
+
+        {/* PLAYER QR CHECK-IN CREDENTIAL */}
+        {activeLinkedPlayer && (
+          <RevealSection>
+            <PlayerCheckInBadgeCard
+              player={activeLinkedPlayer}
+              team={teamMap.get(activeLinkedPlayer.teamId)}
+              temporada={state.temporada}
+            />
+          </RevealSection>
+        )}
 
         {/* UNIFIED ACTIVE TEAM PARTICIPATIONS */}
         {linkedParticipations.length > 0 && (

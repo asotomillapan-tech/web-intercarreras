@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, Award, Lock, Medal, Star, Trophy } from 'lucide-react';
+import { ArrowLeftRight, Award, Calculator, Lock, Medal, Sparkles, Star, Trophy } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
 import {
   filterMatchesByOrg,
@@ -26,6 +26,20 @@ import { SectionLoadingFallback } from './SectionLoadingFallback';
 const PalmaresHistoryPanel = lazy(() =>
   import('./PalmaresHistoryPanel').then((m) => ({ default: m.PalmaresHistoryPanel }))
 );
+const PlayoffCalculatorPanel = lazy(() =>
+  import('./PlayoffCalculatorPanel').then((m) => ({ default: m.PlayoffCalculatorPanel }))
+);
+const PickEmPanel = lazy(() =>
+  import('./PickEmPanel').then((m) => ({ default: m.PickEmPanel }))
+);
+
+export type StandingsSubTab =
+  | 'grupos'
+  | 'playoffs'
+  | 'partidos'
+  | 'calculadora'
+  | 'pickem'
+  | 'palmares';
 
 interface StandingsViewProps {
   state: TournamentState;
@@ -34,7 +48,7 @@ interface StandingsViewProps {
   viewingSeason?: string;
   activeSeason?: string;
   onSelectSeason?: (season: string) => void;
-  initialSubTab?: 'grupos' | 'playoffs' | 'partidos' | 'palmares';
+  initialSubTab?: StandingsSubTab;
   currentUser: AppUserProfile | null;
   selectedDiscipline: DisciplineId;
   onSelectDiscipline: (id: DisciplineId) => void;
@@ -73,9 +87,7 @@ export function StandingsView({
   onToggleFavoriteTeam,
   onOpenAuth,
 }: StandingsViewProps) {
-  const [subTab, setSubTab] = useState<'grupos' | 'playoffs' | 'partidos' | 'palmares'>(
-    initialSubTab
-  );
+  const [subTab, setSubTab] = useState<StandingsSubTab>(initialSubTab);
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
@@ -247,15 +259,39 @@ export function StandingsView({
               </button>
               <button
                 type="button"
+                onClick={() => setSubTab('calculadora')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  subTab === 'calculadora'
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>Calculadora</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('pickem')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  subTab === 'pickem'
+                    ? 'bg-[#707ef9] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Pick’Em</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSubTab('palmares')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   subTab === 'palmares'
                     ? 'bg-[#707ef9] text-white'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 <Trophy className="w-3.5 h-3.5" />
-                <span>Palmarés e Historial</span>
+                <span>Palmarés</span>
               </button>
             </div>
           </div>
@@ -299,6 +335,28 @@ export function StandingsView({
               activeSeason={activeSeason ?? state.temporada}
               onSelectSeason={onSelectSeason ?? (() => undefined)}
               onInspectTeam={onInspectTeam}
+            />
+          </Suspense>
+        ) : subTab === 'calculadora' ? (
+          <Suspense fallback={<SectionLoadingFallback label="Cargando calculadora de playoffs..." />}>
+            <PlayoffCalculatorPanel
+              disciplineId={selectedDiscipline}
+              config={config}
+              teams={disciplineTeams}
+              matches={disciplineMatches}
+              onInspectTeam={onInspectTeam}
+            />
+          </Suspense>
+        ) : subTab === 'pickem' ? (
+          <Suspense fallback={<SectionLoadingFallback label="Cargando Pick’Em oficial..." />}>
+            <PickEmPanel
+              temporada={viewingSeason ?? state.temporada}
+              disciplineId={selectedDiscipline}
+              config={config}
+              teams={disciplineTeams}
+              matches={disciplineMatches}
+              currentUser={currentUser}
+              onOpenAuth={onOpenAuth}
             />
           </Suspense>
         ) : subTab === 'grupos' ? (

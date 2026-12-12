@@ -35,6 +35,7 @@ import type {
   Team,
 } from '../types/tournament';
 import { EDITORIAL_EASE } from './MotionPrimitives';
+import { MatchHeadToHeadSection } from './MatchHeadToHeadSection';
 import { ShareEntityLinkButton } from './ShareEntityLinkButton';
 import { SportScoreboard } from './SportScoreboard';
 
@@ -51,6 +52,8 @@ interface MatchMvpModalProps {
   onToggleFavoriteTeam?: (teamId: string) => void;
   onLoadTeamPlayers?: (teamId: string, disciplineId?: DisciplineId) => Promise<Player[]>;
   potmVotingEnabled?: boolean;
+  allSeasonMatches?: Match[];
+  allSeasonTeams?: Team[];
 }
 
 export function MatchMvpModal({
@@ -66,6 +69,8 @@ export function MatchMvpModal({
   onToggleFavoriteTeam,
   onLoadTeamPlayers,
   potmVotingEnabled = true,
+  allSeasonMatches,
+  allSeasonTeams,
 }: MatchMvpModalProps) {
   const [playerQuery, setPlayerQuery] = useState('');
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
@@ -311,6 +316,16 @@ export function MatchMvpModal({
 
         {/* Body Content */}
         <div className="p-6 space-y-6">
+          {/* HISTORICAL HEAD-TO-HEAD (2026 + 2027) */}
+          <MatchHeadToHeadSection
+            match={match}
+            homeTeam={homeTeam}
+            awayTeam={awayTeam}
+            allMatches={allSeasonMatches ?? []}
+            allTeams={allSeasonTeams ?? teams}
+            sportType={disc.sportType}
+          />
+
           {/* CASE 1: EN_VIVO — MVP Voting */}
           {votingOpen && (
             <>

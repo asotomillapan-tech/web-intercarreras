@@ -674,6 +674,46 @@ export interface TournamentClaim {
   updatedAt: string;
 }
 
+export interface PickEmEntry {
+  id: string;
+  temporada: string;
+  disciplineId: DisciplineId;
+  userUid: string;
+  displayName: string;
+  /** Group name -> ordered array of teamIds (1st place, 2nd place, ...). */
+  groupRankings: Record<string, string[]>;
+  /** Playoff slot key (e.g. 'QF-1', 'SF-1', 'FINAL') -> predicted winning teamId. */
+  playoffWinners: Record<string, string>;
+  /** Predicted overall discipline champion teamId. */
+  championTeamId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ScheduleProposalStatus = 'pendiente' | 'aprobada' | 'rechazada' | 'cancelada';
+
+export interface MatchScheduleProposal {
+  id: string;
+  temporada: string;
+  matchId: string;
+  disciplineId: DisciplineId;
+  homeTeamId: string;
+  awayTeamId: string;
+  proposedByUid: string;
+  proposedByName: string;
+  proposedByTeamId: string;
+  proposedFecha: string;
+  proposedHora: string;
+  proposedCancha: string;
+  note?: string;
+  status: ScheduleProposalStatus;
+  respondedByUid?: string;
+  respondedByName?: string;
+  responseNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NotBotCitation {
   documentTitle: string;
   sectionHeading: string;

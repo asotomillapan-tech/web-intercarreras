@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Hash,
   Lock,
+  QrCode,
   RotateCcw,
   Search,
   SkipForward,
@@ -23,7 +24,9 @@ import {
   setTeamAttendanceAll,
   togglePlayerAttendance,
 } from '../domain/attendanceEngine';
+import type { PlayerDisciplineAlert } from '../domain/disciplineAlertsEngine';
 import type { Match, Player, Team } from '../types/tournament';
+import { QrCheckInModal } from './QrCheckInModal';
 
 interface MatchAttendancePanelProps {
   match: Match;
@@ -33,6 +36,7 @@ interface MatchAttendancePanelProps {
   awayRoster: Player[];
   recorderName?: string;
   canEdit: boolean;
+  disciplineAlertsByPlayerId?: Record<string, PlayerDisciplineAlert>;
   onUpdateMatch: (match: Match) => void;
   onUsePresentForLineup?: (side: 'home' | 'away') => void;
 }
@@ -45,6 +49,7 @@ export function MatchAttendancePanel({
   awayRoster,
   recorderName,
   canEdit,
+  disciplineAlertsByPlayerId,
   onUpdateMatch,
   onUsePresentForLineup,
 }: MatchAttendancePanelProps) {
@@ -55,6 +60,7 @@ export function MatchAttendancePanel({
   const [activeSide, setActiveSide] = useState<'home' | 'away'>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [omitNoteDraft, setOmitNoteDraft] = useState(attendance.notes ?? '');
+  const [qrModalOpen, setQrModalOpen] = useState(false);
 
   useEffect(() => {
     const norm = getNormalizedMatchAttendance(match);
@@ -202,6 +208,40 @@ export function MatchAttendancePanel({
     setExpanded(true);
   };
 
+  const allPresentSet = useMemo(() => {
+    const merged = new Set<string>(attendance.homePresentIds);
+    for (const id of attendance.awayPresentIds) merged.add(id);
+    return merged;
+  }, [attendance.homePresentIds, attendance.awayPresentIds]);
+
+  const handleConfirmQrPresent = (params: {
+    player: Player;
+    side: 'home' | 'away';
+    overrideDorsal?: number | null;
+  }) => {
+    if (!canEdit) return;
+    let nextMatch = match;
+    const targetPresentSet = params.side === 'home' ? homePresentSet : awayPresentSet;
+    if (!targetPresentSet.has(params.player.id)) {
+      nextMatch = togglePlayerAttendance({
+        match: nextMatch,
+        side: params.side,
+        playerId: params.player.id,
+        recorderName,
+      });
+    }
+    if (params.overrideDorsal !== undefined) {
+      nextMatch = setPlayerMatchDorsal({
+        match: nextMatch,
+        playerId: params.player.id,
+        dorsal: params.overrideDorsal,
+        recorderName,
+      });
+    }
+    onUpdateMatch(nextMatch);
+    setActiveSide(params.side);
+  };
+
   return (
     <section
       data-testid="match-attendance-panel"
@@ -250,6 +290,16 @@ export function MatchAttendancePanel({
 
         {canEdit && (
           <div className="flex items-center gap-2 shrink-0">
+            {attendance.status !== 'OMITIDA' && (
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>Escanear QR</span>
+              </button>
+            )}
             {attendance.status === 'OMITIDA' ? (
               <button
                 type="button"
@@ -548,6 +598,18 @@ export function MatchAttendancePanel({
           )}
         </div>
       )}
+      <QrCheckInModal
+        isOpen={qrModalOpen}
+        match={match}
+        homeTeam={homeTeam}
+        awayTeam={awayTeam}
+        homeRoster={homeRoster}
+        awayRoster={awayRoster}
+        presentIds={allPresentSet}
+        disciplineAlertsByPlayerId={disciplineAlertsByPlayerId}
+        onConfirmPlayerPresent={handleConfirmQrPresent}
+        onClose={() => setQrModalOpen(false)}
+      />
     </section>
   );
 }

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Lock,
+  Monitor,
   Newspaper,
   Power,
   RefreshCw,
@@ -128,6 +129,9 @@ const RefereeAssignmentPanel = lazy(() =>
 const ClaimsPanel = lazy(() =>
   import('./ClaimsPanel').then((m) => ({ default: m.ClaimsPanel }))
 );
+const FixtureGeneratorPanel = lazy(() =>
+  import('./FixtureGeneratorPanel').then((m) => ({ default: m.FixtureGeneratorPanel }))
+);
 
 export type PanelSubTab =
   | 'resumen'
@@ -138,6 +142,7 @@ export type PanelSubTab =
   | 'portada'
   | 'noticias'
   | 'partidos'
+  | 'fixture'
   | 'equipos'
   | 'jugadores'
   | 'votaciones'
@@ -231,6 +236,7 @@ interface AdminRefereeViewProps {
     seasonLaunchDateISO: string | null;
   }) => Promise<void>;
   onPreviewHome?: () => void;
+  onOpenKiosk?: () => void;
   onRefreshUsers?: () => Promise<void> | void;
   syncHealth: SyncHealthSummary;
   onRetryCloudSync: () => void;
@@ -240,6 +246,7 @@ interface AdminRefereeViewProps {
 const GENERAL_SUB_TABS: PanelSubTab[] = [
   'resumen',
   'partidos',
+  'fixture',
   'equipos',
   'jugadores',
   'formato',
@@ -408,6 +415,7 @@ export function AdminRefereeView({
   onSaveHomeBlocks,
   onSaveSeasonLaunchSettings,
   onPreviewHome,
+  onOpenKiosk,
   onRefreshUsers,
   syncHealth,
   onRetryCloudSync,
@@ -932,6 +940,23 @@ export function AdminRefereeView({
                 >
                   Partidos ({state.matches.length})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('fixture')}
+                  className={subTabClass(effectiveSubTab === 'fixture')}
+                >
+                  Fixture y Horarios
+                </button>
+                {onOpenKiosk && (
+                  <button
+                    type="button"
+                    onClick={onOpenKiosk}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-zinc-200 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Monitor className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                    <span>Pantalla Gigante</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSubTab('equipos')}
@@ -1906,6 +1931,17 @@ export function AdminRefereeView({
             onUpdateMatch={(updated) => onUpdateMatch(updated)}
             onAddMatch={onAddMatch}
           />
+        )}
+
+        {effectivePanel === 'general' && effectiveSubTab === 'fixture' && canGeneral && (
+          <Suspense fallback={<SectionLoadingFallback label="Cargando generador de fixture..." />}>
+            <FixtureGeneratorPanel
+              state={state}
+              onAddMatch={(m) => onAddMatch?.(m)}
+              onUpdateMatch={(updated) => onUpdateMatch(updated)}
+              onUpdateTeam={onUpdateTeam}
+            />
+          </Suspense>
         )}
 
         {effectivePanel === 'general' && effectiveSubTab === 'equipos' && canGeneral && (
