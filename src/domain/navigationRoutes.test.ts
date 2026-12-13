@@ -29,6 +29,7 @@ describe('navigationRoutes', () => {
         ['minijuegos', '/minijuegos'],
         ['galeria', '/galeria'],
         ['bases', '/bases'],
+        ['bolsa', '/bolsa'],
         ['inscripciones', '/inscripciones'],
       ]
     );

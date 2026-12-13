@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Image as ImageIcon,
   Lock,
   MapPin,
   Repeat2,
@@ -49,6 +50,7 @@ interface MatchMvpModalProps {
   onVoteMvp: (match: Match, player: Player) => void;
   onOpenAuth: () => void;
   onOpenMatchInReferee?: (matchId: string) => void;
+  onOpenGraphicsStudio?: (match: Match) => void;
   onToggleFavoriteTeam?: (teamId: string) => void;
   onLoadTeamPlayers?: (teamId: string, disciplineId?: DisciplineId) => Promise<Player[]>;
   potmVotingEnabled?: boolean;
@@ -66,6 +68,7 @@ export function MatchMvpModal({
   onVoteMvp,
   onOpenAuth,
   onOpenMatchInReferee,
+  onOpenGraphicsStudio,
   onToggleFavoriteTeam,
   onLoadTeamPlayers,
   potmVotingEnabled = true,
@@ -168,6 +171,17 @@ export function MatchMvpModal({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {onOpenGraphicsStudio && (
+                <button
+                  type="button"
+                  onClick={() => onOpenGraphicsStudio(match)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#707ef9]/15 hover:bg-[#707ef9]/25 border border-[#707ef9]/35 text-xs font-medium text-[#c8ceff] hover:text-white transition-colors cursor-pointer"
+                  title="Abrir editor de gráficas 9:16 y 3:4 para este partido"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Crear gráfica</span>
+                </button>
+              )}
               <ShareEntityLinkButton
                 entityType="match"
                 entityId={match.id}

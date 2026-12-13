@@ -143,6 +143,9 @@ const AdminEvaluationsSummaryPanel = lazy(() =>
 const PlayerLinkRequestsPanel = lazy(() =>
   import('./PlayerLinkRequestsPanel').then((m) => ({ default: m.PlayerLinkRequestsPanel }))
 );
+const MatchGraphicsStudio = lazy(() =>
+  import('./MatchGraphicsStudio').then((m) => ({ default: m.MatchGraphicsStudio }))
+);
 
 export type PanelSubTab =
   | 'resumen'
@@ -151,6 +154,7 @@ export type PanelSubTab =
   | 'evaluaciones'
   | 'reclamos'
   | 'galeria'
+  | 'graficas'
   | 'portada'
   | 'auspiciadores'
   | 'noticias'
@@ -271,7 +275,7 @@ const GENERAL_SUB_TABS: PanelSubTab[] = [
   'sheets',
 ];
 
-const PRESS_SUB_TABS: PanelSubTab[] = ['galeria', 'noticias'];
+const PRESS_SUB_TABS: PanelSubTab[] = ['galeria', 'noticias', 'graficas'];
 const REFEREE_SUB_TABS: PanelSubTab[] = ['designaciones', 'arbitro', 'evaluaciones', 'reclamos'];
 
 function resolvePanelForSubTab(subTab: PanelSubTab): OfficialPanelId {
@@ -1064,6 +1068,13 @@ export function AdminRefereeView({
                     Noticias ({state.news.length})
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setSubTab('graficas')}
+                  className={subTabClass(effectiveSubTab === 'graficas')}
+                >
+                  Editor de Gráficas
+                </button>
               </>
             )}
 
@@ -1763,6 +1774,10 @@ export function AdminRefereeView({
               onDeleteNews={onDeleteNews}
             />
           )}
+
+        {effectivePanel === 'prensa' && effectiveSubTab === 'graficas' && canPress && (
+          <MatchGraphicsStudio state={state} />
+        )}
 
         {/* ================= ADMINISTRACIÓN GENERAL ================= */}
         {effectivePanel === 'general' && effectiveSubTab === 'resumen' && canGeneral && (() => {

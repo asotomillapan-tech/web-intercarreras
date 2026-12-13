@@ -78,6 +78,11 @@ import type {
   DisciplineFormatConfig,
   DisciplineId,
   DisciplineTotyConfig,
+  FreeAgentInvitation,
+  FreeAgentInvitationStatus,
+  FreeAgentListing,
+  FreeAgentStatus,
+  FreeAgentVerifiedStats,
   LeyendasLeaderboardEntry,
   Match,
   MatchDelegateEvaluation,
@@ -89,6 +94,7 @@ import type {
   PlayerLinkRequest,
   PlayerLinkRequestStatus,
   SponsorBenefitItem,
+  TeamVacancy,
   TournamentClaim,
   Player,
   PlayerStats,
@@ -100,8 +106,71 @@ import type {
   TotyBallotRecord,
   TournamentState,
   TransferRecord,
+  UserNotificationCategory,
+  UserNotificationItem,
   UserRole,
 } from '../src/types/tournament';
+
+async function pushUserNotification(
+  client: Client,
+  params: {
+    userUid: string;
+    category: UserNotificationCategory;
+    title: string;
+    body: string;
+    actionSection?: string;
+    actionLabel?: string;
+    relatedId?: string;
+  }
+): Promise<void> {
+  const targetUid = String(params.userUid || '').trim();
+  if (!targetUid) return;
+  try {
+    const now = new Date().toISOString();
+    const id = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const item: UserNotificationItem = {
+      id,
+      userUid: targetUid,
+      category: params.category,
+      title: String(params.title || '').trim().slice(0, 120),
+      body: String(params.body || '').trim().slice(0, 360),
+      actionSection: params.actionSection ? String(params.actionSection).slice(0, 40) : undefined,
+      actionLabel: params.actionLabel ? String(params.actionLabel).slice(0, 48) : undefined,
+      relatedId: params.relatedId ? String(params.relatedId).slice(0, 80) : undefined,
+      isRead: false,
+      createdAt: now,
+    };
+    await client.execute({
+      sql: `INSERT INTO user_notifications (id, user_uid, category, is_read, data_json, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)`,
+      args: [id, targetUid, item.category, JSON.stringify(item), now],
+    });
+  } catch (err) {
+    console.warn('[Turso] pushUserNotification warning:', err);
+  }
+}
+
+async function notifyTeamDelegates(
+  client: Client,
+  teamId: string,
+  excludeUid: string | null,
+  payload: Omit<Parameters<typeof pushUserNotification>[1], 'userUid'>
+): Promise<void> {
+  if (!teamId) return;
+  try {
+    const rs = await client.execute({
+      sql: 'SELECT uid FROM users WHERE delegated_team_id = ? LIMIT 10',
+      args: [teamId],
+    });
+    for (const row of rs.rows) {
+      const uid = String(row.uid || '').trim();
+      if (!uid || (excludeUid && uid === excludeUid)) continue;
+      await pushUserNotification(client, { ...payload, userUid: uid });
+    }
+  } catch (err) {
+    console.warn('[Turso] notifyTeamDelegates warning:', err);
+  }
+}
 
 export interface VerifiedFirebaseUser {
   uid: string;
@@ -4738,6 +4807,28 @@ export function createTursoRouter({
         args: [updated.status, JSON.stringify(updated), now, id],
       });
 
+      if (updated.submittedByUid && updated.submittedByUid !== actor.uid) {
+        const statusText =
+          updated.status === 'acogido'
+            ? 'fue acogido'
+            : updated.status === 'rechazado'
+            ? 'fue rechazado'
+            : updated.status === 'en_revision'
+            ? 'pasó a revisión'
+            : 'fue actualizado';
+        await pushUserNotification(client, {
+          userUid: updated.submittedByUid,
+          category: 'claim',
+          title: `Tu reclamo ${statusText}`,
+          body: updated.resolutionNote
+            ? `Resolución: ${updated.resolutionNote}`
+            : `La Organización actualizó el estado de tu reclamo (${updated.category || 'Reclamo oficial'}).`,
+          actionSection: 'delegado',
+          actionLabel: 'Ver estado en Portal',
+          relatedId: updated.id,
+        });
+      }
+
       res.json({ ok: true, claim: updated });
     } catch (err) {
       console.error('[Turso] PATCH /claims/:id failed:', err);
@@ -5145,6 +5236,19 @@ export function createTursoRouter({
         ],
       });
 
+      const counterpartTeamId =
+        proposal.proposedByTeamId === proposal.homeTeamId
+          ? proposal.awayTeamId
+          : proposal.homeTeamId;
+      await notifyTeamDelegates(client, counterpartTeamId, actor.uid, {
+        category: 'schedule_proposal',
+        title: 'Nueva propuesta de programación',
+        body: `${proposal.proposedByName} propuso jugar el ${proposal.proposedFecha} a las ${proposal.proposedHora} en ${proposal.proposedCancha}.`,
+        actionSection: 'delegado',
+        actionLabel: 'Responder propuesta',
+        relatedId: proposal.id,
+      });
+
       res.status(201).json({ ok: true, proposal });
     } catch (err) {
       console.error('[Turso] POST /schedule-proposals failed:', err);
@@ -5287,6 +5391,24 @@ export function createTursoRouter({
         sql: 'UPDATE schedule_proposals SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
         args: [updatedProposal.status, JSON.stringify(updatedProposal), now, id],
       });
+
+      if (existing.proposedByUid && existing.proposedByUid !== actor.uid) {
+        const verdict =
+          action === 'accept'
+            ? 'fue aprobada y el partido quedó reprogramado'
+            : action === 'reject'
+            ? 'fue rechazada'
+            : 'fue cancelada';
+        await pushUserNotification(client, {
+          userUid: existing.proposedByUid,
+          category: 'schedule_proposal',
+          title: `Propuesta de horario ${action === 'accept' ? 'confirmada' : 'actualizada'}`,
+          body: `Tu propuesta (${existing.proposedFecha} ${existing.proposedHora}, ${existing.proposedCancha}) ${verdict}.${responseNote ? ` Nota: ${responseNote}` : ''}`,
+          actionSection: 'delegado',
+          actionLabel: 'Ir al Portal Delegado',
+          relatedId: updatedProposal.id,
+        });
+      }
 
       res.json({ ok: true, proposal: updatedProposal, updatedMatch });
     } catch (err) {
@@ -5726,6 +5848,22 @@ export function createTursoRouter({
       await client.execute({
         sql: 'UPDATE player_link_requests SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
         args: [updatedRequest.status, JSON.stringify(updatedRequest), now, existing.id],
+      });
+
+      await pushUserNotification(client, {
+        userUid: existing.userUid,
+        category: 'player_link',
+        title:
+          action === 'approve'
+            ? '¡Cuenta vinculada a tu ficha oficial!'
+            : 'Solicitud de vinculación rechazada',
+        body:
+          action === 'approve'
+            ? `Se aprobó la vinculación con la ficha de ${existing.playerName}. Ya puedes ver tus estadísticas y editar tu perfil.`
+            : `Tu solicitud para vincular la ficha de ${existing.playerName} fue rechazada.${reviewNote ? ` Motivo: ${reviewNote}` : ''}`,
+        actionSection: 'cuenta',
+        actionLabel: 'Abrir Mi Cuenta',
+        relatedId: existing.id,
       });
 
       res.json({ ok: true, request: updatedRequest });
@@ -6176,6 +6314,736 @@ export function createTursoRouter({
       res.status(500).json({ error: 'No se pudo registrar la visita.' });
     }
   });
+
+  // =========================================================================
+  // PERSISTENT USER NOTIFICATIONS INBOX
+  // =========================================================================
+  router.get('/notifications', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const uid = req.firebaseUser.uid;
+      const rs = await client.execute({
+        sql: `SELECT id, is_read, data_json, created_at
+              FROM user_notifications
+              WHERE user_uid = ?
+              ORDER BY created_at DESC
+              LIMIT 60`,
+        args: [uid],
+      });
+      const notifications: UserNotificationItem[] = [];
+      let unreadCount = 0;
+      for (const row of rs.rows) {
+        const parsed = safeParseJson<UserNotificationItem | null>(row.data_json, null);
+        if (!parsed) continue;
+        const isRead = Number(row.is_read) === 1;
+        if (!isRead) unreadCount += 1;
+        notifications.push({
+          ...parsed,
+          id: String(row.id || parsed.id),
+          isRead,
+          createdAt: String(row.created_at || parsed.createdAt),
+        });
+      }
+      res.json({ ok: true, notifications, unreadCount });
+    } catch (err) {
+      console.error('[Turso] GET /notifications failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar las notificaciones.' });
+    }
+  });
+
+  router.patch('/notifications/:id/read', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidEntityId(id)) {
+        res.status(400).json({ error: 'ID de notificación inválido.' });
+        return;
+      }
+      const uid = req.firebaseUser.uid;
+      await client.execute({
+        sql: 'UPDATE user_notifications SET is_read = 1 WHERE id = ? AND user_uid = ?',
+        args: [id, uid],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] PATCH /notifications/:id/read failed:', err);
+      res.status(500).json({ error: 'No se pudo marcar como leída.' });
+    }
+  });
+
+  router.post('/notifications/read-all', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      await client.execute({
+        sql: 'UPDATE user_notifications SET is_read = 1 WHERE user_uid = ? AND is_read = 0',
+        args: [req.firebaseUser.uid],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] POST /notifications/read-all failed:', err);
+      res.status(500).json({ error: 'No se pudieron actualizar las notificaciones.' });
+    }
+  });
+
+  // =========================================================================
+  // FREE AGENTS EXCHANGE ("BOLSA DE JUGADORES LIBRES & VACANTES")
+  // =========================================================================
+  const VALID_FREE_AGENT_STATUSES = new Set<FreeAgentStatus>(['disponible', 'en_prueba', 'fichado']);
+
+  async function resolveOptionalActor(
+    client: Client,
+    req: AuthedRequest
+  ): Promise<AppUserProfile | null> {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    try {
+      const decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+      return await resolveActorProfile(client, decoded);
+    } catch {
+      return null;
+    }
+  }
+
+  async function enrichVerifiedPlayerStats(
+    client: Client,
+    linkedPlayerId?: string
+  ): Promise<FreeAgentVerifiedStats | undefined> {
+    if (!linkedPlayerId) return undefined;
+    try {
+      const pRs = await client.execute({
+        sql: 'SELECT team_id, discipline_id, data_json FROM players WHERE id = ? LIMIT 1',
+        args: [linkedPlayerId],
+      });
+      if (pRs.rows.length === 0) return undefined;
+      const player = safeParseJson<Player | null>(pRs.rows[0].data_json, null);
+      if (!player) return undefined;
+      let teamName: string | undefined;
+      if (player.teamId) {
+        const tRs = await client.execute({
+          sql: 'SELECT nombre FROM teams WHERE id = ? LIMIT 1',
+          args: [player.teamId],
+        });
+        if (tRs.rows.length > 0) teamName = String(tRs.rows[0].nombre || '');
+      }
+      return {
+        playerId: player.id,
+        teamName,
+        disciplineId: player.disciplineId,
+        partidosJugados: player.stats?.partidosJugados ?? 0,
+        goles: player.stats?.goles ?? 0,
+        asistencias: player.stats?.asistencias ?? 0,
+        puntos: player.stats?.puntos ?? 0,
+        mvpAwards: 0,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  router.get('/free-agents', async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveOptionalActor(client, req);
+      const canViewContact = Boolean(
+        actor && (actor.role === 'delegado' || isAdminOrModeratorRole(actor.role))
+      );
+
+      const [listingsRs, vacanciesRs] = await Promise.all([
+        client.execute({
+          sql: 'SELECT data_json, active, status, user_uid FROM free_agent_listings ORDER BY updated_at DESC LIMIT 200',
+          args: [],
+        }),
+        client.execute({
+          sql: 'SELECT data_json FROM team_vacancies WHERE active = 1 ORDER BY updated_at DESC LIMIT 120',
+          args: [],
+        }),
+      ]);
+
+      const listings: FreeAgentListing[] = [];
+      let myListing: FreeAgentListing | null = null;
+
+      for (const row of listingsRs.rows) {
+        const parsed = safeParseJson<FreeAgentListing | null>(row.data_json, null);
+        if (!parsed) continue;
+        const isActive = Number(row.active) === 1;
+        const isOwner = Boolean(actor && actor.uid === parsed.userUid);
+        const sanitized: FreeAgentListing = {
+          ...parsed,
+          active: isActive,
+          status: (String(row.status || parsed.status || 'disponible') as FreeAgentStatus),
+          hasContactInfo: Boolean(parsed.contactInfo && parsed.contactInfo.trim().length > 0),
+          contactInfo: canViewContact || isOwner ? parsed.contactInfo : undefined,
+        };
+        if (isOwner) {
+          myListing = sanitized;
+        }
+        if (isActive) {
+          listings.push(sanitized);
+        }
+      }
+
+      const vacancies: TeamVacancy[] = [];
+      for (const row of vacanciesRs.rows) {
+        const parsed = safeParseJson<TeamVacancy | null>(row.data_json, null);
+        if (parsed && parsed.active !== false) {
+          vacancies.push(parsed);
+        }
+      }
+
+      res.json({ ok: true, listings, vacancies, myListing, canViewContact });
+    } catch (err) {
+      console.error('[Turso] GET /free-agents failed:', err);
+      res.status(500).json({ error: 'No se pudo cargar la bolsa de jugadores libres.' });
+    }
+  });
+
+  router.put('/free-agents/me', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión para publicar tu ficha.' });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const carrera = String(body.carrera || '').trim().slice(0, 90);
+      const facultad = String(body.facultad || '').trim().slice(0, 90);
+      const rawDisciplines = Array.isArray(body.disciplines) ? body.disciplines : [];
+      const disciplines = Array.from(
+        new Set(
+          rawDisciplines
+            .map((d) => String(d || '').trim())
+            .filter((d): d is DisciplineId => isValidDisciplineId(d))
+        )
+      ).slice(0, 8);
+      const rawPositions = Array.isArray(body.positions) ? body.positions : [];
+      const positions = Array.from(
+        new Set(
+          rawPositions
+            .map((p) => String(p || '').trim().slice(0, 40))
+            .filter(Boolean)
+        )
+      ).slice(0, 6);
+      const availability = String(body.availability || '').trim().slice(0, 140);
+      const bio = String(body.bio || '').trim().slice(0, 400);
+      const contactInfo = String(body.contactInfo || '').trim().slice(0, 140);
+      const esSeleccionadoUfro = Boolean(body.esSeleccionadoUfro);
+      const rawStatus = String(body.status || 'disponible').trim() as FreeAgentStatus;
+      const status: FreeAgentStatus = VALID_FREE_AGENT_STATUSES.has(rawStatus)
+        ? rawStatus
+        : 'disponible';
+      const active = body.active !== false;
+
+      if (!carrera || disciplines.length === 0 || positions.length === 0) {
+        res.status(400).json({
+          error: 'Debes indicar tu carrera, al menos una disciplina y una posición.',
+        });
+        return;
+      }
+
+      const existingRs = await client.execute({
+        sql: 'SELECT id, created_at FROM free_agent_listings WHERE user_uid = ? LIMIT 1',
+        args: [actor.uid],
+      });
+      const now = new Date().toISOString();
+      const id =
+        existingRs.rows.length > 0
+          ? String(existingRs.rows[0].id)
+          : `fa_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const createdAt =
+        existingRs.rows.length > 0 ? String(existingRs.rows[0].created_at || now) : now;
+
+      const verifiedStats = await enrichVerifiedPlayerStats(client, actor.linkedPlayerId);
+
+      const listing: FreeAgentListing = {
+        id,
+        userUid: actor.uid,
+        displayName: (actor.displayName || actor.email?.split('@')[0] || 'Estudiante UFRO').slice(
+          0,
+          80
+        ),
+        carrera,
+        facultad: facultad || 'UFRO',
+        disciplines,
+        positions,
+        availability: availability || 'Por coordinar',
+        bio,
+        esSeleccionadoUfro,
+        contactInfo: contactInfo || undefined,
+        hasContactInfo: Boolean(contactInfo),
+        photoUrl: actor.photoURL,
+        linkedPlayerId: actor.linkedPlayerId,
+        verifiedStats,
+        status,
+        active,
+        createdAt,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO free_agent_listings (id, user_uid, active, status, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(user_uid) DO UPDATE SET
+                active = excluded.active,
+                status = excluded.status,
+                data_json = excluded.data_json,
+                updated_at = excluded.updated_at`,
+        args: [id, actor.uid, active ? 1 : 0, status, JSON.stringify(listing), createdAt, now],
+      });
+
+      res.json({ ok: true, listing });
+    } catch (err) {
+      console.error('[Turso] PUT /free-agents/me failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar tu ficha de jugador libre.' });
+    }
+  });
+
+  router.delete('/free-agents/me', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      await client.execute({
+        sql: 'DELETE FROM free_agent_listings WHERE user_uid = ?',
+        args: [req.firebaseUser.uid],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] DELETE /free-agents/me failed:', err);
+      res.status(500).json({ error: 'No se pudo retirar tu ficha.' });
+    }
+  });
+
+  router.post('/team-vacancies', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      const isOfficial = Boolean(actor && isAdminOrModeratorRole(actor.role));
+      if (!actor || (!isOfficial && actor.role !== 'delegado')) {
+        res.status(403).json({
+          error: 'Solo delegados de equipo o Administración pueden publicar vacantes.',
+        });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const targetTeamId = isOfficial
+        ? String(body.teamId || actor.delegatedTeamId || '').trim()
+        : String(actor.delegatedTeamId || '').trim();
+      if (!targetTeamId || !isValidEntityId(targetTeamId)) {
+        res.status(400).json({
+          error: 'Tu cuenta debe tener un equipo asignado para publicar vacantes.',
+        });
+        return;
+      }
+
+      const teamRs = await client.execute({
+        sql: 'SELECT data_json FROM teams WHERE id = ? LIMIT 1',
+        args: [targetTeamId],
+      });
+      if (teamRs.rows.length === 0) {
+        res.status(404).json({ error: 'Equipo no encontrado.' });
+        return;
+      }
+      const team = safeParseJson<Team | null>(teamRs.rows[0].data_json, null);
+      if (!team) {
+        res.status(404).json({ error: 'Datos de equipo no disponibles.' });
+        return;
+      }
+
+      const rawPos = Array.isArray(body.positionsNeeded) ? body.positionsNeeded : [];
+      const positionsNeeded = Array.from(
+        new Set(rawPos.map((p) => String(p || '').trim().slice(0, 40)).filter(Boolean))
+      ).slice(0, 6);
+      const slotsAvailable = Math.max(1, Math.min(10, Math.round(Number(body.slotsAvailable) || 1)));
+      const requirements = String(body.requirements || '').trim().slice(0, 260);
+      const scheduleNote = String(body.scheduleNote || '').trim().slice(0, 140);
+
+      if (positionsNeeded.length === 0) {
+        res.status(400).json({ error: 'Indica al menos una posición que busca tu equipo.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const id = `vac_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const vacancy: TeamVacancy = {
+        id,
+        teamId: team.id,
+        teamName: team.nombre,
+        carrera: team.carrera || team.nombre,
+        disciplineId: team.disciplineId,
+        positionsNeeded,
+        slotsAvailable,
+        requirements: requirements || undefined,
+        scheduleNote: scheduleNote || undefined,
+        createdByUid: actor.uid,
+        createdByName: (actor.displayName || actor.email || 'Delegado UFRO').slice(0, 80),
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO team_vacancies (id, team_id, discipline_id, active, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, 1, ?, ?, ?)`,
+        args: [id, team.id, team.disciplineId, JSON.stringify(vacancy), now, now],
+      });
+
+      res.status(201).json({ ok: true, vacancy });
+    } catch (err) {
+      console.error('[Turso] POST /team-vacancies failed:', err);
+      res.status(500).json({ error: 'No se pudo publicar la vacante.' });
+    }
+  });
+
+  router.delete('/team-vacancies/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client || !req.firebaseUser) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      const isOfficial = Boolean(actor && isAdminOrModeratorRole(actor.role));
+      if (!actor || (!isOfficial && actor.role !== 'delegado')) {
+        res.status(403).json({ error: 'Sin permisos para eliminar vacantes.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
+      if (!isValidEntityId(id)) {
+        res.status(400).json({ error: 'ID de vacante inválido.' });
+        return;
+      }
+      const existingRs = await client.execute({
+        sql: 'SELECT team_id FROM team_vacancies WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      if (existingRs.rows.length === 0) {
+        res.status(404).json({ error: 'Vacante no encontrada.' });
+        return;
+      }
+      const ownerTeamId = String(existingRs.rows[0].team_id || '');
+      if (!isOfficial && actor.delegatedTeamId !== ownerTeamId) {
+        res.status(403).json({ error: 'Solo puedes eliminar vacantes de tu propio equipo.' });
+        return;
+      }
+      await client.execute({
+        sql: 'DELETE FROM team_vacancies WHERE id = ?',
+        args: [id],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] DELETE /team-vacancies/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo eliminar la vacante.' });
+    }
+  });
+
+  router.post(
+    '/free-agents/:listingId/invite',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const client = await getDbOrRespond(res);
+      if (!client || !req.firebaseUser) return;
+      try {
+        const actor = await resolveActorProfile(client, req.firebaseUser);
+        const isOfficial = Boolean(actor && isAdminOrModeratorRole(actor.role));
+        if (!actor || (!isOfficial && actor.role !== 'delegado')) {
+          res.status(403).json({
+            error: 'Solo delegados de equipo o Administración pueden invitar jugadores.',
+          });
+          return;
+        }
+        const listingId = String(req.params.listingId || '').trim();
+        if (!isValidEntityId(listingId)) {
+          res.status(400).json({ error: 'ID de ficha inválido.' });
+          return;
+        }
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        const targetTeamId = isOfficial
+          ? String(body.teamId || actor.delegatedTeamId || '').trim()
+          : String(actor.delegatedTeamId || '').trim();
+        const message = String(body.message || '').trim().slice(0, 360);
+        if (!targetTeamId || !isValidEntityId(targetTeamId)) {
+          res.status(400).json({ error: 'Debes indicar un equipo válido para enviar la invitación.' });
+          return;
+        }
+        if (message.length < 6) {
+          res.status(400).json({ error: 'Escribe un mensaje breve de invitación para el jugador.' });
+          return;
+        }
+
+        const [listingRs, teamRs] = await Promise.all([
+          client.execute({
+            sql: 'SELECT data_json, active FROM free_agent_listings WHERE id = ? LIMIT 1',
+            args: [listingId],
+          }),
+          client.execute({
+            sql: 'SELECT data_json FROM teams WHERE id = ? LIMIT 1',
+            args: [targetTeamId],
+          }),
+        ]);
+        if (listingRs.rows.length === 0 || Number(listingRs.rows[0].active) !== 1) {
+          res.status(404).json({ error: 'La ficha de jugador libre ya no está disponible.' });
+          return;
+        }
+        if (teamRs.rows.length === 0) {
+          res.status(404).json({ error: 'Equipo no encontrado.' });
+          return;
+        }
+        const listing = safeParseJson<FreeAgentListing | null>(listingRs.rows[0].data_json, null);
+        const team = safeParseJson<Team | null>(teamRs.rows[0].data_json, null);
+        if (!listing || !team) {
+          res.status(404).json({ error: 'No se pudo leer la ficha o el equipo.' });
+          return;
+        }
+        if (listing.userUid === actor.uid) {
+          res.status(400).json({ error: 'No puedes enviarte una invitación a ti mismo.' });
+          return;
+        }
+
+        const dupRs = await client.execute({
+          sql: "SELECT id FROM free_agent_invitations WHERE listing_id = ? AND team_id = ? AND status = 'pendiente' LIMIT 1",
+          args: [listing.id, team.id],
+        });
+        if (dupRs.rows.length > 0) {
+          res.status(409).json({
+            error: 'Tu equipo ya tiene una invitación pendiente para este jugador.',
+          });
+          return;
+        }
+
+        const now = new Date().toISOString();
+        const id = `fainv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const invitation: FreeAgentInvitation = {
+          id,
+          listingId: listing.id,
+          studentUid: listing.userUid,
+          studentName: listing.displayName,
+          teamId: team.id,
+          teamName: team.nombre,
+          disciplineId: team.disciplineId,
+          invitedByUid: actor.uid,
+          invitedByName: (actor.displayName || actor.email || 'Delegado UFRO').slice(0, 80),
+          message,
+          status: 'pendiente',
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await client.execute({
+          sql: `INSERT INTO free_agent_invitations
+                (id, listing_id, student_uid, team_id, status, data_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'pendiente', ?, ?, ?)`,
+          args: [id, listing.id, listing.userUid, team.id, JSON.stringify(invitation), now, now],
+        });
+
+        await pushUserNotification(client, {
+          userUid: listing.userUid,
+          category: 'free_agent',
+          title: `${team.nombre} te invitó a probar/jugar`,
+          body: `${invitation.invitedByName}: "${message}"`,
+          actionSection: 'bolsa',
+          actionLabel: 'Ver invitación en Bolsa',
+          relatedId: invitation.id,
+        });
+
+        res.status(201).json({ ok: true, invitation });
+      } catch (err) {
+        console.error('[Turso] POST /free-agents/:listingId/invite failed:', err);
+        res.status(500).json({ error: 'No se pudo enviar la invitación.' });
+      }
+    }
+  );
+
+  router.get(
+    '/free-agents/invitations',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const client = await getDbOrRespond(res);
+      if (!client || !req.firebaseUser) return;
+      try {
+        const actor = await resolveActorProfile(client, req.firebaseUser);
+        if (!actor) {
+          res.status(401).json({ error: 'Debes iniciar sesión.' });
+          return;
+        }
+        const isOfficial = isAdminOrModeratorRole(actor.role);
+        let rs;
+        if (isOfficial) {
+          rs = await client.execute({
+            sql: 'SELECT data_json FROM free_agent_invitations ORDER BY created_at DESC LIMIT 120',
+            args: [],
+          });
+        } else if (actor.role === 'delegado' && actor.delegatedTeamId) {
+          rs = await client.execute({
+            sql: `SELECT data_json FROM free_agent_invitations
+                  WHERE student_uid = ? OR team_id = ?
+                  ORDER BY created_at DESC LIMIT 80`,
+            args: [actor.uid, actor.delegatedTeamId],
+          });
+        } else {
+          rs = await client.execute({
+            sql: `SELECT data_json FROM free_agent_invitations
+                  WHERE student_uid = ?
+                  ORDER BY created_at DESC LIMIT 60`,
+            args: [actor.uid],
+          });
+        }
+
+        const invitations: FreeAgentInvitation[] = [];
+        for (const row of rs.rows) {
+          const parsed = safeParseJson<FreeAgentInvitation | null>(row.data_json, null);
+          if (parsed) invitations.push(parsed);
+        }
+        res.json({ ok: true, invitations });
+      } catch (err) {
+        console.error('[Turso] GET /free-agents/invitations failed:', err);
+        res.status(500).json({ error: 'No se pudieron cargar las invitaciones.' });
+      }
+    }
+  );
+
+  router.patch(
+    '/free-agents/invitations/:id',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const client = await getDbOrRespond(res);
+      if (!client || !req.firebaseUser) return;
+      try {
+        const actor = await resolveActorProfile(client, req.firebaseUser);
+        if (!actor) {
+          res.status(401).json({ error: 'Debes iniciar sesión.' });
+          return;
+        }
+        const id = String(req.params.id || '').trim();
+        if (!isValidEntityId(id)) {
+          res.status(400).json({ error: 'ID de invitación inválido.' });
+          return;
+        }
+
+        const rs = await client.execute({
+          sql: 'SELECT data_json FROM free_agent_invitations WHERE id = ? LIMIT 1',
+          args: [id],
+        });
+        if (rs.rows.length === 0) {
+          res.status(404).json({ error: 'Invitación no encontrada.' });
+          return;
+        }
+        const existing = safeParseJson<FreeAgentInvitation | null>(rs.rows[0].data_json, null);
+        if (!existing || existing.status !== 'pendiente') {
+          res.status(400).json({ error: 'Esta invitación ya fue resuelta.' });
+          return;
+        }
+
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        const action = String(body.action || '').trim();
+        const responseNote =
+          typeof body.responseNote === 'string' ? body.responseNote.trim().slice(0, 260) : undefined;
+        const isOfficial = isAdminOrModeratorRole(actor.role);
+        const isStudent = actor.uid === existing.studentUid;
+        const isTeamSide =
+          isOfficial || actor.uid === existing.invitedByUid || actor.delegatedTeamId === existing.teamId;
+
+        if ((action === 'accept' || action === 'decline') && !isStudent) {
+          res.status(403).json({ error: 'Solo el jugador invitado puede aceptar o rechazar.' });
+          return;
+        }
+        if (action === 'cancel' && !isTeamSide) {
+          res.status(403).json({ error: 'Solo el delegado del equipo o Administración puede cancelar.' });
+          return;
+        }
+        if (action !== 'accept' && action !== 'decline' && action !== 'cancel') {
+          res.status(400).json({ error: 'Acción inválida (accept, decline o cancel).' });
+          return;
+        }
+
+        const now = new Date().toISOString();
+        const nextStatus: FreeAgentInvitationStatus =
+          action === 'accept' ? 'aceptada' : action === 'decline' ? 'rechazada' : 'cancelada';
+        const updated: FreeAgentInvitation = {
+          ...existing,
+          status: nextStatus,
+          responseNote: responseNote || undefined,
+          updatedAt: now,
+        };
+
+        await client.execute({
+          sql: 'UPDATE free_agent_invitations SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
+          args: [updated.status, JSON.stringify(updated), now, id],
+        });
+
+        if (action === 'accept') {
+          const listingRs = await client.execute({
+            sql: 'SELECT data_json FROM free_agent_listings WHERE id = ? LIMIT 1',
+            args: [existing.listingId],
+          });
+          if (listingRs.rows.length > 0) {
+            const listing = safeParseJson<FreeAgentListing | null>(listingRs.rows[0].data_json, null);
+            if (listing) {
+              const updatedListing: FreeAgentListing = {
+                ...listing,
+                status: 'fichado',
+                active: false,
+                updatedAt: now,
+              };
+              await client.execute({
+                sql: "UPDATE free_agent_listings SET active = 0, status = 'fichado', data_json = ?, updated_at = ? WHERE id = ?",
+                args: [JSON.stringify(updatedListing), now, listing.id],
+              });
+            }
+          }
+        }
+
+        if (action === 'accept' || action === 'decline') {
+          await pushUserNotification(client, {
+            userUid: existing.invitedByUid,
+            category: 'free_agent',
+            title:
+              action === 'accept'
+                ? `${existing.studentName} aceptó tu invitación`
+                : `${existing.studentName} declinó tu invitación`,
+            body:
+              action === 'accept'
+                ? `Ya puedes coordinar su incorporación a ${existing.teamName} desde el Portal Delegado.${responseNote ? ` Nota: ${responseNote}` : ''}`
+                : `${existing.studentName} no podrá sumarse a ${existing.teamName} por ahora.${responseNote ? ` Nota: ${responseNote}` : ''}`,
+            actionSection: 'bolsa',
+            actionLabel: 'Abrir Bolsa',
+            relatedId: updated.id,
+          });
+        } else {
+          await pushUserNotification(client, {
+            userUid: existing.studentUid,
+            category: 'free_agent',
+            title: `Invitación de ${existing.teamName} cancelada`,
+            body: `El equipo ${existing.teamName} canceló la invitación enviada anteriormente.`,
+            actionSection: 'bolsa',
+            actionLabel: 'Ver Bolsa',
+            relatedId: updated.id,
+          });
+        }
+
+        res.json({ ok: true, invitation: updated });
+      } catch (err) {
+        console.error('[Turso] PATCH /free-agents/invitations/:id failed:', err);
+        res.status(500).json({ error: 'No se pudo responder la invitación.' });
+      }
+    }
+  );
 
   return router;
 }

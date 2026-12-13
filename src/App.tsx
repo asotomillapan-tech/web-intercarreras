@@ -101,6 +101,14 @@ const AuthModal = lazy(() =>
 const RemindersCenterModal = lazy(() =>
   import('./components/RemindersCenterModal').then((m) => ({ default: m.RemindersCenterModal }))
 );
+const FreeAgentsView = lazy(() =>
+  import('./components/FreeAgentsView').then((m) => ({ default: m.FreeAgentsView }))
+);
+const MatchGraphicsStudioModal = lazy(() =>
+  import('./components/MatchGraphicsStudioModal').then((m) => ({
+    default: m.MatchGraphicsStudioModal,
+  }))
+);
 
 function readSeasonQueryParam(): string | null {
   if (typeof window === 'undefined') return null;
@@ -151,6 +159,23 @@ function AppContent() {
         }
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       }
+    },
+    []
+  );
+
+  const [graphicsStudioState, setGraphicsStudioState] = useState<{
+    open: boolean;
+    matchId: string | null;
+    teamId: string | null;
+  }>({ open: false, matchId: null, teamId: null });
+
+  const handleOpenGraphicsStudio = useCallback(
+    (match?: { id: string } | null, teamId?: string) => {
+      setGraphicsStudioState({
+        open: true,
+        matchId: match?.id ?? null,
+        teamId: teamId ?? null,
+      });
     },
     []
   );
@@ -760,8 +785,17 @@ function AppContent() {
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onNavigate={handleNavigate}
                     onOpenMatchModal={(match) => openMatchModal(match.id)}
+                    onOpenGraphicsStudio={(match, teamId) => handleOpenGraphicsStudio(match, teamId)}
                     onUpdateMatch={handleUpdateMatch}
                     onLoadTeamPlayers={handleLoadTeamPlayers}
+                  />
+                )}
+
+                {activeSection === 'bolsa' && (
+                  <FreeAgentsView
+                    state={activeSeasonState}
+                    currentUser={currentUser}
+                    onOpenAuth={() => setAuthModalOpen(true)}
                   />
                 )}
 
@@ -934,12 +968,26 @@ function AppContent() {
               onVoteMvp={handleVoteMvp}
               onOpenAuth={() => setAuthModalOpen(true)}
               onOpenMatchInReferee={handleOpenMatchInReferee}
+              onOpenGraphicsStudio={(m) => {
+                openMatchModal(null);
+                handleOpenGraphicsStudio(m);
+              }}
               onToggleFavoriteTeam={handleToggleFavoriteTeam}
               onLoadTeamPlayers={handleLoadTeamPlayers}
               potmVotingEnabled={isVotingSectionEnabled(state.votingSections, 'potm')}
             />
           );
         })()}
+
+        {graphicsStudioState.open && (
+          <MatchGraphicsStudioModal
+            open={graphicsStudioState.open}
+            state={displayState}
+            initialMatchId={graphicsStudioState.matchId}
+            restrictToTeamId={graphicsStudioState.teamId}
+            onClose={() => setGraphicsStudioState({ open: false, matchId: null, teamId: null })}
+          />
+        )}
 
         {authModalOpen && (
           <AuthModal

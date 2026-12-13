@@ -7,6 +7,7 @@ export type NavSection =
   | 'minijuegos'
   | 'galeria'
   | 'bases'
+  | 'bolsa'
   | 'inscripciones'
   | 'transferencias'
   | 'transferencias-publicas'
@@ -43,6 +44,7 @@ export const SECTION_ROUTE_PATHS: Record<NavSection, string> = {
   minijuegos: '/minijuegos',
   galeria: '/galeria',
   bases: '/bases',
+  bolsa: '/bolsa',
   inscripciones: '/inscripciones',
   transferencias: '/transferencias',
   'transferencias-publicas': '/transferencias-oficiales',
@@ -63,6 +65,7 @@ export const SECTION_PAGE_TITLES: Record<NavSection, string> = {
   minijuegos: `Minijuegos · ${BASE_SITE_TITLE}`,
   galeria: `Galería · ${BASE_SITE_TITLE}`,
   bases: `Bases y Reglamento · ${BASE_SITE_TITLE}`,
+  bolsa: `Bolsa de Jugadores · ${BASE_SITE_TITLE}`,
   inscripciones: `Inscripciones · ${BASE_SITE_TITLE}`,
   transferencias: `Transferencias · ${BASE_SITE_TITLE}`,
   'transferencias-publicas': `Transferencias Oficiales · ${BASE_SITE_TITLE}`,
@@ -86,6 +89,7 @@ export const HEADER_NAV_ITEMS: ReadonlyArray<{ id: NavSection; label: string; hr
   { id: 'minijuegos', label: 'Minijuegos', href: SECTION_ROUTE_PATHS.minijuegos },
   { id: 'galeria', label: 'Galería', href: SECTION_ROUTE_PATHS.galeria },
   { id: 'bases', label: 'Bases', href: SECTION_ROUTE_PATHS.bases },
+  { id: 'bolsa', label: 'Bolsa', href: SECTION_ROUTE_PATHS.bolsa },
   { id: 'inscripciones', label: 'Inscripciones', href: SECTION_ROUTE_PATHS.inscripciones },
 ];
 
@@ -107,6 +111,9 @@ const PATH_TO_SECTION_MAP: Readonly<Record<string, NavSection>> = {
   '/reglamentos': 'bases',
   '/bases-oficiales': 'bases',
   '/notbot': 'bases',
+  '/bolsa': 'bolsa',
+  '/jugadores-libres': 'bolsa',
+  '/bolsa-jugadores': 'bolsa',
   '/inscripciones': 'inscripciones',
   '/transferencias': 'transferencias',
   '/transferencias-oficiales': 'transferencias-publicas',

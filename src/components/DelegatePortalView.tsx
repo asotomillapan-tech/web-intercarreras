@@ -9,10 +9,12 @@ import {
   FileSpreadsheet,
   FileText,
   FileWarning,
+  Image as ImageIcon,
   Loader2,
   MapPin,
   Send,
   ShieldAlert,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -42,6 +44,7 @@ import type {
   TournamentState,
 } from '../types/tournament';
 import { DelegateMatchEvaluationCard } from './DelegateMatchEvaluationCard';
+import { DelegateRosterReadinessCard } from './DelegateRosterReadinessCard';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { PlayerAvatarIdentity } from './PlayerAvatarIdentity';
@@ -54,6 +57,7 @@ interface DelegatePortalViewProps {
   onOpenAuth: () => void;
   onNavigate: (section: NavSection) => void;
   onOpenMatchModal: (match: Match) => void;
+  onOpenGraphicsStudio?: (match?: Match | null, teamId?: string) => void;
   onUpdateMatch: (match: Match) => void;
   onLoadTeamPlayers?: (teamId: string) => Promise<unknown>;
 }
@@ -64,6 +68,7 @@ export function DelegatePortalView({
   onOpenAuth,
   onNavigate,
   onOpenMatchModal,
+  onOpenGraphicsStudio,
   onUpdateMatch,
   onLoadTeamPlayers,
 }: DelegatePortalViewProps) {
@@ -500,6 +505,41 @@ export function DelegatePortalView({
               <span>{feedback.text}</span>
             </div>
           )}
+
+          {/* QUICK DELEGATE TOOLS BAR */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0c0c10] px-5 py-3.5">
+            <p className="text-xs text-zinc-400">
+              Herramientas del delegado para <strong className="text-white">{activeTeam.nombre}</strong>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('bolsa')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-[#707ef9] hover:text-white cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                Bolsa de Jugadores / Vacantes
+              </button>
+              {onOpenGraphicsStudio && (
+                <button
+                  type="button"
+                  onClick={() => onOpenGraphicsStudio(upcomingMatches[0] ?? null, activeTeam.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#707ef9]/20 border border-[#707ef9]/40 px-3 py-1.5 text-xs font-semibold text-[#d3d8ff] transition hover:bg-[#707ef9]/30 hover:text-white cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Editor de Gráficas (9:16 / 3:4)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* PRE-TOURNAMENT ROSTER READINESS TRAFFIC LIGHT */}
+          <DelegateRosterReadinessCard
+            team={activeTeam}
+            teamPlayers={roster}
+            seasonMatches={state.matches}
+            disciplineConfig={state.configs[activeTeam.disciplineId]}
+          />
 
           {/* SECTION 1: DELEGATE MATCH SCHEDULING & UPCOMING MATCHES */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

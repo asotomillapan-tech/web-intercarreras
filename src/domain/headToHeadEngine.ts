@@ -20,6 +20,16 @@ export interface HeadToHeadScorer {
   value: number;
 }
 
+export interface CareerRivalrySummary {
+  homeCareerName: string;
+  awayCareerName: string;
+  totalMatches: number;
+  homeCareerWins: number;
+  draws: number;
+  awayCareerWins: number;
+  disciplinesCount: number;
+}
+
 export interface HeadToHeadSummary {
   totalMatches: number;
   homeWins: number;
@@ -29,6 +39,8 @@ export interface HeadToHeadSummary {
   awayScored: number;
   recentMeetings: HeadToHeadMeeting[];
   topScorers: HeadToHeadScorer[];
+  streakLabel?: string;
+  careerRivalry?: CareerRivalrySummary | null;
 }
 
 function normIdentity(value?: string): string {
@@ -61,9 +73,60 @@ function parseDateMs(fecha?: string, hora?: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function resolveDuelWinner(match: Match, flipped: boolean): 'home' | 'away' | 'draw' {
+  const hScore = flipped ? match.awayScore : match.homeScore;
+  const aScore = flipped ? match.homeScore : match.awayScore;
+  if (hScore > aScore) return 'home';
+  if (aScore > hScore) return 'away';
+  if (match.penaltyScore) {
+    const hPen = flipped ? match.penaltyScore.away : match.penaltyScore.home;
+    const aPen = flipped ? match.penaltyScore.home : match.penaltyScore.away;
+    if (hPen > aPen) return 'home';
+    if (aPen > hPen) return 'away';
+  }
+  return 'draw';
+}
+
+function computeStreakLabel(
+  orderedWinners: Array<'home' | 'away' | 'draw'>,
+  homeName: string,
+  awayName: string
+): string | undefined {
+  if (orderedWinners.length < 2) return undefined;
+  const latest = orderedWinners[0];
+  if (latest === 'draw') {
+    let drawsInRow = 0;
+    for (const w of orderedWinners) {
+      if (w === 'draw') drawsInRow += 1;
+      else break;
+    }
+    return drawsInRow >= 2 ? `${drawsInRow} empates consecutivos` : undefined;
+  }
+
+  let winsInRow = 0;
+  for (const w of orderedWinners) {
+    if (w === latest) winsInRow += 1;
+    else break;
+  }
+  const leaderName = latest === 'home' ? homeName : awayName;
+  if (winsInRow >= 2) {
+    return `${leaderName} suma ${winsInRow} victorias al hilo`;
+  }
+
+  let unbeaten = 0;
+  for (const w of orderedWinners) {
+    if (w === latest || w === 'draw') unbeaten += 1;
+    else break;
+  }
+  if (unbeaten >= 3) {
+    return `${leaderName} invicto en los últimos ${unbeaten} cruces`;
+  }
+  return undefined;
+}
+
 /**
  * Computes multi-season Head-to-Head history between the two teams/careers of a target match,
- * excluding the target match itself unless already finalized (so previews show prior duels).
+ * plus cross-discipline career-vs-career rivalry when both teams represent distinct carreras.
  */
 export function computeHeadToHead(params: {
   targetMatch: Match;
@@ -86,6 +149,7 @@ export function computeHeadToHead(params: {
       awayScored: 0,
       recentMeetings: [],
       topScorers: [],
+      careerRivalry: null,
     };
   }
 
@@ -95,26 +159,53 @@ export function computeHeadToHead(params: {
     ts: number;
   }> = [];
 
+  const homeCareerNorm = normIdentity(currentHome.carrera);
+  const awayCareerNorm = normIdentity(currentAway.carrera);
+  const trackCareerRivalry = Boolean(
+    homeCareerNorm && awayCareerNorm && homeCareerNorm !== awayCareerNorm
+  );
+  let careerTotal = 0;
+  let careerHomeWins = 0;
+  let careerDraws = 0;
+  let careerAwayWins = 0;
+  const careerDisciplines = new Set<string>();
+
   for (const m of allMatches) {
     if (m.id === targetMatch.id) continue;
     if (m.status !== 'FINALIZADO') continue;
-    if (m.disciplineId !== targetMatch.disciplineId) continue;
 
     const mHome = teamMap.get(m.homeTeamId);
     const mAway = teamMap.get(m.awayTeamId);
     if (!mHome || !mAway) continue;
 
-    const sameOrder =
-      teamsShareIdentity(mHome, currentHome) && teamsShareIdentity(mAway, currentAway);
-    const flippedOrder =
-      teamsShareIdentity(mHome, currentAway) && teamsShareIdentity(mAway, currentHome);
+    if (m.disciplineId === targetMatch.disciplineId) {
+      const sameOrder =
+        teamsShareIdentity(mHome, currentHome) && teamsShareIdentity(mAway, currentAway);
+      const flippedOrder =
+        teamsShareIdentity(mHome, currentAway) && teamsShareIdentity(mAway, currentHome);
 
-    if (sameOrder || flippedOrder) {
-      meetings.push({
-        match: m,
-        flipped: !sameOrder && flippedOrder,
-        ts: parseDateMs(m.fecha, m.hora),
-      });
+      if (sameOrder || flippedOrder) {
+        meetings.push({
+          match: m,
+          flipped: !sameOrder && flippedOrder,
+          ts: parseDateMs(m.fecha, m.hora),
+        });
+      }
+    }
+
+    if (trackCareerRivalry) {
+      const mhCareer = normIdentity(mHome.carrera);
+      const maCareer = normIdentity(mAway.carrera);
+      const sameCareerOrder = mhCareer === homeCareerNorm && maCareer === awayCareerNorm;
+      const flippedCareerOrder = mhCareer === awayCareerNorm && maCareer === homeCareerNorm;
+      if (sameCareerOrder || flippedCareerOrder) {
+        careerTotal += 1;
+        careerDisciplines.add(m.disciplineId);
+        const w = resolveDuelWinner(m, !sameCareerOrder && flippedCareerOrder);
+        if (w === 'home') careerHomeWins += 1;
+        else if (w === 'away') careerAwayWins += 1;
+        else careerDraws += 1;
+      }
     }
   }
 
@@ -128,6 +219,7 @@ export function computeHeadToHead(params: {
 
   const scorerCounts = new Map<string, HeadToHeadScorer>();
   const recentMeetings: HeadToHeadMeeting[] = [];
+  const orderedWinners: Array<'home' | 'away' | 'draw'> = [];
 
   for (const item of meetings) {
     const { match, flipped } = item;
@@ -136,28 +228,11 @@ export function computeHeadToHead(params: {
     homeScored += hScore;
     awayScored += aScore;
 
-    let winner: 'home' | 'away' | 'draw' = 'draw';
-    if (hScore > aScore) {
-      winner = 'home';
-      homeWins += 1;
-    } else if (aScore > hScore) {
-      winner = 'away';
-      awayWins += 1;
-    } else if (match.penaltyScore) {
-      const hPen = flipped ? match.penaltyScore.away : match.penaltyScore.home;
-      const aPen = flipped ? match.penaltyScore.home : match.penaltyScore.away;
-      if (hPen > aPen) {
-        winner = 'home';
-        homeWins += 1;
-      } else if (aPen > hPen) {
-        winner = 'away';
-        awayWins += 1;
-      } else {
-        draws += 1;
-      }
-    } else {
-      draws += 1;
-    }
+    const winner = resolveDuelWinner(match, flipped);
+    orderedWinners.push(winner);
+    if (winner === 'home') homeWins += 1;
+    else if (winner === 'away') awayWins += 1;
+    else draws += 1;
 
     if (recentMeetings.length < 5) {
       recentMeetings.push({
@@ -201,6 +276,21 @@ export function computeHeadToHead(params: {
     .sort((a, b) => b.value - a.value)
     .slice(0, 4);
 
+  const streakLabel = computeStreakLabel(orderedWinners, currentHome.nombre, currentAway.nombre);
+
+  const careerRivalry: CareerRivalrySummary | null =
+    trackCareerRivalry && careerTotal > 0 && (careerDisciplines.size > 1 || careerTotal > meetings.length)
+      ? {
+          homeCareerName: currentHome.carrera || currentHome.nombre,
+          awayCareerName: currentAway.carrera || currentAway.nombre,
+          totalMatches: careerTotal,
+          homeCareerWins: careerHomeWins,
+          draws: careerDraws,
+          awayCareerWins: careerAwayWins,
+          disciplinesCount: careerDisciplines.size,
+        }
+      : null;
+
   return {
     totalMatches: meetings.length,
     homeWins,
@@ -210,5 +300,7 @@ export function computeHeadToHead(params: {
     awayScored,
     recentMeetings,
     topScorers,
+    streakLabel,
+    careerRivalry,
   };
 }

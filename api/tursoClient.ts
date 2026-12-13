@@ -292,6 +292,48 @@ const SCHEMA_STATEMENTS: string[] = [
     updated_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sponsors_active_order ON sponsors(active, sort_order, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS free_agent_listings (
+    id TEXT PRIMARY KEY,
+    user_uid TEXT NOT NULL UNIQUE,
+    active INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'disponible',
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_free_agents_active ON free_agent_listings(active, status, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS team_vacancies (
+    id TEXT PRIMARY KEY,
+    team_id TEXT NOT NULL,
+    discipline_id TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_team_vacancies_active ON team_vacancies(active, discipline_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS free_agent_invitations (
+    id TEXT PRIMARY KEY,
+    listing_id TEXT NOT NULL,
+    student_uid TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendiente',
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fa_inv_student ON free_agent_invitations(student_uid, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_fa_inv_team ON free_agent_invitations(team_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS user_notifications (
+    id TEXT PRIMARY KEY,
+    user_uid TEXT NOT NULL,
+    category TEXT NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notif_uid_created ON user_notifications(user_uid, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notif_uid_read ON user_notifications(user_uid, is_read)`,
 ];
 
 /**

@@ -16,7 +16,18 @@ import {
   ROLE_META,
 } from '../domain/rbacEngine';
 import { getDelegateTransferActionRole } from '../domain/transfersEngine';
-import type { AppUserProfile, Match, Player, TournamentState } from '../types/tournament';
+import {
+  fetchUserNotifications,
+  markAllUserNotificationsRead,
+  markUserNotificationRead,
+} from '../services/repositories/tournamentFeaturesRepository';
+import type {
+  AppUserProfile,
+  Match,
+  Player,
+  TournamentState,
+  UserNotificationItem,
+} from '../types/tournament';
 import { EDITORIAL_EASE } from './MotionPrimitives';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TeamCrest } from './TeamCrest';
@@ -58,9 +69,56 @@ export function Navbar({
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+  const [inboxItems, setInboxItems] = useState<UserNotificationItem[]>([]);
+  const [inboxUnreadCount, setInboxUnreadCount] = useState<number>(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setInboxItems([]);
+      setInboxUnreadCount(0);
+      return;
+    }
+    let cancelled = false;
+    const refreshInbox = async () => {
+      try {
+        const res = await fetchUserNotifications();
+        if (!cancelled) {
+          setInboxItems(res.notifications);
+          setInboxUnreadCount(res.unreadCount);
+        }
+      } catch {
+        // Non-blocking background inbox fetch
+      }
+    };
+    void refreshInbox();
+    const intervalId = window.setInterval(() => {
+      void refreshInbox();
+    }, 90_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!notifOpen || !currentUser) return;
+    let cancelled = false;
+    void fetchUserNotifications()
+      .then((res) => {
+        if (!cancelled) {
+          setInboxItems(res.notifications);
+          setInboxUnreadCount(res.unreadCount);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [notifOpen, currentUser?.uid]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -87,6 +145,48 @@ export function Navbar({
     () => buildFavoriteNotifications(currentUser, state.matches, state.teams, state.mvpVotes),
     [currentUser, state.matches, state.teams, state.mvpVotes]
   );
+
+  const totalNotifBadgeCount = inboxUnreadCount + notifications.length;
+  const visibleInboxItems = useMemo(
+    () => (notifFilter === 'unread' ? inboxItems.filter((item) => !item.isRead) : inboxItems),
+    [inboxItems, notifFilter]
+  );
+
+  const handleClickInboxNotification = (item: UserNotificationItem) => {
+    if (!item.isRead) {
+      setInboxItems((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
+      );
+      setInboxUnreadCount((c) => Math.max(0, c - 1));
+      void markUserNotificationRead(item.id).catch(() => {});
+    }
+    setNotifOpen(false);
+    const validSections = new Set<NavSection>([
+      'inicio',
+      'posiciones',
+      'equipos',
+      'jugadores',
+      'votaciones',
+      'minijuegos',
+      'galeria',
+      'bases',
+      'bolsa',
+      'inscripciones',
+      'transferencias',
+      'delegado',
+      'cuenta',
+      'panel',
+    ]);
+    if (item.actionSection && validSections.has(item.actionSection as NavSection)) {
+      onNavigate(item.actionSection as NavSection);
+    }
+  };
+
+  const handleMarkAllInboxRead = () => {
+    setInboxItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setInboxUnreadCount(0);
+    void markAllUserNotificationsRead().catch(() => {});
+  };
 
   const teamMap = useMemo(
     () => new Map(state.teams.map((t) => [t.id, t])),
@@ -296,9 +396,9 @@ export function Navbar({
                 className="relative inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
-                {notifications.length > 0 && (
+                {totalNotifBadgeCount > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center">
-                    {notifications.length}
+                    {totalNotifBadgeCount > 99 ? '99+' : totalNotifBadgeCount}
                   </span>
                 )}
               </button>
@@ -310,13 +410,22 @@ export function Navbar({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 6, scale: 0.98 }}
                     transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
-                    className="absolute right-0 mt-2.5 w-80 sm:w-96 rounded-2xl bg-[#0e0e13] text-zinc-100 border border-white/[0.1] shadow-2xl shadow-black/80 overflow-hidden z-50"
+                    className="absolute right-0 mt-2.5 w-80 sm:w-[400px] rounded-2xl bg-[#0e0e13] text-zinc-100 border border-white/[0.1] shadow-2xl shadow-black/80 overflow-hidden z-50"
                   >
                     <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02]">
-                      <span className="text-xs font-medium text-zinc-200">
-                        Notificaciones ({notifications.length})
+                      <span className="text-xs font-semibold text-zinc-100">
+                        Bandeja de avisos
                       </span>
                       <div className="flex items-center gap-3">
+                        {inboxUnreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllInboxRead}
+                            className="text-[11px] text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer"
+                          >
+                            Marcar leídas
+                          </button>
+                        )}
                         {onOpenReminders && (
                           <button
                             type="button"
@@ -338,12 +447,66 @@ export function Navbar({
                         </a>
                       </div>
                     </div>
-                    <div className="max-h-80 overflow-y-auto divide-y divide-white/[0.06]">
-                      {notifications.length === 0 ? (
-                        <p className="p-4 text-xs text-zinc-500">
-                          Sigue equipos en favoritos para recibir alertas de partidos.
-                        </p>
-                      ) : (
+
+                    <div className="px-3.5 py-2 flex items-center gap-1.5 border-b border-white/[0.06] bg-black/25">
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('all')}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                          notifFilter === 'all'
+                            ? 'bg-white/[0.12] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Todas ({inboxItems.length + notifications.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('unread')}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                          notifFilter === 'unread'
+                            ? 'bg-white/[0.12] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        No leídas ({inboxUnreadCount})
+                      </button>
+                    </div>
+
+                    <div className="max-h-96 overflow-y-auto divide-y divide-white/[0.06]">
+                      {visibleInboxItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleClickInboxNotification(item)}
+                          className={`w-full text-left p-3.5 hover:bg-white/[0.05] transition-colors block cursor-pointer ${
+                            !item.isRead ? 'bg-[#707ef9]/[0.07]' : ''
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                              {!item.isRead && (
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#707ef9] shrink-0" />
+                              )}
+                              <span>{item.title}</span>
+                            </p>
+                            <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">
+                              {new Date(item.createdAt).toLocaleDateString('es-CL', {
+                                day: '2-digit',
+                                month: 'short',
+                              })}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400 mt-1 line-clamp-2">{item.body}</p>
+                          {item.actionLabel && (
+                            <span className="inline-block mt-1.5 text-[11px] font-medium text-[#a5b0ff]">
+                              {item.actionLabel} →
+                            </span>
+                          )}
+                        </button>
+                      ))}
+
+                      {notifFilter === 'all' &&
                         notifications.slice(0, 6).map((n) => {
                           const m = matchMap.get(n.matchId);
                           return (
@@ -366,8 +529,16 @@ export function Navbar({
                               <p className="text-xs text-zinc-400 mt-1 line-clamp-2">{n.detail}</p>
                             </button>
                           );
-                        })
-                      )}
+                        })}
+
+                      {visibleInboxItems.length === 0 &&
+                        (notifFilter === 'unread' || notifications.length === 0) && (
+                          <p className="p-5 text-center text-xs text-zinc-500">
+                            {notifFilter === 'unread'
+                              ? 'Estás al día: no tienes avisos sin leer.'
+                              : 'Sin avisos todavía. Sigue equipos favoritos o recibe novedades de tus solicitudes aquí.'}
+                          </p>
+                        )}
                     </div>
                   </motion.div>
                 )}

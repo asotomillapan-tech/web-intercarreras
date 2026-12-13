@@ -849,6 +849,98 @@ export interface TotyRevealConfig {
   updatedAt?: string;
 }
 
+export type FreeAgentStatus = 'disponible' | 'en_prueba' | 'fichado';
+
+export interface FreeAgentVerifiedStats {
+  playerId: string;
+  teamName?: string;
+  disciplineId?: DisciplineId;
+  partidosJugados: number;
+  goles: number;
+  asistencias: number;
+  puntos: number;
+  mvpAwards: number;
+}
+
+export interface FreeAgentListing {
+  id: string;
+  userUid: string;
+  displayName: string;
+  carrera: string;
+  facultad: string;
+  disciplines: DisciplineId[];
+  positions: string[];
+  availability: string;
+  bio: string;
+  esSeleccionadoUfro: boolean;
+  /** Private contact info — only returned by server to authenticated delegates, admins, or the owner. */
+  contactInfo?: string;
+  hasContactInfo?: boolean;
+  photoUrl?: string;
+  linkedPlayerId?: string;
+  verifiedStats?: FreeAgentVerifiedStats;
+  status: FreeAgentStatus;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamVacancy {
+  id: string;
+  teamId: string;
+  teamName: string;
+  carrera: string;
+  disciplineId: DisciplineId;
+  positionsNeeded: string[];
+  slotsAvailable: number;
+  requirements?: string;
+  scheduleNote?: string;
+  createdByUid: string;
+  createdByName: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FreeAgentInvitationStatus = 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada';
+
+export interface FreeAgentInvitation {
+  id: string;
+  listingId: string;
+  studentUid: string;
+  studentName: string;
+  teamId: string;
+  teamName: string;
+  disciplineId: DisciplineId;
+  invitedByUid: string;
+  invitedByName: string;
+  message: string;
+  status: FreeAgentInvitationStatus;
+  responseNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type UserNotificationCategory =
+  | 'player_link'
+  | 'schedule_proposal'
+  | 'claim'
+  | 'free_agent'
+  | 'system';
+
+export interface UserNotificationItem {
+  id: string;
+  userUid: string;
+  category: UserNotificationCategory;
+  title: string;
+  body: string;
+  actionSection?: string;
+  actionLabel?: string;
+  relatedId?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
 export interface TournamentState {
   temporada: string;
   /** Optional ISO-8601 kickoff timestamp for the upcoming season countdown (e.g. Intercarreras 2027). */

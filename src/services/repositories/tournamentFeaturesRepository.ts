@@ -385,3 +385,205 @@ export function trackSponsorClick(sponsorId: string): void {
     // Non-blocking analytics ping
   }
 }
+
+// =========================================================================
+// FREE AGENTS EXCHANGE ("BOLSA DE JUGADORES LIBRES & VACANTES")
+// =========================================================================
+export interface FreeAgentsCatalogResponse {
+  listings: import('../../types/tournament').FreeAgentListing[];
+  vacancies: import('../../types/tournament').TeamVacancy[];
+  myListing: import('../../types/tournament').FreeAgentListing | null;
+  canViewContact: boolean;
+}
+
+export async function fetchFreeAgentsCatalog(): Promise<FreeAgentsCatalogResponse> {
+  const headers = await authHeaders(false);
+  const res = await fetch('/api/db/free-agents', { headers });
+  const data = (await res.json().catch(() => ({}))) as Partial<FreeAgentsCatalogResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudo cargar la bolsa de jugadores libres.');
+  }
+  return {
+    listings: Array.isArray(data.listings) ? data.listings : [],
+    vacancies: Array.isArray(data.vacancies) ? data.vacancies : [],
+    myListing: data.myListing ?? null,
+    canViewContact: Boolean(data.canViewContact),
+  };
+}
+
+export async function saveMyFreeAgentListing(payload: {
+  carrera: string;
+  facultad: string;
+  disciplines: DisciplineId[];
+  positions: string[];
+  availability: string;
+  bio: string;
+  esSeleccionadoUfro: boolean;
+  contactInfo?: string;
+  status?: import('../../types/tournament').FreeAgentStatus;
+  active?: boolean;
+}): Promise<import('../../types/tournament').FreeAgentListing> {
+  const res = await fetch('/api/db/free-agents/me', {
+    method: 'PUT',
+    headers: await authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    listing?: import('../../types/tournament').FreeAgentListing;
+    error?: string;
+  };
+  if (!res.ok || !data.listing) {
+    throw new Error(data.error || 'No se pudo guardar tu ficha de jugador libre.');
+  }
+  return data.listing;
+}
+
+export async function deleteMyFreeAgentListing(): Promise<void> {
+  const res = await fetch('/api/db/free-agents/me', {
+    method: 'DELETE',
+    headers: await authHeaders(true),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudo retirar tu ficha.');
+  }
+}
+
+export async function createTeamVacancy(payload: {
+  teamId?: string;
+  positionsNeeded: string[];
+  slotsAvailable: number;
+  requirements?: string;
+  scheduleNote?: string;
+}): Promise<import('../../types/tournament').TeamVacancy> {
+  const res = await fetch('/api/db/team-vacancies', {
+    method: 'POST',
+    headers: await authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    vacancy?: import('../../types/tournament').TeamVacancy;
+    error?: string;
+  };
+  if (!res.ok || !data.vacancy) {
+    throw new Error(data.error || 'No se pudo publicar la vacante.');
+  }
+  return data.vacancy;
+}
+
+export async function deleteTeamVacancy(vacancyId: string): Promise<void> {
+  const res = await fetch(`/api/db/team-vacancies/${encodeURIComponent(vacancyId)}`, {
+    method: 'DELETE',
+    headers: await authHeaders(true),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudo eliminar la vacante.');
+  }
+}
+
+export async function inviteFreeAgent(
+  listingId: string,
+  payload: { teamId?: string; message: string }
+): Promise<import('../../types/tournament').FreeAgentInvitation> {
+  const res = await fetch(`/api/db/free-agents/${encodeURIComponent(listingId)}/invite`, {
+    method: 'POST',
+    headers: await authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    invitation?: import('../../types/tournament').FreeAgentInvitation;
+    error?: string;
+  };
+  if (!res.ok || !data.invitation) {
+    throw new Error(data.error || 'No se pudo enviar la invitación.');
+  }
+  return data.invitation;
+}
+
+export async function fetchFreeAgentInvitations(): Promise<
+  import('../../types/tournament').FreeAgentInvitation[]
+> {
+  const res = await fetch('/api/db/free-agents/invitations', {
+    headers: await authHeaders(true),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    invitations?: import('../../types/tournament').FreeAgentInvitation[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudieron cargar las invitaciones.');
+  }
+  return Array.isArray(data.invitations) ? data.invitations : [];
+}
+
+export async function respondFreeAgentInvitation(
+  invitationId: string,
+  payload: { action: 'accept' | 'decline' | 'cancel'; responseNote?: string }
+): Promise<import('../../types/tournament').FreeAgentInvitation> {
+  const res = await fetch(
+    `/api/db/free-agents/invitations/${encodeURIComponent(invitationId)}`,
+    {
+      method: 'PATCH',
+      headers: await authHeaders(true),
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    invitation?: import('../../types/tournament').FreeAgentInvitation;
+    error?: string;
+  };
+  if (!res.ok || !data.invitation) {
+    throw new Error(data.error || 'No se pudo actualizar la invitación.');
+  }
+  return data.invitation;
+}
+
+// =========================================================================
+// PERSISTENT USER NOTIFICATIONS INBOX
+// =========================================================================
+export async function fetchUserNotifications(): Promise<{
+  notifications: import('../../types/tournament').UserNotificationItem[];
+  unreadCount: number;
+}> {
+  const res = await fetch('/api/db/notifications', {
+    headers: await authHeaders(true),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    notifications?: import('../../types/tournament').UserNotificationItem[];
+    unreadCount?: number;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudieron cargar las notificaciones.');
+  }
+  return {
+    notifications: Array.isArray(data.notifications) ? data.notifications : [],
+    unreadCount: Number(data.unreadCount) || 0,
+  };
+}
+
+export async function markUserNotificationRead(notificationId: string): Promise<void> {
+  const res = await fetch(`/api/db/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'PATCH',
+    headers: await authHeaders(true),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'No se pudo marcar la notificación como leída.');
+  }
+}
+
+export async function markAllUserNotificationsRead(): Promise<void> {
+  const res = await fetch('/api/db/notifications/read-all', {
+    method: 'POST',
+    headers: await authHeaders(true),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'No se pudieron marcar todas como leídas.');
+  }
+}
+
