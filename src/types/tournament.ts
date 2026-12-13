@@ -562,7 +562,7 @@ export interface LeyendasLeaderboardEntry {
   createdAt: string;
 }
 
-export type HomeFeaturedMode = 'auto' | 'match' | 'custom';
+export type HomeFeaturedMode = 'champions' | 'auto' | 'match' | 'custom';
 
 export type HomeFeaturedCtaSection =
   | 'posiciones'
@@ -573,6 +573,16 @@ export type HomeFeaturedCtaSection =
   | 'noticias'
   | 'inscripciones';
 
+export interface HomeChampionSpotlightItem {
+  disciplineId?: DisciplineId;
+  teamId?: string;
+  teamName: string;
+  disciplineLabel: string;
+  season?: string;
+  scoreSummary?: string;
+  sigla?: string;
+}
+
 export interface HomeFeaturedConfig {
   mode: HomeFeaturedMode;
   matchId?: string;
@@ -582,6 +592,9 @@ export interface HomeFeaturedConfig {
   customDescription?: string;
   ctaLabel?: string;
   ctaSection?: HomeFeaturedCtaSection;
+  championsHeadline?: string;
+  championsSubtitle?: string;
+  championsList?: HomeChampionSpotlightItem[];
   updatedAt?: string;
 }
 
@@ -594,7 +607,8 @@ export type HomeBlockId =
   | 'transfers'
   | 'matches'
   | 'panorama'
-  | 'disciplines';
+  | 'disciplines'
+  | 'sponsors';
 
 export type HomeBlockCtaSection =
   | 'posiciones'
@@ -710,6 +724,61 @@ export interface MatchScheduleProposal {
   respondedByUid?: string;
   respondedByName?: string;
   responseNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PlayerLinkRequestStatus = 'pendiente' | 'aprobada' | 'rechazada';
+
+export interface PlayerLinkRequest {
+  id: string;
+  userUid: string;
+  userEmail: string;
+  userDisplayName: string;
+  playerId: string;
+  playerName: string;
+  teamId: string;
+  teamName: string;
+  disciplineId: DisciplineId;
+  note?: string;
+  status: PlayerLinkRequestStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MatchDelegateEvaluation {
+  id: string;
+  temporada: string;
+  matchId: string;
+  disciplineId: DisciplineId;
+  teamId: string;
+  refereeUid?: string;
+  refereeName?: string;
+  cancha: string;
+  punctualityRating: number;
+  courtRating: number;
+  refereeRating: number;
+  comment?: string;
+  submittedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SponsorBenefitItem {
+  id: string;
+  name: string;
+  category: string;
+  benefitSummary: string;
+  description?: string;
+  logoUrl?: string;
+  websiteUrl?: string;
+  badgeText?: string;
+  active: boolean;
+  sortOrder: number;
+  clicks: number;
   createdAt: string;
   updatedAt: string;
 }

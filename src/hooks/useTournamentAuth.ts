@@ -514,6 +514,28 @@ export function useTournamentAuth({
     return { deletedUids: res.deletedUids, skippedUids: res.skippedUids };
   };
 
+  const handleApplyLinkedUserUpdate = (updatedUser: AppUserProfile, linkedPlayer?: Player) => {
+    setState((prev) => {
+      const exists = prev.users.some((u) => u.uid === updatedUser.uid);
+      const nextUsers = exists
+        ? prev.users.map((u) => (u.uid === updatedUser.uid ? updatedUser : u))
+        : [updatedUser, ...prev.users];
+
+      let nextPlayers = prev.players;
+      if (linkedPlayer) {
+        const pExists = prev.players.some((p) => p.id === linkedPlayer.id);
+        nextPlayers = pExists
+          ? prev.players.map((p) => (p.id === linkedPlayer.id ? linkedPlayer : p))
+          : [...prev.players, linkedPlayer];
+      }
+      return {
+        ...prev,
+        users: nextUsers,
+        players: nextPlayers,
+      };
+    });
+  };
+
   return {
     currentUserUid,
     currentUser,
@@ -527,6 +549,7 @@ export function useTournamentAuth({
     handleToggleFavoriteTeam,
     handleToggleNotifications,
     handleUpdateUserProfile,
+    handleApplyLinkedUserUpdate,
     handleAdminChangeUserRole,
     handleAdminDeleteUser,
     handleAdminBulkDeleteUsers,

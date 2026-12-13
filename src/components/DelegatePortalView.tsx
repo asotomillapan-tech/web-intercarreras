@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  FileSpreadsheet,
+  FileText,
   FileWarning,
   Loader2,
   MapPin,
@@ -18,11 +20,17 @@ import { DISCIPLINE_MAP } from '../data/ufroSeed';
 import { formatDorsalLabel } from '../domain/attendanceEngine';
 import { computeMatchDisciplineAlerts } from '../domain/disciplineAlertsEngine';
 import { sortMatchesChronologically } from '../domain/matchFilterEngine';
+import {
+  buildRosterCsv,
+  downloadCsvFile,
+  printOfficialRosterPdf,
+} from '../domain/officialExportEngine';
 import { isAdminOrModerator } from '../domain/rbacEngine';
 import { computeStandings } from '../domain/tournamentEngine';
 import { fetchClaims } from '../services/repositories/regulationsRepository';
 import {
   createScheduleProposal,
+  fetchMatchEvaluations,
   fetchScheduleProposals,
   respondScheduleProposal,
 } from '../services/repositories/tournamentFeaturesRepository';
@@ -33,9 +41,11 @@ import type {
   TournamentClaim,
   TournamentState,
 } from '../types/tournament';
+import { DelegateMatchEvaluationCard } from './DelegateMatchEvaluationCard';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { PlayerAvatarIdentity } from './PlayerAvatarIdentity';
+import { PlayerLinkRequestsPanel } from './PlayerLinkRequestsPanel';
 import { TeamCrest } from './TeamCrest';
 
 interface DelegatePortalViewProps {
@@ -94,6 +104,13 @@ export function DelegatePortalView({
 
   const upcomingMatches = useMemo(
     () => teamMatches.filter((m) => m.status === 'PROGRAMADO' || m.status === 'EN_VIVO'),
+    [teamMatches]
+  );
+  const finalizedMatches = useMemo(
+    () =>
+      [...teamMatches]
+        .filter((m) => m.status === 'FINALIZADO')
+        .reverse(),
     [teamMatches]
   );
   const nextMatch = upcomingMatches[0] ?? null;
@@ -159,9 +176,10 @@ export function DelegatePortalView({
     [state.transfers, activeTeamId]
   );
 
-  // Schedule proposals & claims loaded from backend
+  // Schedule proposals, claims & evaluations loaded from backend
   const [proposals, setProposals] = useState<MatchScheduleProposal[]>([]);
   const [claims, setClaims] = useState<TournamentClaim[]>([]);
+  const [submittedEvalIds, setSubmittedEvalIds] = useState<Set<string>>(() => new Set());
   const [loadingRemote, setLoadingRemote] = useState(false);
 
   // Proposal form state
@@ -181,11 +199,15 @@ export function DelegatePortalView({
     Promise.all([
       fetchScheduleProposals(state.temporada).catch(() => []),
       fetchClaims(state.temporada).catch(() => []),
+      fetchMatchEvaluations(state.temporada).catch(() => ({ submittedMatchIds: [] })),
     ])
-      .then(([propList, claimList]) => {
+      .then(([propList, claimList, evalRes]) => {
         if (!active) return;
         setProposals(propList);
         setClaims(claimList);
+        if (Array.isArray(evalRes.submittedMatchIds)) {
+          setSubmittedEvalIds(new Set(evalRes.submittedMatchIds));
+        }
       })
       .finally(() => {
         if (active) setLoadingRemote(false);
@@ -729,12 +751,52 @@ export function DelegatePortalView({
                   </p>
                 </div>
               </div>
-              {suspendedCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-300">
-                  <ShieldAlert className="w-4 h-4" />
-                  {suspendedCount} jugador(es) con suspensión automática
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {suspendedCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-300 mr-1">
+                    <ShieldAlert className="w-4 h-4" />
+                    {suspendedCount} suspendido(s)
+                  </span>
+                )}
+                {activeTeam && roster.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printOfficialRosterPdf({
+                          team: activeTeam,
+                          players: roster,
+                          disciplineName: activeDisc?.nombre ?? activeTeam.disciplineId,
+                          temporada: state.temporada,
+                          disciplineAlertsByPlayerId: disciplineAlerts.byPlayerId,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs text-zinc-200 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                      <span>Nómina PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const csv = buildRosterCsv({
+                          team: activeTeam,
+                          players: roster,
+                          disciplineName: activeDisc?.nombre ?? activeTeam.disciplineId,
+                          temporada: state.temporada,
+                          disciplineAlertsByPlayerId: disciplineAlerts.byPlayerId,
+                        });
+                        const slug = activeTeam.nombre.replace(/[^a-zA-Z0-9-_]/g, '_');
+                        downloadCsvFile(`nomina-${slug}-${state.temporada}.csv`, csv);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs text-zinc-200 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Excel (.csv)</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {roster.length === 0 ? (
@@ -841,6 +903,23 @@ export function DelegatePortalView({
               </div>
             </div>
           )}
+
+          {/* SECTION 4: PLAYER ACCOUNT LINK REQUESTS FOR THIS TEAM */}
+          {activeTeamId && <PlayerLinkRequestsPanel teamIdFilter={activeTeamId} />}
+
+          {/* SECTION 5: PRIVATE POST-MATCH DELEGATE EVALUATIONS */}
+          <DelegateMatchEvaluationCard
+            finalizedMatches={finalizedMatches}
+            teamMap={teamMap}
+            submittedMatchIds={submittedEvalIds}
+            onSubmitted={(matchId) =>
+              setSubmittedEvalIds((prev) => {
+                const next = new Set(prev);
+                next.add(matchId);
+                return next;
+              })
+            }
+          />
         </div>
       )}
     </div>

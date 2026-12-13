@@ -4,14 +4,18 @@ import {
   Calendar,
   CheckCircle2,
   MapPin,
+  Plus,
   Search,
   Sparkles,
   Star,
+  Trash2,
+  Trophy,
 } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
 import { sortMatchesChronologically } from '../domain/matchFilterEngine';
 import type {
   DisciplineId,
+  HomeChampionSpotlightItem,
   HomeFeaturedConfig,
   HomeFeaturedCtaSection,
   HomeFeaturedMode,
@@ -40,7 +44,7 @@ export function AdminFeaturedManager({
   onSaveHomeFeatured,
   embedded = false,
 }: AdminFeaturedManagerProps) {
-  const initialConfig: HomeFeaturedConfig = state.homeFeatured ?? { mode: 'auto' };
+  const initialConfig: HomeFeaturedConfig = state.homeFeatured ?? { mode: 'champions' };
 
   const [mode, setMode] = useState<HomeFeaturedMode>(initialConfig.mode);
   const [matchId, setMatchId] = useState<string>(initialConfig.matchId ?? '');
@@ -51,11 +55,23 @@ export function AdminFeaturedManager({
     initialConfig.customDescription ?? ''
   );
   const [ctaLabel, setCtaLabel] = useState<string>(
-    initialConfig.ctaLabel ?? 'Ver programación completa'
+    initialConfig.ctaLabel ?? 'Ver Palmarés completo'
   );
   const [ctaSection, setCtaSection] = useState<HomeFeaturedCtaSection>(
     initialConfig.ctaSection ?? 'posiciones'
   );
+  const [championsHeadline, setChampionsHeadline] = useState<string>(
+    initialConfig.championsHeadline ?? ''
+  );
+  const [championsSubtitle, setChampionsSubtitle] = useState<string>(
+    initialConfig.championsSubtitle ?? ''
+  );
+  const [championsList, setChampionsList] = useState<HomeChampionSpotlightItem[]>(
+    initialConfig.championsList ?? []
+  );
+  const [newChampDiscipline, setNewChampDiscipline] = useState<DisciplineId>('f7-h-1');
+  const [newChampTeamId, setNewChampTeamId] = useState<string>('');
+  const [newChampScore, setNewChampScore] = useState<string>('');
 
   const [discFilter, setDiscFilter] = useState<'ALL' | DisciplineId>('ALL');
   const [matchSearch, setMatchSearch] = useState('');
@@ -64,15 +80,18 @@ export function AdminFeaturedManager({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    const cfg = state.homeFeatured ?? { mode: 'auto' };
+    const cfg = state.homeFeatured ?? { mode: 'champions' };
     setMode(cfg.mode);
     setMatchId(cfg.matchId ?? '');
     setBadgeLabel(cfg.badgeLabel ?? '');
     setCustomTitle(cfg.customTitle ?? '');
     setCustomSubtitle(cfg.customSubtitle ?? '');
     setCustomDescription(cfg.customDescription ?? '');
-    setCtaLabel(cfg.ctaLabel ?? 'Ver programación completa');
+    setCtaLabel(cfg.ctaLabel ?? 'Ver Palmarés completo');
     setCtaSection(cfg.ctaSection ?? 'posiciones');
+    setChampionsHeadline(cfg.championsHeadline ?? '');
+    setChampionsSubtitle(cfg.championsSubtitle ?? '');
+    setChampionsList(cfg.championsList ?? []);
   }, [state.homeFeatured]);
 
   const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
@@ -130,6 +149,17 @@ export function AdminFeaturedManager({
       }
       if (ctaLabel.trim()) payload.ctaLabel = ctaLabel.trim().slice(0, 60);
       payload.ctaSection = ctaSection;
+    } else if (mode === 'champions') {
+      if (championsHeadline.trim()) {
+        payload.championsHeadline = championsHeadline.trim().slice(0, 140);
+      }
+      if (championsSubtitle.trim()) {
+        payload.championsSubtitle = championsSubtitle.trim().slice(0, 220);
+      }
+      if (ctaLabel.trim()) payload.ctaLabel = ctaLabel.trim().slice(0, 60);
+      if (championsList.length > 0) {
+        payload.championsList = championsList.slice(0, 12);
+      }
     }
 
     setSaving(true);
@@ -204,10 +234,11 @@ export function AdminFeaturedManager({
         <div className="lg:col-span-7 space-y-5">
           <div className="space-y-2.5">
             <span className="text-xs text-zinc-400 block">Modo del bloque</span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
               {(
                 [
-                  { id: 'auto' as const, title: 'Automático', desc: 'Partido más reciente o en juego.' },
+                  { id: 'champions' as const, title: 'Cartel Campeones', desc: 'Anuncia uno o más campeones.' },
+                  { id: 'auto' as const, title: 'Auto Partido', desc: 'Partido más reciente o en juego.' },
                   { id: 'match' as const, title: 'Partido fijado', desc: 'Elige un encuentro específico.' },
                   { id: 'custom' as const, title: 'Anuncio libre', desc: 'Comunicado o aviso propio.' },
                 ]
@@ -219,7 +250,7 @@ export function AdminFeaturedManager({
                     setMode(opt.id);
                     setFeedback(null);
                   }}
-                  className={`text-left p-4 rounded-2xl border transition-colors cursor-pointer ${
+                  className={`text-left p-3.5 rounded-2xl border transition-colors cursor-pointer ${
                     mode === opt.id
                       ? 'bg-white text-[#050507] border-white'
                       : 'bg-[#101016] text-white border-white/[0.08] hover:border-white/[0.22]'
@@ -237,6 +268,169 @@ export function AdminFeaturedManager({
               ))}
             </div>
           </div>
+
+          {mode === 'champions' && (
+            <div className="rounded-2xl border border-amber-400/20 bg-[#101016] p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="champ-headline" className="text-xs text-zinc-400 block mb-1.5">
+                    Titular del cartel (opcional)
+                  </label>
+                  <input
+                    id="champ-headline"
+                    type="text"
+                    maxLength={140}
+                    value={championsHeadline}
+                    onChange={(e) => setChampionsHeadline(e.target.value)}
+                    placeholder="Ej. Campeones Intercarreras 2026"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="champ-cta" className="text-xs text-zinc-400 block mb-1.5">
+                    Texto del botón
+                  </label>
+                  <input
+                    id="champ-cta"
+                    type="text"
+                    maxLength={60}
+                    value={ctaLabel}
+                    onChange={(e) => setCtaLabel(e.target.value)}
+                    placeholder="Ver Palmarés completo"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="champ-subtitle" className="text-xs text-zinc-400 block mb-1.5">
+                  Bajada breve (opcional)
+                </label>
+                <input
+                  id="champ-subtitle"
+                  type="text"
+                  maxLength={220}
+                  value={championsSubtitle}
+                  onChange={(e) => setChampionsSubtitle(e.target.value)}
+                  placeholder="Si dejas la lista vacía se mostrarán automáticamente los campeones de todas las finales finalizadas."
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="pt-3 border-t border-white/[0.08] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-amber-300">
+                    Campeones anunciados manualmente ({championsList.length})
+                  </span>
+                  {championsList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setChampionsList([])}
+                      className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Usar detección automática
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <select
+                    aria-label="Disciplina del campeón"
+                    value={newChampDiscipline}
+                    onChange={(e) => {
+                      setNewChampDiscipline(e.target.value as DisciplineId);
+                      setNewChampTeamId('');
+                    }}
+                    className={inputCls}
+                  >
+                    {DISCIPLINES.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.nombreCorto}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Equipo campeón"
+                    value={newChampTeamId}
+                    onChange={(e) => setNewChampTeamId(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">Selecciona equipo...</option>
+                    {state.teams
+                      .filter((t) => t.disciplineId === newChampDiscipline)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newChampScore}
+                    onChange={(e) => setNewChampScore(e.target.value)}
+                    placeholder="Detalle ej. Final 3–1"
+                    className={inputCls}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tm = state.teams.find((t) => t.id === newChampTeamId);
+                    if (!tm) return;
+                    setChampionsList((prev) => [
+                      ...prev,
+                      {
+                        disciplineId: tm.disciplineId,
+                        teamId: tm.id,
+                        teamName: tm.nombre,
+                        sigla: tm.sigla,
+                        disciplineLabel: DISCIPLINE_MAP[tm.disciplineId].nombreCorto,
+                        season: state.temporada,
+                        scoreSummary: newChampScore.trim() || undefined,
+                      },
+                    ]);
+                    setNewChampTeamId('');
+                    setNewChampScore('');
+                  }}
+                  disabled={!newChampTeamId}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.15] disabled:opacity-40 text-xs text-white cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Agregar campeón al cartel</span>
+                </button>
+
+                {championsList.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {championsList.map((item, idx) => (
+                      <div
+                        key={`${item.teamId ?? item.teamName}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#050507] border border-white/[0.08] px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-white font-medium">{item.teamName}</span>
+                          <span className="text-zinc-500"> · {item.disciplineLabel}</span>
+                          {item.scoreSummary && (
+                            <span className="text-amber-300/80"> · {item.scoreSummary}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChampionsList((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Quitar campeón"
+                          className="text-zinc-500 hover:text-red-300 cursor-pointer p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {mode !== 'auto' && (
             <div>
@@ -438,7 +632,48 @@ export function AdminFeaturedManager({
         <div className="lg:col-span-5 space-y-2.5">
           <p className="text-xs text-zinc-400">Vista previa en portada</p>
           <div className="rounded-3xl border border-white/[0.1] bg-[#050507] p-5">
-            {mode === 'custom' ? (
+            {mode === 'champions' ? (
+              <div className="rounded-2xl bg-[#101016] border border-amber-400/25 p-6 space-y-4 text-white">
+                <div className="flex items-center justify-between gap-2 text-xs border-b border-white/[0.08] pb-3">
+                  <span className="text-amber-300 font-medium inline-flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>{badgeLabel.trim() || `Cuadro de Honor · Temporada ${state.temporada}`}</span>
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-xl font-medium tracking-tight text-white">
+                    {championsHeadline.trim() || 'Campeones Oficiales UFRO'}
+                  </h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {championsSubtitle.trim() ||
+                      'Monarcas coronados en las finales oficiales del Campeonato Intercarreras.'}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {championsList.length > 0 ? (
+                    championsList.map((c, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2 text-xs flex items-center justify-between"
+                      >
+                        <span className="font-medium text-white">{c.teamName}</span>
+                        <span className="text-zinc-400">{c.disciplineLabel}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-zinc-500">
+                      Se mostrarán automáticamente los campeones de todas las finales cerradas.
+                    </p>
+                  )}
+                </div>
+                <div className="pt-3 border-t border-white/[0.08]">
+                  <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-300 text-[#050507] text-xs font-medium">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>{ctaLabel.trim() || 'Ver Palmarés completo'}</span>
+                  </span>
+                </div>
+              </div>
+            ) : mode === 'custom' ? (
               <div className="rounded-2xl bg-[#101016] border border-white/[0.1] p-6 space-y-4 text-white">
                 <div className="flex items-center justify-between gap-2 text-xs border-b border-white/[0.08] pb-3">
                   <span className="text-[#a5b0ff] font-medium">

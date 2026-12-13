@@ -1,6 +1,12 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { useCallback, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { DISCIPLINE_MAP } from '../data/ufroSeed';
 import { applyStatDeltaClamped, type PlayerStatDelta } from '../domain/liveMatchEngine';
+import {
+  enqueueOfflineMatchUpdate,
+  flushOfflineMatchQueue,
+  isNetworkLikeSyncError,
+  loadOfflineMatchQueue,
+} from '../domain/offlineMatchQueue';
 import { canManageNews, isAdminOrModerator } from '../domain/rbacEngine';
 import { resolveRecordSeason } from '../domain/seasonArchiveEngine';
 import type { DeletedEntityIds } from '../domain/sheetsMergeEngine';
@@ -500,16 +506,74 @@ export function useTournamentMutations({
 
     queueMasterSyncForDiscipline(updatedMatch.disciplineId);
 
-    void saveFirestoreMatch(updatedMatch, false, currentUser.role).catch((err) =>
-      reportCloudError('Error actualizando marcador en la base de datos', err)
-    );
+    const playerSnapshotForQueue = updatedPlayerForCloud
+      ? {
+          playerId: (updatedPlayerForCloud as Player).id,
+          stats: (updatedPlayerForCloud as Player).stats,
+        }
+      : null;
+
+    const persistToOfflineQueue = (err?: unknown) => {
+      enqueueOfflineMatchUpdate({
+        match: updatedMatch,
+        playerStatUpdate: playerSnapshotForQueue,
+        errorMessage: err instanceof Error ? err.message : 'Sin conexión en cancha',
+      });
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      persistToOfflineQueue();
+      return;
+    }
+
+    void saveFirestoreMatch(updatedMatch, false, currentUser.role).catch((err) => {
+      if (isNetworkLikeSyncError(err)) {
+        persistToOfflineQueue(err);
+      } else {
+        reportCloudError('Error actualizando marcador en la base de datos', err);
+      }
+    });
     if (updatedPlayerForCloud) {
       const target = updatedPlayerForCloud as Player;
-      void updateFirestorePlayerStats(target.id, target.stats).catch((err) =>
-        reportCloudError('Error actualizando estadísticas del jugador', err)
-      );
+      void updateFirestorePlayerStats(target.id, target.stats).catch((err) => {
+        if (isNetworkLikeSyncError(err)) {
+          persistToOfflineQueue(err);
+        } else {
+          reportCloudError('Error actualizando estadísticas del jugador', err);
+        }
+      });
     }
   };
+
+  const handleFlushOfflineMatchQueue = useCallback(async () => {
+    if (!currentUser) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (loadOfflineMatchQueue().length === 0) return;
+
+    await flushOfflineMatchQueue(async (item) => {
+      await saveFirestoreMatch(item.match, false, currentUser.role);
+      for (const pStat of item.playerStatUpdates) {
+        await updateFirestorePlayerStats(pStat.playerId, pStat.stats);
+      }
+    });
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser) return;
+    const onReconnect = () => {
+      void handleFlushOfflineMatchQueue();
+    };
+    window.addEventListener('online', onReconnect);
+    window.addEventListener('ufro-request-offline-flush', onReconnect);
+    // Attempt flush once on mount if online and items remain from prior session
+    if (navigator.onLine && loadOfflineMatchQueue().length > 0) {
+      void handleFlushOfflineMatchQueue();
+    }
+    return () => {
+      window.removeEventListener('online', onReconnect);
+      window.removeEventListener('ufro-request-offline-flush', onReconnect);
+    };
+  }, [currentUser, handleFlushOfflineMatchQueue]);
 
   const handleAdminAddMatch = (newMatch: Match) => {
     if (!currentUser || !isAdminOrModerator(currentUser)) return;

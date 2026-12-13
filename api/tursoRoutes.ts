@@ -25,7 +25,11 @@ import {
   stripPlayerPii,
   stripTeamPrivateFields,
 } from '../src/domain/tursoHelpers.ts';
-import { isRefereeChiefRole } from '../src/domain/rbacEngine.ts';
+import {
+  isRefereeChiefRole,
+  REFEREE_CHIEF_DISCIPLINES,
+  type RefereeChiefRole,
+} from '../src/domain/rbacEngine.ts';
 import {
   isTotyVotingClosed,
   parseTotyDeadlineMs,
@@ -76,11 +80,15 @@ import type {
   DisciplineTotyConfig,
   LeyendasLeaderboardEntry,
   Match,
+  MatchDelegateEvaluation,
   MatchScheduleProposal,
   MvpVoteRecord,
   NewsArticle,
   PhotoEntry,
   PickEmEntry,
+  PlayerLinkRequest,
+  PlayerLinkRequestStatus,
+  SponsorBenefitItem,
   TournamentClaim,
   Player,
   PlayerStats,
@@ -2836,10 +2844,21 @@ export function createTursoRouter({
         return;
       }
 
+      const isSelfPlayerOnly =
+        Boolean(existingPlayer) &&
+        authz.restrictStatsAndTeam &&
+        !(actor?.role === 'delegado' && actor.delegatedTeamId === existingPlayer?.teamId);
+
       const publicPlayer: Player = stripPlayerPii({
         ...incoming,
         id: playerId,
         teamId: authz.restrictStatsAndTeam && existingPlayer ? existingPlayer.teamId : incoming.teamId,
+        disciplineId:
+          isSelfPlayerOnly && existingPlayer ? existingPlayer.disciplineId : incoming.disciplineId,
+        esSeleccionadoUfro:
+          isSelfPlayerOnly && existingPlayer
+            ? existingPlayer.esSeleccionadoUfro
+            : incoming.esSeleccionadoUfro,
         stats: authz.restrictStatsAndTeam && existingPlayer ? existingPlayer.stats : incoming.stats,
       });
 
@@ -5254,6 +5273,889 @@ export function createTursoRouter({
     } catch (err) {
       console.error('[Turso] PATCH /schedule-proposals/:id failed:', err);
       res.status(500).json({ error: 'No se pudo responder la propuesta de programación.' });
+    }
+  });
+
+  // =========================================================================
+  // PLAYER ACCOUNT LINKING (Instant verification via RUT/Email + Approval flow)
+  // =========================================================================
+  const normalizeRutComparable = (raw: string): string =>
+    raw
+      .toUpperCase()
+      .replace(/[^0-9K]/g, '')
+      .trim();
+
+  const isSafeExternalUrl = (raw: string, allowRelativeAssets = false): boolean => {
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    if (allowRelativeAssets && (trimmed.startsWith('/assets/') || trimmed.startsWith('data:image/'))) {
+      return true;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
+  async function hydratePlayerWithPrivate(client: Client, playerId: string): Promise<Player | null> {
+    const [pRs, privRs] = await Promise.all([
+      client.execute({
+        sql: 'SELECT data_json FROM players WHERE id = ? LIMIT 1',
+        args: [playerId],
+      }),
+      client.execute({
+        sql: 'SELECT rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private WHERE player_id = ? LIMIT 1',
+        args: [playerId],
+      }),
+    ]);
+    if (pRs.rows.length === 0) return null;
+    const base = safeParseJson<Player | null>(pRs.rows[0].data_json, null);
+    if (!base) return null;
+    if (privRs.rows.length === 0) return base;
+    const priv = privRs.rows[0];
+    return {
+      ...base,
+      rut: String(priv.rut || base.rut || ''),
+      numeroMatricula: String(priv.numero_matricula || base.numeroMatricula || ''),
+      correoInstitucional: String(priv.correo_institucional || base.correoInstitucional || ''),
+      fechaNacimiento: String(priv.fecha_nacimiento || base.fechaNacimiento || ''),
+    };
+  }
+
+  async function linkUserToPlayerAtomic(
+    client: Client,
+    targetUid: string,
+    playerId: string
+  ): Promise<{ user: AppUserProfile; player: Player } | { error: string; status: number }> {
+    const [userProfile, playerObj] = await Promise.all([
+      fetchUserProfile(client, targetUid),
+      hydratePlayerWithPrivate(client, playerId),
+    ]);
+    if (!userProfile) {
+      return { error: 'Cuenta de usuario no encontrada.', status: 404 };
+    }
+    if (!playerObj) {
+      return { error: 'La ficha de jugador ya no existe.', status: 404 };
+    }
+
+    // Ensure no OTHER user already holds this linked_player_id
+    const ownerRs = await client.execute({
+      sql: 'SELECT uid, display_name FROM users WHERE linked_player_id = ? AND uid != ? LIMIT 1',
+      args: [playerId, targetUid],
+    });
+    if (ownerRs.rows.length > 0) {
+      return {
+        error: 'Esta ficha de jugador ya se encuentra enlazada a otra cuenta oficial.',
+        status: 409,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const nextRole: UserRole =
+      userProfile.role === 'tradicional' ? 'jugador' : userProfile.role;
+    const updatedUser: AppUserProfile = {
+      ...userProfile,
+      role: nextRole,
+      linkedPlayerId: playerId,
+      updatedAt: now,
+    };
+
+    await client.execute({
+      sql: 'UPDATE users SET role = ?, linked_player_id = ?, data_json = ?, updated_at = ? WHERE uid = ?',
+      args: [updatedUser.role, playerId, JSON.stringify(updatedUser), now, targetUid],
+    });
+
+    return { user: updatedUser, player: playerObj };
+  }
+
+  router.post('/player-link/verify', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión para vincular tu ficha.' });
+        return;
+      }
+
+      const rawRut = String(req.body?.rut || '').trim();
+      const rawCorreo = String(req.body?.correoInstitucional || '').trim().toLowerCase();
+      const rawMatricula = String(req.body?.numeroMatricula || '').trim();
+      const actorEmail = (actor.email || req.firebaseUser?.email || '').trim().toLowerCase();
+      const candidateEmail =
+        rawCorreo ||
+        (actorEmail.endsWith('@ufromail.cl') || actorEmail.endsWith('@ufrontera.cl')
+          ? actorEmail
+          : '');
+
+      const normRut = normalizeRutComparable(rawRut);
+      const normMatricula = rawMatricula.replace(/[^0-9A-Za-z-]/g, '').toUpperCase();
+
+      if (!normRut && !candidateEmail && !normMatricula) {
+        res.status(400).json({
+          error: 'Ingresa tu RUT, tu matrícula o tu correo institucional UFRO para verificar tu ficha.',
+        });
+        return;
+      }
+
+      const privRs = await client.execute({
+        sql: 'SELECT player_id, rut, numero_matricula, correo_institucional FROM player_private',
+        args: [],
+      });
+
+      const matchedPlayerIds: string[] = [];
+      for (const row of privRs.rows) {
+        const pid = String(row.player_id || '');
+        if (!pid) continue;
+        const rowRut = normalizeRutComparable(String(row.rut || ''));
+        const rowEmail = String(row.correo_institucional || '').trim().toLowerCase();
+        const rowMat = String(row.numero_matricula || '')
+          .replace(/[^0-9A-Za-z-]/g, '')
+          .toUpperCase();
+
+        const rutMatch = Boolean(normRut && normRut.length >= 7 && rowRut && rowRut === normRut);
+        const emailMatch = Boolean(candidateEmail && rowEmail && rowEmail === candidateEmail);
+        const matMatch = Boolean(normMatricula && normMatricula.length >= 5 && rowMat && rowMat === normMatricula);
+
+        if (rutMatch || emailMatch || matMatch) {
+          matchedPlayerIds.push(pid);
+        }
+      }
+
+      if (matchedPlayerIds.length === 0) {
+        res.json({
+          ok: true,
+          linked: false,
+          message:
+            'No encontramos una coincidencia automática en los registros privados. Puedes buscar tu ficha y enviar una solicitud de aprobación a tu delegado u organización.',
+        });
+        return;
+      }
+
+      // Prefer the first playerId not already owned by another account
+      let chosenPlayerId: string | null = null;
+      for (const pid of matchedPlayerIds) {
+        const ownerRs = await client.execute({
+          sql: 'SELECT uid FROM users WHERE linked_player_id = ? AND uid != ? LIMIT 1',
+          args: [pid, actor.uid],
+        });
+        if (ownerRs.rows.length === 0) {
+          chosenPlayerId = pid;
+          break;
+        }
+      }
+
+      if (!chosenPlayerId) {
+        res.status(409).json({
+          error:
+            'La ficha coincidente ya está enlazada a otra cuenta. Si crees que es un error, contacta a tu delegado o a la organización.',
+        });
+        return;
+      }
+
+      const result = await linkUserToPlayerAtomic(client, actor.uid, chosenPlayerId);
+      if ('error' in result) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        linked: true,
+        user: result.user,
+        player: result.player,
+      });
+    } catch (err) {
+      console.error('[Turso] POST /player-link/verify failed:', err);
+      res.status(500).json({ error: 'No se pudo verificar tu ficha de jugador.' });
+    }
+  });
+
+  router.post('/player-link/requests', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión para solicitar vinculación.' });
+        return;
+      }
+
+      const playerId = String(req.body?.playerId || '').trim();
+      const note = String(req.body?.note || '').trim().slice(0, 300);
+      if (!isValidEntityId(playerId)) {
+        res.status(400).json({ error: 'Ficha de jugador inválida.' });
+        return;
+      }
+
+      const playerRs = await client.execute({
+        sql: 'SELECT data_json FROM players WHERE id = ? LIMIT 1',
+        args: [playerId],
+      });
+      if (playerRs.rows.length === 0) {
+        res.status(404).json({ error: 'Jugador no encontrado.' });
+        return;
+      }
+      const player = safeParseJson<Player | null>(playerRs.rows[0].data_json, null);
+      if (!player) {
+        res.status(404).json({ error: 'Ficha de jugador corrupta o inexistente.' });
+        return;
+      }
+
+      // Check if player already linked to another user
+      const ownerRs = await client.execute({
+        sql: 'SELECT uid FROM users WHERE linked_player_id = ? LIMIT 1',
+        args: [playerId],
+      });
+      if (ownerRs.rows.length > 0) {
+        const ownerUid = String(ownerRs.rows[0].uid || '');
+        if (ownerUid === actor.uid) {
+          res.status(400).json({ error: 'Ya tienes esta ficha vinculada a tu cuenta.' });
+          return;
+        }
+        res.status(409).json({
+          error: 'Esta ficha ya se encuentra vinculada a otra cuenta oficial.',
+        });
+        return;
+      }
+
+      // Prevent duplicate pending request from same user for same player
+      const dupRs = await client.execute({
+        sql: "SELECT id FROM player_link_requests WHERE user_uid = ? AND player_id = ? AND status = 'pendiente' LIMIT 1",
+        args: [actor.uid, playerId],
+      });
+      if (dupRs.rows.length > 0) {
+        res.status(409).json({
+          error: 'Ya tienes una solicitud pendiente para vincular esta ficha.',
+        });
+        return;
+      }
+
+      const teamRs = await client.execute({
+        sql: 'SELECT nombre FROM teams WHERE id = ? LIMIT 1',
+        args: [player.teamId],
+      });
+      const teamName = teamRs.rows.length > 0 ? String(teamRs.rows[0].nombre || '') : player.teamId;
+
+      const now = new Date().toISOString();
+      const id = `plink-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const requestRecord: PlayerLinkRequest = {
+        id,
+        userUid: actor.uid,
+        userEmail: actor.email || req.firebaseUser?.email || '',
+        userDisplayName: (actor.displayName || actor.email || 'Usuario UFRO').slice(0, 80),
+        playerId: player.id,
+        playerName: `${player.nombre} ${player.apellidoPaterno}`.trim(),
+        teamId: player.teamId,
+        teamName,
+        disciplineId: player.disciplineId,
+        status: 'pendiente',
+        note: note || undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO player_link_requests (id, user_uid, player_id, team_id, status, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          requestRecord.id,
+          requestRecord.userUid,
+          requestRecord.playerId,
+          requestRecord.teamId,
+          requestRecord.status,
+          JSON.stringify(requestRecord),
+          now,
+          now,
+        ],
+      });
+
+      res.status(201).json({ ok: true, request: requestRecord });
+    } catch (err) {
+      console.error('[Turso] POST /player-link/requests failed:', err);
+      res.status(500).json({ error: 'No se pudo enviar la solicitud de vinculación.' });
+    }
+  });
+
+  router.get('/player-link/requests', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión.' });
+        return;
+      }
+
+      let rs;
+      if (isAdminOrModeratorRole(actor.role)) {
+        rs = await client.execute({
+          sql: 'SELECT data_json FROM player_link_requests ORDER BY created_at DESC LIMIT 200',
+          args: [],
+        });
+      } else if (actor.role === 'delegado' && actor.delegatedTeamId) {
+        rs = await client.execute({
+          sql: 'SELECT data_json FROM player_link_requests WHERE team_id = ? OR user_uid = ? ORDER BY created_at DESC LIMIT 120',
+          args: [actor.delegatedTeamId, actor.uid],
+        });
+      } else {
+        rs = await client.execute({
+          sql: 'SELECT data_json FROM player_link_requests WHERE user_uid = ? ORDER BY created_at DESC LIMIT 40',
+          args: [actor.uid],
+        });
+      }
+
+      const requests = rs.rows
+        .map((r) => safeParseJson<PlayerLinkRequest | null>(r.data_json, null))
+        .filter((x): x is PlayerLinkRequest => Boolean(x));
+
+      res.json({ ok: true, requests });
+    } catch (err) {
+      console.error('[Turso] GET /player-link/requests failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar las solicitudes de vinculación.' });
+    }
+  });
+
+  router.patch('/player-link/requests/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión.' });
+        return;
+      }
+
+      const id = String(req.params.id || '').trim();
+      const action = String(req.body?.action || '').trim();
+      const reviewNote = String(req.body?.reviewNote || '').trim().slice(0, 260);
+      if (!isValidEntityId(id) || (action !== 'approve' && action !== 'reject')) {
+        res.status(400).json({ error: 'Acción de revisión inválida.' });
+        return;
+      }
+
+      const rs = await client.execute({
+        sql: 'SELECT data_json FROM player_link_requests WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      if (rs.rows.length === 0) {
+        res.status(404).json({ error: 'Solicitud no encontrada.' });
+        return;
+      }
+      const existing = safeParseJson<PlayerLinkRequest | null>(rs.rows[0].data_json, null);
+      if (!existing) {
+        res.status(404).json({ error: 'Solicitud corrupta.' });
+        return;
+      }
+
+      const isAllowedReviewer =
+        isAdminOrModeratorRole(actor.role) ||
+        (actor.role === 'delegado' && actor.delegatedTeamId === existing.teamId);
+
+      if (!isAllowedReviewer) {
+        res.status(403).json({ error: 'No tienes permisos para revisar esta solicitud.' });
+        return;
+      }
+
+      if (existing.status !== 'pendiente') {
+        res.status(400).json({ error: 'Esta solicitud ya fue resuelta.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      if (action === 'approve') {
+        const linkRes = await linkUserToPlayerAtomic(client, existing.userUid, existing.playerId);
+        if ('error' in linkRes) {
+          res.status(linkRes.status).json({ error: linkRes.error });
+          return;
+        }
+        // Reject any competing pending requests for the same player
+        const compRs = await client.execute({
+          sql: "SELECT id, data_json FROM player_link_requests WHERE player_id = ? AND id != ? AND status = 'pendiente'",
+          args: [existing.playerId, existing.id],
+        });
+        for (const row of compRs.rows) {
+          const comp = safeParseJson<PlayerLinkRequest | null>(row.data_json, null);
+          if (!comp) continue;
+          const rejectedComp: PlayerLinkRequest = {
+            ...comp,
+            status: 'rechazada',
+            reviewedByUid: actor.uid,
+            reviewedByName: (actor.displayName || actor.email || 'Revisor UFRO').slice(0, 80),
+            reviewNote: 'La ficha fue aprobada para otra cuenta.',
+            updatedAt: now,
+          };
+          await client.execute({
+            sql: 'UPDATE player_link_requests SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
+            args: ['rechazada', JSON.stringify(rejectedComp), now, comp.id],
+          });
+        }
+      }
+
+      const nextStatus: PlayerLinkRequestStatus = action === 'approve' ? 'aprobada' : 'rechazada';
+      const updatedRequest: PlayerLinkRequest = {
+        ...existing,
+        status: nextStatus,
+        reviewedByUid: actor.uid,
+        reviewedByName: (actor.displayName || actor.email || 'Revisor UFRO').slice(0, 80),
+        reviewNote: reviewNote || undefined,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: 'UPDATE player_link_requests SET status = ?, data_json = ?, updated_at = ? WHERE id = ?',
+        args: [updatedRequest.status, JSON.stringify(updatedRequest), now, existing.id],
+      });
+
+      res.json({ ok: true, request: updatedRequest });
+    } catch (err) {
+      console.error('[Turso] PATCH /player-link/requests/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo procesar la solicitud de vinculación.' });
+    }
+  });
+
+  router.delete('/player-link', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const updatedUser: AppUserProfile = {
+        ...actor,
+        linkedPlayerId: undefined,
+        updatedAt: now,
+      };
+      await client.execute({
+        sql: 'UPDATE users SET linked_player_id = NULL, data_json = ?, updated_at = ? WHERE uid = ?',
+        args: [JSON.stringify(updatedUser), now, actor.uid],
+      });
+      res.json({ ok: true, user: updatedUser });
+    } catch (err) {
+      console.error('[Turso] DELETE /player-link failed:', err);
+      res.status(500).json({ error: 'No se pudo desvincular tu perfil de jugador.' });
+    }
+  });
+
+  // =========================================================================
+  // PRIVATE POST-MATCH DELEGATE EVALUATIONS
+  // =========================================================================
+  router.post('/match-evaluations', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión para evaluar un partido.' });
+        return;
+      }
+
+      const matchId = String(req.body?.matchId || '').trim();
+      const punctualityRating = Math.round(Number(req.body?.punctualityRating));
+      const courtRating = Math.round(Number(req.body?.courtRating));
+      const refereeRating = Math.round(Number(req.body?.refereeRating));
+      const comment = String(req.body?.comment || '').trim().slice(0, 600);
+
+      if (
+        !isValidEntityId(matchId) ||
+        !(punctualityRating >= 1 && punctualityRating <= 5) ||
+        !(courtRating >= 1 && courtRating <= 5) ||
+        !(refereeRating >= 1 && refereeRating <= 5)
+      ) {
+        res.status(400).json({
+          error: 'Debes asignar puntajes de 1 a 5 en Puntualidad, Cancha y Arbitraje.',
+        });
+        return;
+      }
+
+      const matchRs = await client.execute({
+        sql: 'SELECT data_json FROM matches WHERE id = ? LIMIT 1',
+        args: [matchId],
+      });
+      if (matchRs.rows.length === 0) {
+        res.status(404).json({ error: 'Partido no encontrado.' });
+        return;
+      }
+      const match = safeParseJson<Match | null>(matchRs.rows[0].data_json, null);
+      if (!match) {
+        res.status(404).json({ error: 'Registro de partido inválido.' });
+        return;
+      }
+      if (match.status !== 'FINALIZADO') {
+        res.status(400).json({ error: 'Solo se pueden evaluar partidos finalizados.' });
+        return;
+      }
+
+      const isAdmin = isAdminOrModeratorRole(actor.role);
+      const isParticipatingDelegate =
+        actor.role === 'delegado' &&
+        Boolean(actor.delegatedTeamId) &&
+        (actor.delegatedTeamId === match.homeTeamId || actor.delegatedTeamId === match.awayTeamId);
+
+      if (!isAdmin && !isParticipatingDelegate) {
+        res.status(403).json({
+          error: 'Solo los delegados de los equipos participantes pueden evaluar este encuentro.',
+        });
+        return;
+      }
+
+      const evalTeamId =
+        isParticipatingDelegate && actor.delegatedTeamId
+          ? actor.delegatedTeamId
+          : String(req.body?.teamId || match.homeTeamId).trim();
+
+      const now = new Date().toISOString();
+      const temporada = (match.temporada || '2026').trim();
+      const id = `meval-${match.id}-${evalTeamId}`;
+
+      const evaluation: MatchDelegateEvaluation = {
+        id,
+        temporada,
+        matchId: match.id,
+        disciplineId: match.disciplineId,
+        cancha: match.cancha || '',
+        refereeUid: match.assignedRefereeUid || undefined,
+        refereeName: match.assignedRefereeName || undefined,
+        teamId: evalTeamId,
+        submittedByUid: actor.uid,
+        punctualityRating,
+        courtRating,
+        refereeRating,
+        comment: comment || undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO match_evaluations (id, temporada, match_id, discipline_id, team_id, referee_uid, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(match_id, team_id) DO UPDATE SET
+                cancha_noop = excluded.updated_at`.replace(
+          'cancha_noop = excluded.updated_at',
+          'data_json = excluded.data_json, referee_uid = excluded.referee_uid, updated_at = excluded.updated_at'
+        ),
+        args: [
+          evaluation.id,
+          evaluation.temporada,
+          evaluation.matchId,
+          evaluation.disciplineId,
+          evaluation.teamId,
+          evaluation.refereeUid || null,
+          JSON.stringify(evaluation),
+          now,
+          now,
+        ],
+      });
+
+      res.json({ ok: true, matchId: match.id });
+    } catch (err) {
+      console.error('[Turso] POST /match-evaluations failed:', err);
+      res.status(500).json({ error: 'No se pudo registrar la evaluación del partido.' });
+    }
+  });
+
+  router.get('/match-evaluations', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor) {
+        res.status(401).json({ error: 'Debes iniciar sesión.' });
+        return;
+      }
+
+      const temporada = String(req.query.temporada || '').trim();
+      const isAdmin = isAdminOrModeratorRole(actor.role);
+      const isRefChief = isRefereeChiefRole(actor.role);
+
+      // Delegates only see which matchIds their team already evaluated
+      if (!isAdmin && !isRefChief) {
+        if (actor.role === 'delegado' && actor.delegatedTeamId) {
+          const rs = await client.execute({
+            sql: temporada
+              ? 'SELECT match_id FROM match_evaluations WHERE team_id = ? AND temporada = ?'
+              : 'SELECT match_id FROM match_evaluations WHERE team_id = ?',
+            args: temporada ? [actor.delegatedTeamId, temporada] : [actor.delegatedTeamId],
+          });
+          res.json({
+            ok: true,
+            submittedMatchIds: rs.rows.map((r) => String(r.match_id)),
+          });
+          return;
+        }
+        res.status(403).json({ error: 'No tienes permisos para ver evaluaciones privadas.' });
+        return;
+      }
+
+      const allowedDiscs: DisciplineId[] | null = isAdmin
+        ? null
+        : REFEREE_CHIEF_DISCIPLINES[actor.role as RefereeChiefRole] || [];
+
+      const rs = await client.execute({
+        sql: temporada
+          ? 'SELECT data_json FROM match_evaluations WHERE temporada = ? ORDER BY updated_at DESC LIMIT 500'
+          : 'SELECT data_json FROM match_evaluations ORDER BY updated_at DESC LIMIT 500',
+        args: temporada ? [temporada] : [],
+      });
+
+      const allEvals = rs.rows
+        .map((r) => safeParseJson<MatchDelegateEvaluation | null>(r.data_json, null))
+        .filter((x): x is MatchDelegateEvaluation => Boolean(x))
+        .filter((ev) => !allowedDiscs || allowedDiscs.includes(ev.disciplineId));
+
+      const total = allEvals.length;
+      const avg = (vals: number[]) =>
+        vals.length > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : 0;
+
+      const byDisciplineMap = new Map<
+        DisciplineId,
+        { count: number; p: number[]; c: number[]; r: number[] }
+      >();
+      const byCourtMap = new Map<string, { count: number; c: number[]; p: number[] }>();
+
+      for (const ev of allEvals) {
+        const dEntry = byDisciplineMap.get(ev.disciplineId) || { count: 0, p: [], c: [], r: [] };
+        dEntry.count += 1;
+        dEntry.p.push(ev.punctualityRating);
+        dEntry.c.push(ev.courtRating);
+        dEntry.r.push(ev.refereeRating);
+        byDisciplineMap.set(ev.disciplineId, dEntry);
+
+        const courtKey = (ev.cancha || 'Sin cancha registrada').trim();
+        const cEntry = byCourtMap.get(courtKey) || { count: 0, c: [], p: [] };
+        cEntry.count += 1;
+        cEntry.c.push(ev.courtRating);
+        cEntry.p.push(ev.punctualityRating);
+        byCourtMap.set(courtKey, cEntry);
+      }
+
+      // Anonymize submitter & teamId so delegate feedback remains strictly confidential
+      const anonymized = allEvals.map((ev) => ({
+        id: ev.id,
+        temporada: ev.temporada,
+        matchId: ev.matchId,
+        disciplineId: ev.disciplineId,
+        cancha: ev.cancha,
+        refereeName: ev.refereeName,
+        punctualityRating: ev.punctualityRating,
+        courtRating: ev.courtRating,
+        refereeRating: ev.refereeRating,
+        comment: ev.comment,
+        updatedAt: ev.updatedAt,
+      }));
+
+      res.json({
+        ok: true,
+        summary: {
+          total,
+          avgPunctuality: avg(allEvals.map((e) => e.punctualityRating)),
+          avgCourt: avg(allEvals.map((e) => e.courtRating)),
+          avgReferee: avg(allEvals.map((e) => e.refereeRating)),
+          byDiscipline: Array.from(byDisciplineMap.entries()).map(([disciplineId, d]) => ({
+            disciplineId,
+            count: d.count,
+            avgPunctuality: avg(d.p),
+            avgCourt: avg(d.c),
+            avgReferee: avg(d.r),
+          })),
+          byCourt: Array.from(byCourtMap.entries())
+            .map(([cancha, c]) => ({
+              cancha,
+              count: c.count,
+              avgCourt: avg(c.c),
+              avgPunctuality: avg(c.p),
+            }))
+            .sort((a, b) => b.count - a.count),
+        },
+        evaluations: anonymized,
+      });
+    } catch (err) {
+      console.error('[Turso] GET /match-evaluations failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar las evaluaciones de calidad.' });
+    }
+  });
+
+  // =========================================================================
+  // CONFIGURABLE SPONSORS & UFRO STUDENT BENEFITS SHOWCASE
+  // =========================================================================
+  router.get('/sponsors', async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const wantAll = String(req.query.includeInactive || '') === 'true';
+      let isAdmin = false;
+      if (wantAll) {
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+          try {
+            const decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+            const actor = await resolveActorProfile(client, decoded);
+            isAdmin = Boolean(actor && isAdminOrModeratorRole(actor.role));
+          } catch {
+            isAdmin = false;
+          }
+        }
+      }
+
+      const rs = await client.execute({
+        sql: isAdmin
+          ? 'SELECT data_json, clicks, active, sort_order FROM sponsors ORDER BY sort_order ASC, created_at DESC LIMIT 80'
+          : 'SELECT data_json, clicks, active, sort_order FROM sponsors WHERE active = 1 ORDER BY sort_order ASC, created_at DESC LIMIT 40',
+        args: [],
+      });
+
+      const sponsors: SponsorBenefitItem[] = [];
+      for (const row of rs.rows) {
+        const parsed = safeParseJson<SponsorBenefitItem | null>(row.data_json, null);
+        if (!parsed) continue;
+        sponsors.push({
+          ...parsed,
+          active: Number(row.active) === 1,
+          sortOrder: Number(row.sort_order) || parsed.sortOrder || 100,
+          clicks: isAdmin ? Number(row.clicks) || 0 : 0,
+        });
+      }
+
+      res.json({ ok: true, sponsors });
+    } catch (err) {
+      console.error('[Turso] GET /sponsors failed:', err);
+      res.status(500).json({ error: 'No se pudieron cargar los auspiciadores.' });
+    }
+  });
+
+  router.put('/sponsors/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administradores pueden gestionar auspiciadores.' });
+        return;
+      }
+
+      const id = String(req.params.id || '').trim();
+      const body = (req.body?.sponsor || req.body || {}) as Partial<SponsorBenefitItem>;
+      const name = String(body.name || '').trim().slice(0, 80);
+      const category = String(body.category || 'Convenio UFRO').trim().slice(0, 50);
+      const benefitSummary = String(body.benefitSummary || '').trim().slice(0, 220);
+      const badgeText = String(body.badgeText || '').trim().slice(0, 40);
+      const websiteUrl = String(body.websiteUrl || '').trim().slice(0, 320);
+      const logoUrl = String(body.logoUrl || '').trim();
+      const active = body.active !== false;
+      const sortOrder = Math.max(0, Math.min(9999, Math.round(Number(body.sortOrder) || 100)));
+
+      if (!isValidEntityId(id) || !name || !benefitSummary) {
+        res.status(400).json({
+          error: 'Nombre y descripción del beneficio son obligatorios.',
+        });
+        return;
+      }
+      if (!isSafeExternalUrl(websiteUrl, false)) {
+        res.status(400).json({
+          error: 'El enlace del auspiciador debe comenzar con https:// o http://.',
+        });
+        return;
+      }
+      if (logoUrl && !isSafeExternalUrl(logoUrl, true)) {
+        res.status(400).json({ error: 'URL de logo no permitida.' });
+        return;
+      }
+      if (logoUrl.length > 350_000) {
+        res.status(400).json({ error: 'La imagen del logo excede el tamaño permitido.' });
+        return;
+      }
+
+      const existingRs = await client.execute({
+        sql: 'SELECT clicks, created_at FROM sponsors WHERE id = ? LIMIT 1',
+        args: [id],
+      });
+      const prevClicks = existingRs.rows.length > 0 ? Number(existingRs.rows[0].clicks) || 0 : 0;
+      const createdAt =
+        existingRs.rows.length > 0
+          ? String(existingRs.rows[0].created_at || new Date().toISOString())
+          : new Date().toISOString();
+      const now = new Date().toISOString();
+
+      const item: SponsorBenefitItem = {
+        id,
+        name,
+        category,
+        benefitSummary,
+        badgeText: badgeText || undefined,
+        logoUrl: logoUrl || undefined,
+        websiteUrl: websiteUrl || undefined,
+        active,
+        sortOrder,
+        clicks: prevClicks,
+        createdAt,
+        updatedAt: now,
+      };
+
+      await client.execute({
+        sql: `INSERT INTO sponsors (id, active, sort_order, clicks, data_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                active = excluded.active,
+                sort_order = excluded.sort_order,
+                data_json = excluded.data_json,
+                updated_at = excluded.updated_at`,
+        args: [id, active ? 1 : 0, sortOrder, prevClicks, JSON.stringify(item), createdAt, now],
+      });
+
+      res.json({ ok: true, sponsor: item });
+    } catch (err) {
+      console.error('[Turso] PUT /sponsors/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo guardar el auspiciador.' });
+    }
+  });
+
+  router.delete('/sponsors/:id', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const actor = await resolveActorProfile(client, req.firebaseUser);
+      if (!actor || !isAdminOrModeratorRole(actor.role)) {
+        res.status(403).json({ error: 'Solo administradores pueden eliminar auspiciadores.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
+      if (!isValidEntityId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      await client.execute({
+        sql: 'DELETE FROM sponsors WHERE id = ?',
+        args: [id],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] DELETE /sponsors/:id failed:', err);
+      res.status(500).json({ error: 'No se pudo eliminar el auspiciador.' });
+    }
+  });
+
+  router.post('/sponsors/:id/click', async (req: Request, res: Response) => {
+    const client = await getDbOrRespond(res);
+    if (!client) return;
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!isValidEntityId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      await client.execute({
+        sql: 'UPDATE sponsors SET clicks = clicks + 1 WHERE id = ? AND active = 1',
+        args: [id],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Turso] POST /sponsors/:id/click failed:', err);
+      res.status(500).json({ error: 'No se pudo registrar la visita.' });
     }
   });
 

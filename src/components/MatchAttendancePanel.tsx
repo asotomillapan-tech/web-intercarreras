@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  FileSpreadsheet,
+  FileText,
   Hash,
   Lock,
   QrCode,
@@ -14,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { DISCIPLINE_MAP } from '../data/ufroSeed';
 import {
   formatDorsalLabel,
   getEffectiveMatchDorsal,
@@ -25,6 +28,11 @@ import {
   togglePlayerAttendance,
 } from '../domain/attendanceEngine';
 import type { PlayerDisciplineAlert } from '../domain/disciplineAlertsEngine';
+import {
+  buildMatchSheetCsv,
+  downloadCsvFile,
+  printOfficialMatchSheetPdf,
+} from '../domain/officialExportEngine';
 import type { Match, Player, Team } from '../types/tournament';
 import { QrCheckInModal } from './QrCheckInModal';
 
@@ -287,6 +295,52 @@ export function MatchAttendancePanel({
             {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </span>
         </button>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              printOfficialMatchSheetPdf({
+                match,
+                homeTeam,
+                awayTeam,
+                homePlayers: homeRoster,
+                awayPlayers: awayRoster,
+                disciplineName: DISCIPLINE_MAP[match.disciplineId]?.nombre ?? match.disciplineId,
+                temporada: match.temporada || '2026',
+                disciplineAlertsByPlayerId,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-xs text-zinc-200 cursor-pointer transition-colors"
+            title="Imprimir o guardar Acta Oficial en PDF"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>Acta PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const csv = buildMatchSheetCsv({
+                match,
+                homeTeam,
+                awayTeam,
+                homePlayers: homeRoster,
+                awayPlayers: awayRoster,
+                disciplineName: DISCIPLINE_MAP[match.disciplineId]?.nombre ?? match.disciplineId,
+              });
+              const slug = `${homeTeam?.sigla ?? 'LOC'}-vs-${awayTeam?.sigla ?? 'VIS'}`.replace(
+                /[^a-zA-Z0-9-_]/g,
+                ''
+              );
+              downloadCsvFile(`planilla-${slug}-${match.id.slice(-6)}.csv`, csv);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-xs text-zinc-200 cursor-pointer transition-colors"
+            title="Descargar planilla del encuentro en Excel / CSV"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+            <span>Excel</span>
+          </button>
+        </div>
 
         {canEdit && (
           <div className="flex items-center gap-2 shrink-0">

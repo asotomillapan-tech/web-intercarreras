@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Star,
+  Trophy,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -44,6 +45,7 @@ import {
   normalizeHomeBlocksConfig,
   resolveHomeBlockText,
 } from '../domain/homeBlocksEngine';
+import { HomeSponsorsSection } from './HomeSponsorsSection';
 import type { Editorial2025Photos } from '../services/googleDrive';
 import type {
   AppUserProfile,
@@ -167,9 +169,81 @@ export function HomeView({
   const homeFeaturedConfig = state.homeFeatured;
   const isCustomHeroFeatured =
     homeFeaturedConfig?.mode === 'custom' && Boolean(homeFeaturedConfig.customTitle?.trim());
+  const isExplicitMatchHero =
+    homeFeaturedConfig?.mode === 'match' && Boolean(homeFeaturedConfig.matchId);
+  const isChampionsHeroFeatured =
+    !isCustomHeroFeatured && !isExplicitMatchHero && homeFeaturedConfig?.mode !== 'auto';
+
+  const autoDetectedChampions = useMemo(() => {
+    const items: Array<{
+      disciplineId: DisciplineId;
+      teamId: string;
+      teamName: string;
+      sigla: string;
+      escudo?: string;
+      disciplineLabel: string;
+      season: string;
+      scoreSummary: string;
+    }> = [];
+
+    for (const disc of DISCIPLINES) {
+      const finalMatches = state.matches.filter(
+        (m) => m.disciplineId === disc.id && m.fase === 'Final' && m.status === 'FINALIZADO'
+      );
+      if (finalMatches.length === 0) continue;
+      const finalMatch = finalMatches[finalMatches.length - 1];
+      let winnerId: string | null = null;
+      if (finalMatch.homeScore > finalMatch.awayScore) winnerId = finalMatch.homeTeamId;
+      else if (finalMatch.awayScore > finalMatch.homeScore) winnerId = finalMatch.awayTeamId;
+      else if (finalMatch.penaltyScore) {
+        if (finalMatch.penaltyScore.home > finalMatch.penaltyScore.away) winnerId = finalMatch.homeTeamId;
+        else if (finalMatch.penaltyScore.away > finalMatch.penaltyScore.home) winnerId = finalMatch.awayTeamId;
+      }
+      if (!winnerId) continue;
+      const winnerTeam = teamMap.get(winnerId);
+      const loserId = winnerId === finalMatch.homeTeamId ? finalMatch.awayTeamId : finalMatch.homeTeamId;
+      const loserTeam = teamMap.get(loserId);
+      const scoreText = `${finalMatch.homeScore}–${finalMatch.awayScore}${
+        finalMatch.penaltyScore ? ` (${finalMatch.penaltyScore.home}–${finalMatch.penaltyScore.away} pen.)` : ''
+      }`;
+      items.push({
+        disciplineId: disc.id,
+        teamId: winnerId,
+        teamName: winnerTeam?.nombre ?? winnerId,
+        sigla: winnerTeam?.sigla ?? 'CAM',
+        escudo: winnerTeam?.escudo,
+        disciplineLabel: disc.nombreCorto,
+        season: finalMatch.temporada || state.temporada,
+        scoreSummary: loserTeam ? `Final ${scoreText} vs ${loserTeam.nombre}` : `Final ${scoreText}`,
+      });
+    }
+    return items;
+  }, [state.matches, state.temporada, teamMap]);
+
+  const championsSpotlightList = useMemo(() => {
+    const configured = homeFeaturedConfig?.championsList;
+    if (configured && configured.length > 0) {
+      return configured.map((item) => {
+        const tm = item.teamId ? teamMap.get(item.teamId) : undefined;
+        return {
+          disciplineId: item.disciplineId,
+          teamId: item.teamId,
+          teamName: item.teamName || tm?.nombre || 'Campeón UFRO',
+          sigla: item.sigla || tm?.sigla || 'CAM',
+          escudo: tm?.escudo,
+          disciplineLabel:
+            item.disciplineLabel ||
+            (item.disciplineId ? DISCIPLINE_MAP[item.disciplineId]?.nombreCorto : 'Intercarreras'),
+          season: item.season || state.temporada,
+          scoreSummary: item.scoreSummary || '',
+        };
+      });
+    }
+    return autoDetectedChampions;
+  }, [homeFeaturedConfig?.championsList, autoDetectedChampions, teamMap, state.temporada]);
 
   const featuredMatch: Match | undefined = useMemo(() => {
-    if (isCustomHeroFeatured) return undefined;
+    if (isCustomHeroFeatured || isChampionsHeroFeatured) return undefined;
     if (homeFeaturedConfig?.mode === 'match' && homeFeaturedConfig.matchId) {
       const explicit = state.matches.find((m) => m.id === homeFeaturedConfig.matchId);
       if (explicit) return explicit;
@@ -177,6 +251,7 @@ export function HomeView({
     return activeWindowMatches[0] ?? chronologicallyNewestMatches[0];
   }, [
     isCustomHeroFeatured,
+    isChampionsHeroFeatured,
     homeFeaturedConfig,
     state.matches,
     activeWindowMatches,
@@ -479,7 +554,112 @@ export function HomeView({
               transition={{ duration: 0.56, delay: 0.08, ease: EDITORIAL_EASE }}
               className="lg:col-span-5 min-w-0"
             >
-              {isCustomHeroFeatured && homeFeaturedConfig ? (
+              {isChampionsHeroFeatured ? (
+                <div className="rounded-3xl bg-[#0e0e14]/90 backdrop-blur-xl border border-amber-400/25 p-6 sm:p-7 space-y-5">
+                  <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
+                    <span className="font-medium text-amber-300 truncate inline-flex items-center gap-2">
+                      <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>
+                        {homeFeaturedConfig?.badgeLabel?.trim() ||
+                          `Cuadro de Honor · Temporada ${state.temporada}`}
+                      </span>
+                    </span>
+                    <span className="text-zinc-500 tabular-nums shrink-0">
+                      {championsSpotlightList.length > 0
+                        ? `${championsSpotlightList.length} ${
+                            championsSpotlightList.length === 1 ? 'campeón' : 'campeones'
+                          }`
+                        : `UFRO ${state.temporada}`}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h2 className="text-2xl sm:text-[26px] font-medium tracking-[-0.025em] leading-tight text-white">
+                      {homeFeaturedConfig?.championsHeadline?.trim() ||
+                        (championsSpotlightList.length === 1
+                          ? 'Campeón Oficial UFRO'
+                          : 'Campeones Oficiales UFRO')}
+                    </h2>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {homeFeaturedConfig?.championsSubtitle?.trim() ||
+                        (championsSpotlightList.length > 0
+                          ? 'Monarcas coronados en las finales oficiales del Campeonato Intercarreras.'
+                          : 'Los equipos que levanten la copa en cada disciplina serán anunciados aquí.')}
+                    </p>
+                  </div>
+
+                  {championsSpotlightList.length > 0 ? (
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                      {championsSpotlightList.map((champ, idx) => (
+                        <div
+                          key={`${champ.teamId ?? champ.teamName}-${champ.disciplineLabel}-${idx}`}
+                          className="flex items-center justify-between gap-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <TeamCrest
+                              escudo={champ.escudo}
+                              sigla={champ.sigla}
+                              nombre={champ.teamName}
+                              size="sm"
+                              surface="dark"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-white truncate">
+                                {champ.teamName}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {champ.disciplineLabel}
+                                {champ.scoreSummary ? ` · ${champ.scoreSummary}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          {champ.teamId ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectTeam(champ.teamId!)}
+                              className="text-[11px] font-medium text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Ver club →
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-mono text-amber-300/90 tabular-nums shrink-0">
+                              {champ.season}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.07] p-4 text-xs text-zinc-400 leading-relaxed">
+                      Aún no hay finales cerradas en esta temporada. Consulta el palmarés histórico o sigue las tablas en curso.
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenPalmares) onOpenPalmares();
+                        else onNavigate('posiciones');
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-300 hover:bg-amber-200 text-[#050507] text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      <Trophy className="w-3.5 h-3.5" />
+                      <span>{homeFeaturedConfig?.ctaLabel?.trim() || 'Ver Palmarés completo'}</span>
+                    </button>
+
+                    {currentUser?.role === 'admin' && onOpenFeaturedManager && (
+                      <button
+                        type="button"
+                        onClick={onOpenFeaturedManager}
+                        className="text-xs text-zinc-400 hover:text-white whitespace-nowrap cursor-pointer"
+                      >
+                        Editar campeones
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : isCustomHeroFeatured && homeFeaturedConfig ? (
                 <div className="rounded-3xl bg-[#0e0e14]/88 backdrop-blur-xl border border-white/[0.1] p-6 sm:p-7 space-y-5">
                   <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
                     <span className="font-medium text-[#a5b0ff] truncate">
@@ -1742,6 +1922,8 @@ export function HomeView({
         </div>
       </section>
         );
+      case 'sponsors':
+        return <HomeSponsorsSection key={block.id} />;
     }
   };
 

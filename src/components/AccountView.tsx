@@ -39,6 +39,10 @@ import { LeyendasAlbumPanel } from './leyendas/LeyendasAlbumPanel';
 import { RevealSection, SectionKicker } from './MotionPrimitives';
 import type { NavSection } from './Navbar';
 import { PlayerCheckInBadgeCard } from './PlayerCheckInBadgeCard';
+import { PlayerLinkCard } from './PlayerLinkCard';
+import { PlayerPersonalPanel } from './PlayerPersonalPanel';
+import { PlayerAchievementsStrip } from './PlayerAchievementsStrip';
+import { computeUserCommunityAchievements } from '../domain/achievementsEngine';
 
 interface AccountViewProps {
   state: TournamentState;
@@ -54,6 +58,7 @@ interface AccountViewProps {
     telefono: string;
   }) => Promise<void> | void;
   onUpdatePlayerProfile: (updated: Player) => void;
+  onLinkedUserUpdated?: (updatedUser: AppUserProfile, linkedPlayer?: Player) => void;
   onInspectTeam: (teamId: string) => void;
   onOpenMatchModal: (match: Match) => void;
   onNavigate: (section: NavSection) => void;
@@ -73,6 +78,7 @@ export function AccountView({
   onToggleNotifications,
   onUpdateUserProfile,
   onUpdatePlayerProfile,
+  onLinkedUserUpdated,
   onInspectTeam,
   onOpenMatchModal,
   onNavigate,
@@ -210,6 +216,23 @@ export function AccountView({
     if (!currentUser) return [];
     return state.mvpVotes.filter((v) => v.voterUid === currentUser.uid);
   }, [currentUser, state.mvpVotes]);
+
+  const communityAchievements = useMemo(() => {
+    if (!currentUser) return [];
+    return computeUserCommunityAchievements({
+      user: currentUser,
+      mvpVotes: state.mvpVotes,
+      totyBallots: state.totyBallots,
+      championshipMvpVotes: state.championshipMvpVotes,
+      hasLinkedPlayer: Boolean(activeLinkedPlayer),
+    });
+  }, [
+    currentUser,
+    state.mvpVotes,
+    state.totyBallots,
+    state.championshipMvpVotes,
+    activeLinkedPlayer,
+  ]);
 
   const filteredTeams = useMemo(() => {
     const q = teamSearch.trim().toLowerCase();
@@ -763,6 +786,50 @@ export function AccountView({
           </form>
         </RevealSection>
 
+        {/* COMMUNITY ACHIEVEMENTS */}
+        {communityAchievements.length > 0 && (
+          <RevealSection className="rounded-3xl border border-white/[0.08] bg-[#0c0c10] p-6 sm:p-8">
+            <PlayerAchievementsStrip
+              achievements={communityAchievements}
+              heading="Insignias de tu cuenta UFRO"
+            />
+          </RevealSection>
+        )}
+
+        {/* LINK PLAYER PROFILE (when not yet linked) */}
+        {!activeLinkedPlayer && (
+          <RevealSection>
+            <PlayerLinkCard
+              currentUser={currentUser}
+              players={state.players}
+              teams={state.teams}
+              onLinkedSuccess={(updatedUser, newPlayer) => {
+                onLinkedUserUpdated?.(updatedUser, newPlayer);
+              }}
+            />
+          </RevealSection>
+        )}
+
+        {/* PERSONAL PLAYER DASHBOARD (for ANY role with a linked player) */}
+        {activeLinkedPlayer && (
+          <RevealSection>
+            <PlayerPersonalPanel
+              state={state}
+              currentUser={currentUser}
+              activeLinkedPlayer={activeLinkedPlayer}
+              linkedParticipations={linkedParticipations}
+              onSelectParticipation={(pid) => setSelectedLinkedPlayerId(pid)}
+              onInspectTeam={onInspectTeam}
+              onOpenMatchModal={onOpenMatchModal}
+              onUnlinked={(updatedUser) => {
+                setSelectedLinkedPlayerId(null);
+                setDraftPlayer(null);
+                onLinkedUserUpdated?.(updatedUser);
+              }}
+            />
+          </RevealSection>
+        )}
+
         {/* PLAYER QR CHECK-IN CREDENTIAL */}
         {activeLinkedPlayer && (
           <RevealSection>
@@ -824,7 +891,7 @@ export function AccountView({
                       >
                         Ver equipo →
                       </button>
-                      {currentUser.role === 'jugador' && linkedParticipations.length > 1 && (
+                      {linkedParticipations.length > 1 && (
                         <button
                           type="button"
                           onClick={() => setSelectedLinkedPlayerId(part.player.id)}
@@ -832,7 +899,7 @@ export function AccountView({
                             isSelected ? 'text-emerald-400' : 'text-[#a5b0ff] hover:underline'
                           }`}
                         >
-                          {isSelected ? 'Editando ficha' : 'Editar ficha'}
+                          {isSelected ? 'Editando ficha' : 'Seleccionar ficha'}
                         </button>
                       )}
                     </div>
@@ -843,19 +910,22 @@ export function AccountView({
           </RevealSection>
         )}
 
-        {/* PLAYER SELF-SERVICE PROFILE EDITOR */}
-        {currentUser.role === 'jugador' && activeDraft && (
+        {/* PLAYER SELF-SERVICE PROFILE EDITOR (available to ANY linked user) */}
+        {activeDraft && (
           <RevealSection className="rounded-3xl border border-white/[0.08] bg-[#0c0c10] p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
               <div className="flex items-center gap-3">
                 <UserCog className="w-5 h-5 text-[#a5b0ff]" />
                 <div>
                   <h2 className="font-display text-2xl font-medium tracking-[-0.02em] text-white">
-                    Ficha de <span className="font-editorial text-[#c8ceff]">jugador</span>
+                    Editar mi <span className="font-editorial text-[#c8ceff]">ficha de jugador</span>
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     Equipo: <strong className="text-zinc-200">{teamMap.get(activeDraft.teamId)?.nombre}</strong> ·{' '}
-                    {DISCIPLINE_MAP[activeDraft.disciplineId].nombre}
+                    {DISCIPLINE_MAP[activeDraft.disciplineId].nombre} ·{' '}
+                    <span className="text-zinc-500">
+                      Equipo, disciplina y estadísticas se administran únicamente por la organización.
+                    </span>
                   </p>
                 </div>
               </div>

@@ -239,6 +239,7 @@ function AppContent() {
     handleToggleFavoriteTeam,
     handleToggleNotifications,
     handleUpdateUserProfile,
+    handleApplyLinkedUserUpdate,
     handleAdminChangeUserRole,
     handleAdminDeleteUser,
     handleAdminBulkDeleteUsers,
@@ -778,6 +779,7 @@ function AppContent() {
                     onToggleNotifications={handleToggleNotifications}
                     onUpdateUserProfile={handleUpdateUserProfile}
                     onUpdatePlayerProfile={handleUpdatePlayer}
+                    onLinkedUserUpdated={handleApplyLinkedUserUpdate}
                     onInspectTeam={(teamId) => openTeamModal(teamId)}
                     onOpenMatchModal={(match) => openMatchModal(match.id)}
                     onNavigate={handleNavigate}

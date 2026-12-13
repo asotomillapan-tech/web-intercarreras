@@ -132,14 +132,27 @@ const ClaimsPanel = lazy(() =>
 const FixtureGeneratorPanel = lazy(() =>
   import('./FixtureGeneratorPanel').then((m) => ({ default: m.FixtureGeneratorPanel }))
 );
+const AdminSponsorsManager = lazy(() =>
+  import('./AdminSponsorsManager').then((m) => ({ default: m.AdminSponsorsManager }))
+);
+const AdminEvaluationsSummaryPanel = lazy(() =>
+  import('./AdminEvaluationsSummaryPanel').then((m) => ({
+    default: m.AdminEvaluationsSummaryPanel,
+  }))
+);
+const PlayerLinkRequestsPanel = lazy(() =>
+  import('./PlayerLinkRequestsPanel').then((m) => ({ default: m.PlayerLinkRequestsPanel }))
+);
 
 export type PanelSubTab =
   | 'resumen'
   | 'arbitro'
   | 'designaciones'
+  | 'evaluaciones'
   | 'reclamos'
   | 'galeria'
   | 'portada'
+  | 'auspiciadores'
   | 'noticias'
   | 'partidos'
   | 'fixture'
@@ -254,11 +267,12 @@ const GENERAL_SUB_TABS: PanelSubTab[] = [
   'votaciones',
   'toty',
   'portada',
+  'auspiciadores',
   'sheets',
 ];
 
 const PRESS_SUB_TABS: PanelSubTab[] = ['galeria', 'noticias'];
-const REFEREE_SUB_TABS: PanelSubTab[] = ['designaciones', 'arbitro', 'reclamos'];
+const REFEREE_SUB_TABS: PanelSubTab[] = ['designaciones', 'arbitro', 'evaluaciones', 'reclamos'];
 
 function resolvePanelForSubTab(subTab: PanelSubTab): OfficialPanelId {
   if (PRESS_SUB_TABS.includes(subTab)) return 'prensa';
@@ -803,6 +817,7 @@ export function AdminRefereeView({
     }
     if (effectivePanel === 'arbitraje' && canRefPanel) {
       if (subTab === 'designaciones' && canAssign) return 'designaciones';
+      if (subTab === 'evaluaciones' && (canAssign || canGeneral)) return 'evaluaciones';
       if (subTab === 'reclamos') return 'reclamos';
       if (subTab === 'arbitro' && canReferee) return 'arbitro';
       return canAssign ? 'designaciones' : 'arbitro';
@@ -1010,6 +1025,13 @@ export function AdminRefereeView({
                 >
                   Portada
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('auspiciadores')}
+                  className={subTabClass(effectiveSubTab === 'auspiciadores')}
+                >
+                  Auspiciadores
+                </button>
                 {canManageAdminTabs && (
                   <button
                     type="button"
@@ -1063,6 +1085,15 @@ export function AdminRefereeView({
                     className={subTabClass(effectiveSubTab === 'arbitro')}
                   >
                     Mesa Arbitral ({scopedRefereeMatches.length})
+                  </button>
+                )}
+                {(canAssign || canGeneral) && (
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('evaluaciones')}
+                    className={subTabClass(effectiveSubTab === 'evaluaciones')}
+                  >
+                    Evaluaciones Privadas
                   </button>
                 )}
                 <button
@@ -1965,16 +1996,19 @@ export function AdminRefereeView({
 
         {/* USERS & ROLES (ADMIN + MODERADOR with role escalation guard) */}
         {effectivePanel === 'general' && effectiveSubTab === 'usuarios' && canEditRoles && (
-          <AdminUsersRolesSection
-            currentUser={currentUser}
-            users={state.users}
-            teams={state.teams}
-            players={state.players}
-            onAdminChangeUserRole={onAdminChangeUserRole}
-            onAdminDeleteUser={onAdminDeleteUser}
-            onAdminBulkDeleteUsers={onAdminBulkDeleteUsers}
-            onRefreshUsers={onRefreshUsers}
-          />
+          <div className="space-y-6">
+            <PlayerLinkRequestsPanel onApproved={() => void onRefreshUsers?.()} />
+            <AdminUsersRolesSection
+              currentUser={currentUser}
+              users={state.users}
+              teams={state.teams}
+              players={state.players}
+              onAdminChangeUserRole={onAdminChangeUserRole}
+              onAdminDeleteUser={onAdminDeleteUser}
+              onAdminBulkDeleteUsers={onAdminBulkDeleteUsers}
+              onRefreshUsers={onRefreshUsers}
+            />
+          </div>
         )}
 
         {/* PERIOD TOGGLES + FORMAT CONFIG */}
@@ -2037,6 +2071,14 @@ export function AdminRefereeView({
             onPreviewHome={onPreviewHome}
           />
         )}
+        {effectivePanel === 'general' && effectiveSubTab === 'auspiciadores' && canGeneral && (
+          <AdminSponsorsManager />
+        )}
+        {effectivePanel === 'arbitraje' &&
+          effectiveSubTab === 'evaluaciones' &&
+          (canAssign || canGeneral) && (
+            <AdminEvaluationsSummaryPanel temporada={state.temporada} />
+          )}
         {effectivePanel === 'arbitraje' && effectiveSubTab === 'reclamos' && canRefPanel && (
           <ClaimsPanel
             temporada={state.temporada}

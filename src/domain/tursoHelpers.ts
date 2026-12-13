@@ -509,7 +509,7 @@ export function canActorReadPlayerPii(
   if (actor.role === 'delegado' && actor.delegatedTeamId && actor.delegatedTeamId === playerTeamId) {
     return true;
   }
-  if (actor.role === 'jugador' && actor.linkedPlayerId && actor.linkedPlayerId === playerId) {
+  if (actor.linkedPlayerId && actor.linkedPlayerId === playerId) {
     return true;
   }
   return false;
@@ -535,12 +535,7 @@ export function canActorEditPlayer(
   if (isNew && registrationsOpenForDiscipline) {
     return { allowed: true, restrictStatsAndTeam: true };
   }
-  if (
-    !isNew &&
-    actor.role === 'jugador' &&
-    actor.linkedPlayerId &&
-    actor.linkedPlayerId === targetPlayer.id
-  ) {
+  if (!isNew && actor.linkedPlayerId && actor.linkedPlayerId === targetPlayer.id) {
     return { allowed: true, restrictStatsAndTeam: true };
   }
   return { allowed: false, restrictStatsAndTeam: true };

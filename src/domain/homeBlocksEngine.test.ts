@@ -15,13 +15,13 @@ import {
   validateHomeBlocksConfigOnSave,
 } from './homeBlocksEngine.ts';
 
-test('normalizeHomeBlocksConfig returns all 9 default blocks (including launch2027) for empty or invalid input', () => {
+test('normalizeHomeBlocksConfig returns all 10 default blocks (including launch2027 and sponsors) for empty or invalid input', () => {
   const fromNull = normalizeHomeBlocksConfig(null);
   assert.deepEqual(
     fromNull.blocks.map((b) => b.id),
     [...HOME_BLOCK_IDS]
   );
-  assert.equal(fromNull.blocks.length, 9);
+  assert.equal(fromNull.blocks.length, 10);
   assert.equal(fromNull.blocks[1].id, 'launch2027');
   assert.equal(fromNull.blocks.every((b) => b.visible), true);
   assert.equal(fromNull.blocks[0].showMetricsStrip, true);

@@ -71,6 +71,9 @@ function formatShortMatchDate(fecha: string): string {
   return trimmed || 'Por confirmar';
 }
 
+// Pick'Em stays prepared for 2027 kickoff once teams are enrolled for the next round.
+const PICKEM_ENABLED_IN_STANDINGS = false;
+
 export function StandingsView({
   state,
   fullState,
@@ -87,9 +90,11 @@ export function StandingsView({
   onToggleFavoriteTeam,
   onOpenAuth,
 }: StandingsViewProps) {
-  const [subTab, setSubTab] = useState<StandingsSubTab>(initialSubTab);
+  const safeInitialTab: StandingsSubTab =
+    !PICKEM_ENABLED_IN_STANDINGS && initialSubTab === 'pickem' ? 'grupos' : initialSubTab;
+  const [subTab, setSubTab] = useState<StandingsSubTab>(safeInitialTab);
   useEffect(() => {
-    setSubTab(initialSubTab);
+    setSubTab(!PICKEM_ENABLED_IN_STANDINGS && initialSubTab === 'pickem' ? 'grupos' : initialSubTab);
   }, [initialSubTab]);
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [matchDisciplineFilter, setMatchDisciplineFilter] = useState<'ALL' | DisciplineId>(
@@ -269,18 +274,20 @@ export function StandingsView({
                 <Calculator className="w-3.5 h-3.5" />
                 <span>Calculadora</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('pickem')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  subTab === 'pickem'
-                    ? 'bg-[#707ef9] text-white'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Pick’Em</span>
-              </button>
+              {PICKEM_ENABLED_IN_STANDINGS && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('pickem')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    subTab === 'pickem'
+                      ? 'bg-[#707ef9] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Pick’Em</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSubTab('palmares')}

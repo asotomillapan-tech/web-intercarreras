@@ -40,6 +40,8 @@ import {
 import { formatRut, validateRut, validateUfroEmail } from '../domain/tournamentEngine';
 import { EDITORIAL_EASE, SectionKicker } from './MotionPrimitives';
 import { PlayerPerformanceChart } from './PlayerPerformanceChart';
+import { PlayerAchievementsStrip } from './PlayerAchievementsStrip';
+import { computePlayerAchievements } from '../domain/achievementsEngine';
 import { TeamCrest } from './TeamCrest';
 import type {
   AcademicLevel,
@@ -1527,6 +1529,20 @@ export function PlayersView({
                           )}
                         </div>
                       )}
+
+                    <div className="mt-5">
+                      <PlayerAchievementsStrip
+                        compact
+                        heading="Logros automáticos"
+                        achievements={computePlayerAchievements({
+                          player: activeParticipationRecord,
+                          participations: selectedPlayerParticipations,
+                          allMatches: state.matches,
+                          allPlayers: state.players,
+                          mvpVotes: state.mvpVotes,
+                        })}
+                      />
+                    </div>
                   </div>
                 </>
               )}

@@ -15,6 +15,7 @@ export const HOME_BLOCK_IDS: readonly HomeBlockId[] = [
   'matches',
   'panorama',
   'disciplines',
+  'sponsors',
 ] as const;
 
 export const DEFAULT_SEASON_2027_LAUNCH_ISO = '2027-03-15T12:00:00.000Z';
@@ -156,6 +157,15 @@ export const HOME_BLOCK_META: Record<HomeBlockId, HomeBlockMeta> = {
     primaryCtaFieldLabel: 'Etiqueta de enlace en cada tarjeta',
     hasSecondaryCta: false,
   },
+  sponsors: {
+    id: 'sponsors',
+    adminLabel: 'Auspiciadores y Beneficios UFRO',
+    adminDescription: 'Vitrina configurable de colaboradores, convenios y premios para deportistas inscritos.',
+    hasTitleAccent: true,
+    hasPrimaryCta: false,
+    primaryCtaHasDestination: false,
+    hasSecondaryCta: false,
+  },
 };
 
 const DEFAULT_BLOCKS_BY_ID: Record<HomeBlockId, HomeBlockConfig> = {
@@ -252,6 +262,14 @@ const DEFAULT_BLOCKS_BY_ID: Record<HomeBlockId, HomeBlockConfig> = {
     titleAccent: 'disciplinas',
     subtitle: 'Fase de grupos todos contra todos y llave directa de playoffs.',
     primaryCtaLabel: 'Ver tabla',
+  },
+  sponsors: {
+    id: 'sponsors',
+    visible: true,
+    kicker: 'Convenios y Colaboradores',
+    title: 'Auspiciadores y',
+    titleAccent: 'beneficios UFRO',
+    subtitle: 'Alianzas, premios y descuentos exclusivos para deportistas y comunidad Intercarreras.',
   },
 };
 

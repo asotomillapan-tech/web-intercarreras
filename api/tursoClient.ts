@@ -256,6 +256,42 @@ const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sched_prop_season_status ON schedule_proposals(temporada, status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_sched_prop_match ON schedule_proposals(match_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS player_link_requests (
+    id TEXT PRIMARY KEY,
+    user_uid TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendiente',
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_player_link_status ON player_link_requests(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_player_link_user ON player_link_requests(user_uid, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_player_link_team ON player_link_requests(team_id, status)`,
+  `CREATE TABLE IF NOT EXISTS match_evaluations (
+    id TEXT PRIMARY KEY,
+    temporada TEXT NOT NULL,
+    match_id TEXT NOT NULL,
+    discipline_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    referee_uid TEXT,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_match_eval_unique ON match_evaluations(match_id, team_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_match_eval_season_disc ON match_evaluations(temporada, discipline_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS sponsors (
+    id TEXT PRIMARY KEY,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    clicks INTEGER NOT NULL DEFAULT 0,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sponsors_active_order ON sponsors(active, sort_order, created_at DESC)`,
 ];
 
 /**

@@ -104,7 +104,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/api\/db\/(core|news|photos|regulations|transfers\/public|leyendas|toty\/public\/.*)/i,
+              urlPattern: /\/api\/db\/(core|news|photos|regulations|sponsors|transfers\/public|leyendas|toty\/public\/.*)/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'intercarreras-api-cache',

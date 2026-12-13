@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Archive, Bell, BookOpen, Calendar, LogIn, Menu, Search, Shield, Sparkles, User, Users, X } from 'lucide-react';
+import { Archive, Bell, BookOpen, Calendar, LogIn, Menu, Search, Shield, User, Users, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { DISCIPLINE_MAP, LOGO_LIGHT_SVG } from '../data/ufroSeed';
 import {
@@ -15,7 +15,6 @@ import {
   getOfficialPanelButtonLabel,
   ROLE_META,
 } from '../domain/rbacEngine';
-import { isTotyRevealPublic } from '../domain/totyRevealEngine';
 import { getDelegateTransferActionRole } from '../domain/transfersEngine';
 import type { AppUserProfile, Match, Player, TournamentState } from '../types/tournament';
 import { EDITORIAL_EASE } from './MotionPrimitives';
@@ -147,7 +146,6 @@ export function Navbar({
   const hasOfficialAccess = canAccessAdminPanel(currentUser);
   const officialPanelLabel = getOfficialPanelButtonLabel(currentUser);
   const isDelegadoUser = canAccessDelegateTransfers(currentUser);
-  const totyIsPublic = isTotyRevealPublic(state.totyRevealConfig);
   const hasOpenRegistrations = useMemo(
     () => Object.values(state.configs).some((cfg) => cfg.inscripcionesAbiertas),
     [state.configs]
@@ -157,14 +155,6 @@ export function Navbar({
     const baseItems = hasOpenRegistrations
       ? [...HEADER_NAV_ITEMS]
       : HEADER_NAV_ITEMS.filter((item) => item.id !== 'inscripciones');
-
-    if (totyIsPublic && !baseItems.some((item) => item.id === 'toty')) {
-      baseItems.splice(1, 0, {
-        id: 'toty' as NavSection,
-        label: 'TOTY',
-        href: getSectionPath('toty'),
-      });
-    }
 
     return isDelegadoUser
       ? [
@@ -181,7 +171,7 @@ export function Navbar({
           },
         ]
       : baseItems;
-  }, [hasOpenRegistrations, isDelegadoUser, totyIsPublic]);
+  }, [hasOpenRegistrations, isDelegadoUser]);
 
   const pendingDelegateTransferCount = useMemo(() => {
     if (!isDelegadoUser) return 0;
@@ -669,16 +659,6 @@ export function Navbar({
                         <BookOpen className="w-3 h-3 text-[#a5b0ff]" />
                         <span>Bases y NotBot</span>
                       </button>
-                      {totyIsPublic && (
-                        <button
-                          type="button"
-                          onClick={() => handleSelect('toty')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#707ef9]/20 border border-[#707ef9]/40 text-xs text-[#c8ceff] cursor-pointer"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>Revelación TOTY</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 ) : globalSearchResults.teams.length === 0 &&
