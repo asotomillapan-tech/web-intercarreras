@@ -71,6 +71,8 @@ import hero2027FallbackUrl from '../assets/images/ufro_intercarreras_2027_hero_1
 
 interface HomeViewProps {
   state: TournamentState;
+  allMatches?: Match[];
+  allTeams?: TournamentState['teams'];
   currentUser: AppUserProfile | null;
   selectedDiscipline: DisciplineId;
   editorialPhotos: Editorial2025Photos | null;
@@ -99,6 +101,8 @@ function formatNewsDateEs(iso: string): string {
 
 export function HomeView({
   state,
+  allMatches,
+  allTeams,
   currentUser,
   selectedDiscipline,
   editorialPhotos,
@@ -161,70 +165,114 @@ export function HomeView({
     ];
   }, [state.matches, state.teams.length, state.players.length, activeWindowMatches.length]);
 
-  const chronologicallyNewestMatches = useMemo(
-    () => sortMatchesChronologically(state.matches, 'newest'),
-    [state.matches]
-  );
+  const fullTeamMap = useMemo(() => {
+    const map = new Map(state.teams.map((t) => [t.id, t]));
+    if (allTeams) {
+      for (const t of allTeams) {
+        if (!map.has(t.id)) map.set(t.id, t);
+      }
+    }
+    return map;
+  }, [state.teams, allTeams]);
 
   const homeFeaturedConfig = state.homeFeatured;
   const isCustomHeroFeatured =
     homeFeaturedConfig?.mode === 'custom' && Boolean(homeFeaturedConfig.customTitle?.trim());
-  const isExplicitMatchHero =
-    homeFeaturedConfig?.mode === 'match' && Boolean(homeFeaturedConfig.matchId);
-  const isChampionsHeroFeatured =
-    !isCustomHeroFeatured && !isExplicitMatchHero && homeFeaturedConfig?.mode !== 'auto';
+  const isChampionsHeroFeatured = !isCustomHeroFeatured;
 
-  const autoDetectedChampions = useMemo(() => {
-    const items: Array<{
-      disciplineId: DisciplineId;
-      teamId: string;
-      teamName: string;
-      sigla: string;
-      escudo?: string;
-      disciplineLabel: string;
-      season: string;
-      scoreSummary: string;
-    }> = [];
+  const { autoDetectedChampions, autoDetectedSeason } = useMemo(() => {
+    const extractFromMatches = (matchesPool: Match[], fallbackSeason: string) => {
+      const items: Array<{
+        disciplineId: DisciplineId;
+        teamId: string;
+        teamName: string;
+        sigla: string;
+        escudo?: string;
+        disciplineLabel: string;
+        season: string;
+        scoreSummary: string;
+      }> = [];
 
-    for (const disc of DISCIPLINES) {
-      const finalMatches = state.matches.filter(
-        (m) => m.disciplineId === disc.id && m.fase === 'Final' && m.status === 'FINALIZADO'
-      );
-      if (finalMatches.length === 0) continue;
-      const finalMatch = finalMatches[finalMatches.length - 1];
-      let winnerId: string | null = null;
-      if (finalMatch.homeScore > finalMatch.awayScore) winnerId = finalMatch.homeTeamId;
-      else if (finalMatch.awayScore > finalMatch.homeScore) winnerId = finalMatch.awayTeamId;
-      else if (finalMatch.penaltyScore) {
-        if (finalMatch.penaltyScore.home > finalMatch.penaltyScore.away) winnerId = finalMatch.homeTeamId;
-        else if (finalMatch.penaltyScore.away > finalMatch.penaltyScore.home) winnerId = finalMatch.awayTeamId;
+      for (const disc of DISCIPLINES) {
+        const finalMatches = matchesPool.filter(
+          (m) => m.disciplineId === disc.id && m.fase === 'Final' && m.status === 'FINALIZADO'
+        );
+        if (finalMatches.length === 0) continue;
+        const finalMatch = finalMatches[finalMatches.length - 1];
+        let winnerId: string | null = null;
+        if (finalMatch.homeScore > finalMatch.awayScore) winnerId = finalMatch.homeTeamId;
+        else if (finalMatch.awayScore > finalMatch.homeScore) winnerId = finalMatch.awayTeamId;
+        else if (finalMatch.penaltyScore) {
+          if (finalMatch.penaltyScore.home > finalMatch.penaltyScore.away) {
+            winnerId = finalMatch.homeTeamId;
+          } else if (finalMatch.penaltyScore.away > finalMatch.penaltyScore.home) {
+            winnerId = finalMatch.awayTeamId;
+          }
+        }
+        if (!winnerId) continue;
+        const winnerTeam = fullTeamMap.get(winnerId);
+        const loserId =
+          winnerId === finalMatch.homeTeamId ? finalMatch.awayTeamId : finalMatch.homeTeamId;
+        const loserTeam = fullTeamMap.get(loserId);
+        const scoreText = `${finalMatch.homeScore}–${finalMatch.awayScore}${
+          finalMatch.penaltyScore
+            ? ` (${finalMatch.penaltyScore.home}–${finalMatch.penaltyScore.away} pen.)`
+            : ''
+        }`;
+        items.push({
+          disciplineId: disc.id,
+          teamId: winnerId,
+          teamName: winnerTeam?.nombre ?? winnerId,
+          sigla: winnerTeam?.sigla ?? 'CAM',
+          escudo: winnerTeam?.escudo,
+          disciplineLabel: disc.nombreCorto,
+          season: finalMatch.temporada || fallbackSeason,
+          scoreSummary: loserTeam ? `Final ${scoreText} vs ${loserTeam.nombre}` : `Final ${scoreText}`,
+        });
       }
-      if (!winnerId) continue;
-      const winnerTeam = teamMap.get(winnerId);
-      const loserId = winnerId === finalMatch.homeTeamId ? finalMatch.awayTeamId : finalMatch.homeTeamId;
-      const loserTeam = teamMap.get(loserId);
-      const scoreText = `${finalMatch.homeScore}–${finalMatch.awayScore}${
-        finalMatch.penaltyScore ? ` (${finalMatch.penaltyScore.home}–${finalMatch.penaltyScore.away} pen.)` : ''
-      }`;
-      items.push({
-        disciplineId: disc.id,
-        teamId: winnerId,
-        teamName: winnerTeam?.nombre ?? winnerId,
-        sigla: winnerTeam?.sigla ?? 'CAM',
-        escudo: winnerTeam?.escudo,
-        disciplineLabel: disc.nombreCorto,
-        season: finalMatch.temporada || state.temporada,
-        scoreSummary: loserTeam ? `Final ${scoreText} vs ${loserTeam.nombre}` : `Final ${scoreText}`,
-      });
+      return items;
+    };
+
+    const currentItems = extractFromMatches(state.matches, state.temporada);
+    if (currentItems.length > 0) {
+      return {
+        autoDetectedChampions: currentItems,
+        autoDetectedSeason: currentItems[0]?.season || state.temporada,
+      };
     }
-    return items;
-  }, [state.matches, state.temporada, teamMap]);
+
+    if (allMatches && allMatches.length > 0) {
+      const finalizedFinals = allMatches.filter(
+        (m) => m.fase === 'Final' && m.status === 'FINALIZADO'
+      );
+      if (finalizedFinals.length > 0) {
+        const latestSeason = finalizedFinals
+          .map((m) => m.temporada || '2026')
+          .sort((a, b) => b.localeCompare(a))[0];
+        const latestSeasonMatches = finalizedFinals.filter(
+          (m) => (m.temporada || '2026') === latestSeason
+        );
+        const fallbackItems = extractFromMatches(latestSeasonMatches, latestSeason);
+        if (fallbackItems.length > 0) {
+          return {
+            autoDetectedChampions: fallbackItems,
+            autoDetectedSeason: latestSeason,
+          };
+        }
+      }
+    }
+
+    return {
+      autoDetectedChampions: [],
+      autoDetectedSeason: state.temporada,
+    };
+  }, [state.matches, state.temporada, allMatches, fullTeamMap]);
 
   const championsSpotlightList = useMemo(() => {
     const configured = homeFeaturedConfig?.championsList;
     if (configured && configured.length > 0) {
       return configured.map((item) => {
-        const tm = item.teamId ? teamMap.get(item.teamId) : undefined;
+        const tm = item.teamId ? fullTeamMap.get(item.teamId) : undefined;
         return {
           disciplineId: item.disciplineId,
           teamId: item.teamId,
@@ -234,29 +282,16 @@ export function HomeView({
           disciplineLabel:
             item.disciplineLabel ||
             (item.disciplineId ? DISCIPLINE_MAP[item.disciplineId]?.nombreCorto : 'Intercarreras'),
-          season: item.season || state.temporada,
+          season: item.season || autoDetectedSeason,
           scoreSummary: item.scoreSummary || '',
         };
       });
     }
     return autoDetectedChampions;
-  }, [homeFeaturedConfig?.championsList, autoDetectedChampions, teamMap, state.temporada]);
+  }, [homeFeaturedConfig?.championsList, autoDetectedChampions, fullTeamMap, autoDetectedSeason]);
 
-  const featuredMatch: Match | undefined = useMemo(() => {
-    if (isCustomHeroFeatured || isChampionsHeroFeatured) return undefined;
-    if (homeFeaturedConfig?.mode === 'match' && homeFeaturedConfig.matchId) {
-      const explicit = state.matches.find((m) => m.id === homeFeaturedConfig.matchId);
-      if (explicit) return explicit;
-    }
-    return activeWindowMatches[0] ?? chronologicallyNewestMatches[0];
-  }, [
-    isCustomHeroFeatured,
-    isChampionsHeroFeatured,
-    homeFeaturedConfig,
-    state.matches,
-    activeWindowMatches,
-    chronologicallyNewestMatches,
-  ]);
+  const championsDisplaySeason =
+    championsSpotlightList[0]?.season || autoDetectedSeason || state.temporada;
 
   const allFilteredMatches = useMemo(() => {
     const filtered = filterMatchesByOrg(state.matches, {
@@ -397,9 +432,6 @@ export function HomeView({
 
   const isOfficial = canRefereeMatches(currentUser);
   const canEditNews = canManageNews(currentUser);
-  const featuredVoteCount = featuredMatch
-    ? computeMatchMvpStandings(featuredMatch.id, state.mvpVotes).totalVotes
-    : 0;
 
   const {
     primary: leadNews,
@@ -547,7 +579,7 @@ export function HomeView({
                   </div>
                 </motion.div>
 
-            {/* Featured Match / Highlight Glass Card */}
+            {/* Champions Announcement Banner / Custom Highlight Card */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -555,26 +587,31 @@ export function HomeView({
               className="lg:col-span-5 min-w-0"
             >
               {isChampionsHeroFeatured ? (
-                <div className="rounded-3xl bg-[#0e0e14]/90 backdrop-blur-xl border border-amber-400/25 p-6 sm:p-7 space-y-5">
-                  <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
+                <div className="relative overflow-hidden rounded-3xl bg-[#0e0e14]/92 backdrop-blur-xl border border-amber-300/30 p-6 sm:p-7 space-y-5 shadow-[0_24px_80px_-32px_rgba(251,191,36,0.22)]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full bg-amber-300/[0.08] blur-3xl"
+                  />
+
+                  <div className="relative flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
                     <span className="font-medium text-amber-300 truncate inline-flex items-center gap-2">
                       <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                       <span>
                         {homeFeaturedConfig?.badgeLabel?.trim() ||
-                          `Cuadro de Honor · Temporada ${state.temporada}`}
+                          `Campeones · Temporada ${championsDisplaySeason}`}
                       </span>
                     </span>
-                    <span className="text-zinc-500 tabular-nums shrink-0">
+                    <span className="text-zinc-400 tabular-nums shrink-0 font-mono text-[11px]">
                       {championsSpotlightList.length > 0
                         ? `${championsSpotlightList.length} ${
                             championsSpotlightList.length === 1 ? 'campeón' : 'campeones'
                           }`
-                        : `UFRO ${state.temporada}`}
+                        : `UFRO ${championsDisplaySeason}`}
                     </span>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <h2 className="text-2xl sm:text-[26px] font-medium tracking-[-0.025em] leading-tight text-white">
+                  <div className="relative space-y-1.5">
+                    <h2 className="text-2xl sm:text-[28px] font-medium tracking-[-0.025em] leading-tight text-white">
                       {homeFeaturedConfig?.championsHeadline?.trim() ||
                         (championsSpotlightList.length === 1
                           ? 'Campeón Oficial UFRO'
@@ -582,18 +619,64 @@ export function HomeView({
                     </h2>
                     <p className="text-xs text-zinc-400 leading-relaxed">
                       {homeFeaturedConfig?.championsSubtitle?.trim() ||
-                        (championsSpotlightList.length > 0
-                          ? 'Monarcas coronados en las finales oficiales del Campeonato Intercarreras.'
-                          : 'Los equipos que levanten la copa en cada disciplina serán anunciados aquí.')}
+                        (championsSpotlightList.length === 1
+                          ? 'Equipo coronado en la gran final oficial del Campeonato Intercarreras.'
+                          : championsSpotlightList.length > 1
+                            ? 'Cuadro de honor con los monarcas coronados en las finales oficiales Intercarreras.'
+                            : 'Los equipos que levanten la copa en cada disciplina serán anunciados en este cartel.')}
                     </p>
                   </div>
 
-                  {championsSpotlightList.length > 0 ? (
-                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  {championsSpotlightList.length === 1 ? (
+                    (() => {
+                      const solo = championsSpotlightList[0];
+                      return (
+                        <div className="relative rounded-2xl bg-gradient-to-br from-amber-300/[0.09] via-white/[0.03] to-transparent border border-amber-300/25 p-5 space-y-4">
+                          <div className="flex items-center gap-4">
+                            <div className="shrink-0 ring-2 ring-amber-300/35 rounded-2xl p-1 bg-[#09090d]">
+                              <TeamCrest
+                                escudo={solo.escudo}
+                                sigla={solo.sigla}
+                                nombre={solo.teamName}
+                                size="lg"
+                                surface="dark"
+                              />
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <p className="text-[11px] uppercase tracking-[0.14em] text-amber-300 font-medium">
+                                {solo.disciplineLabel} · {solo.season}
+                              </p>
+                              <p className="text-xl sm:text-2xl font-display font-semibold text-white leading-tight break-words">
+                                {solo.teamName}
+                              </p>
+                              {solo.scoreSummary && (
+                                <p className="text-xs text-zinc-300 tabular-nums">
+                                  {solo.scoreSummary}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          {solo.teamId && (
+                            <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-xs">
+                              <span className="text-zinc-400">Campeón vigente</span>
+                              <button
+                                type="button"
+                                onClick={() => onInspectTeam(solo.teamId!)}
+                                className="font-medium text-amber-300 hover:text-amber-200 cursor-pointer"
+                              >
+                                Ver plantel campeón →
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : championsSpotlightList.length > 1 ? (
+                    <div className="relative space-y-2 max-h-[296px] overflow-y-auto pr-1">
                       {championsSpotlightList.map((champ, idx) => (
                         <div
                           key={`${champ.teamId ?? champ.teamName}-${champ.disciplineLabel}-${idx}`}
-                          className="flex items-center justify-between gap-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5"
+                          className="flex items-center justify-between gap-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] px-3.5 py-2.5 transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <TeamCrest
@@ -608,7 +691,7 @@ export function HomeView({
                                 {champ.teamName}
                               </p>
                               <p className="text-[11px] text-zinc-400 truncate">
-                                {champ.disciplineLabel}
+                                <span className="text-amber-300/90">{champ.disciplineLabel}</span>
                                 {champ.scoreSummary ? ` · ${champ.scoreSummary}` : ''}
                               </p>
                             </div>
@@ -630,12 +713,12 @@ export function HomeView({
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.07] p-4 text-xs text-zinc-400 leading-relaxed">
+                    <div className="relative rounded-2xl bg-white/[0.02] border border-white/[0.07] p-4 text-xs text-zinc-400 leading-relaxed">
                       Aún no hay finales cerradas en esta temporada. Consulta el palmarés histórico o sigue las tablas en curso.
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08]">
+                  <div className="relative flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08]">
                     <button
                       type="button"
                       onClick={() => {
@@ -659,219 +742,63 @@ export function HomeView({
                     )}
                   </div>
                 </div>
-              ) : isCustomHeroFeatured && homeFeaturedConfig ? (
-                <div className="rounded-3xl bg-[#0e0e14]/88 backdrop-blur-xl border border-white/[0.1] p-6 sm:p-7 space-y-5">
-                  <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
-                    <span className="font-medium text-[#a5b0ff] truncate">
-                      {homeFeaturedConfig.badgeLabel?.trim() || `Destacado ${state.temporada}`}
-                    </span>
-                    <Sparkles className="w-3.5 h-3.5 text-[#9aa5ff] shrink-0" />
-                  </div>
+              ) : (
+                homeFeaturedConfig && (
+                  <div className="rounded-3xl bg-[#0e0e14]/88 backdrop-blur-xl border border-white/[0.1] p-6 sm:p-7 space-y-5">
+                    <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
+                      <span className="font-medium text-[#a5b0ff] truncate">
+                        {homeFeaturedConfig.badgeLabel?.trim() || `Destacado ${state.temporada}`}
+                      </span>
+                      <Sparkles className="w-3.5 h-3.5 text-[#9aa5ff] shrink-0" />
+                    </div>
 
-                  <div className="space-y-2.5">
-                    <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.025em] leading-tight text-white">
-                      {homeFeaturedConfig.customTitle}
-                    </h2>
-                    {homeFeaturedConfig.customSubtitle && (
-                      <p className="text-xs text-zinc-400 flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#9aa5ff] shrink-0" />
-                        <span>{homeFeaturedConfig.customSubtitle}</span>
-                      </p>
-                    )}
-                    {homeFeaturedConfig.customDescription && (
-                      <p className="text-sm text-zinc-400 leading-relaxed pt-1">
-                        {homeFeaturedConfig.customDescription}
-                      </p>
-                    )}
-                  </div>
+                    <div className="space-y-2.5">
+                      <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.025em] leading-tight text-white">
+                        {homeFeaturedConfig.customTitle}
+                      </h2>
+                      {homeFeaturedConfig.customSubtitle && (
+                        <p className="text-xs text-zinc-400 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-[#9aa5ff] shrink-0" />
+                          <span>{homeFeaturedConfig.customSubtitle}</span>
+                        </p>
+                      )}
+                      {homeFeaturedConfig.customDescription && (
+                        <p className="text-sm text-zinc-400 leading-relaxed pt-1">
+                          {homeFeaturedConfig.customDescription}
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (homeFeaturedConfig.ctaSection === 'noticias') {
-                          document.getElementById('home-news-heading')?.scrollIntoView({ behavior: 'smooth' });
-                        } else {
-                          onNavigate(homeFeaturedConfig.ctaSection ?? 'posiciones');
-                        }
-                      }}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
-                    >
-                      <span>{homeFeaturedConfig.ctaLabel || 'Ver más'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-
-                    {currentUser?.role === 'admin' && onOpenFeaturedManager && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08]">
                       <button
                         type="button"
-                        onClick={onOpenFeaturedManager}
-                        className="text-xs text-zinc-400 hover:text-white whitespace-nowrap cursor-pointer"
+                        onClick={() => {
+                          if (homeFeaturedConfig.ctaSection === 'noticias') {
+                            document
+                              .getElementById('home-news-heading')
+                              ?.scrollIntoView({ behavior: 'smooth' });
+                          } else {
+                            onNavigate(homeFeaturedConfig.ctaSection ?? 'posiciones');
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
                       >
-                        Configurar
+                        <span>{homeFeaturedConfig.ctaLabel || 'Ver más'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
-                </div>
-              ) : featuredMatch ? (
-                <div className="rounded-3xl bg-[#0e0e14]/88 backdrop-blur-xl border border-white/[0.1] p-6 sm:p-7 space-y-5">
-                  <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
-                    <span className="font-medium text-zinc-200 truncate">
-                      {homeFeaturedConfig?.mode === 'match' && homeFeaturedConfig.badgeLabel?.trim()
-                        ? `${homeFeaturedConfig.badgeLabel.trim()} · ${DISCIPLINE_MAP[featuredMatch.disciplineId]?.nombreCorto ?? 'Campeonato'}`
-                        : (DISCIPLINE_MAP[featuredMatch.disciplineId]?.nombreCorto ?? 'Campeonato')}
-                    </span>
-                    <span className="whitespace-nowrap shrink-0 tabular-nums">
-                      <span
-                        className={
-                          canVoteMatchMvp(featuredMatch)
-                            ? 'text-[#a5b0ff] font-medium'
-                            : 'text-zinc-500'
-                        }
-                      >
-                        {canVoteMatchMvp(featuredMatch)
-                          ? `En juego · ${featuredMatch.hora}`
-                          : shouldRevealPublicMatchData(featuredMatch)
-                          ? `Final · ${featuredMatch.fecha}`
-                          : `${featuredMatch.fecha} · ${featuredMatch.hora}`}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-4 py-2">
-                    <div className="text-left min-w-0">
-                      <p className="text-base sm:text-lg font-medium text-white leading-tight break-words">
-                        {teamMap.get(featuredMatch.homeTeamId)?.nombre ?? featuredMatch.homeTeamId}
-                      </p>
-                      <p className="text-xs text-zinc-500 mt-1 truncate">
-                        {teamMap.get(featuredMatch.homeTeamId)?.carrera}
-                      </p>
-                    </div>
-
-                    <div className="px-4 py-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.09] text-center shrink-0">
-                      {shouldRevealPublicMatchData(featuredMatch) ? (
-                        <div>
-                          <span className="text-2xl sm:text-3xl font-semibold tabular-nums tracking-tight text-white whitespace-nowrap block">
-                            {featuredMatch.homeScore} — {featuredMatch.awayScore}
-                          </span>
-                          {featuredMatch.penaltyScore && (
-                            <span className="text-[10px] font-mono text-[#a5b0ff] tabular-nums block mt-0.5">
-                              Pen. {featuredMatch.penaltyScore.home} — {featuredMatch.penaltyScore.away}
-                            </span>
-                          )}
-                        </div>
-                      ) : canVoteMatchMvp(featuredMatch) ? (
-                        <div className="px-1">
-                          <span className="text-xs font-medium text-[#a5b0ff] block whitespace-nowrap">
-                            En juego
-                          </span>
-                          <span className="text-[10px] text-zinc-500 flex items-center justify-center gap-1 mt-0.5 whitespace-nowrap">
-                            <Lock className="w-2.5 h-2.5" />
-                            Al final
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="font-editorial text-xl text-zinc-400">vs</span>
-                      )}
-                    </div>
-
-                    <div className="text-right min-w-0">
-                      <p className="text-base sm:text-lg font-medium text-white leading-tight break-words">
-                        {teamMap.get(featuredMatch.awayTeamId)?.nombre ?? featuredMatch.awayTeamId}
-                      </p>
-                      <p className="text-xs text-zinc-500 mt-1 truncate">
-                        {teamMap.get(featuredMatch.awayTeamId)?.carrera}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-white/[0.08] text-xs text-zinc-500">
-                    <span className="flex items-center gap-1.5 truncate">
-                      <MapPin className="w-3.5 h-3.5 shrink-0 text-[#9aa5ff]" />
-                      <span className="truncate">{featuredMatch.cancha}</span>
-                    </span>
-
-                    <div className="flex flex-wrap items-center gap-3 shrink-0">
-                      {canVoteMatchMvp(featuredMatch) ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenMatchModal(featuredMatch)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#707ef9] hover:bg-[#5f6ef5] text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
-                        >
-                          <Award className="w-3.5 h-3.5" />
-                          <span>Votar MVP ({featuredVoteCount})</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onOpenMatchModal(featuredMatch)}
-                          className="text-zinc-200 hover:text-white font-medium whitespace-nowrap cursor-pointer transition-colors"
-                        >
-                          Ver ficha →
-                        </button>
-                      )}
-
-                      {isOfficial && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenMatchInReferee(featuredMatch.id)}
-                          className="text-zinc-400 hover:text-white whitespace-nowrap cursor-pointer"
-                        >
-                          Arbitrar
-                        </button>
-                      )}
 
                       {currentUser?.role === 'admin' && onOpenFeaturedManager && (
                         <button
                           type="button"
                           onClick={onOpenFeaturedManager}
-                          className="text-zinc-500 hover:text-white whitespace-nowrap cursor-pointer"
+                          className="text-xs text-zinc-400 hover:text-white whitespace-nowrap cursor-pointer"
                         >
                           Configurar
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
-              ) : (
-                <div className="rounded-3xl bg-[#0e0e14]/88 backdrop-blur-xl border border-white/[0.1] p-6 sm:p-7 space-y-5">
-                  <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3.5">
-                    <span className="text-[#a5b0ff] font-medium">Temporada {state.temporada}</span>
-                    <span className="text-emerald-400 font-medium">Inscripciones abiertas</span>
-                  </div>
-                  <div className="space-y-2">
-                    <h2 className="text-2xl font-medium tracking-[-0.025em] text-white">
-                      Convocatoria <span className="font-editorial text-zinc-300">oficial</span>
-                    </h2>
-                    <p className="text-sm text-zinc-400 leading-relaxed">
-                      Inscribe tu nómina en cualquiera de las {DISCIPLINES.length} disciplinas universitarias.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-white/[0.08]">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('inscripciones')}
-                      className="px-4 py-2 rounded-full bg-white text-[#050507] hover:bg-zinc-200 text-xs font-medium cursor-pointer"
-                    >
-                      Inscribir equipo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('galeria')}
-                      className="px-4 py-2 rounded-full border border-white/[0.14] hover:border-white/30 text-zinc-200 text-xs cursor-pointer"
-                    >
-                      Galería oficial
-                    </button>
-                    {currentUser?.role === 'admin' && onOpenFeaturedManager && (
-                      <button
-                        type="button"
-                        onClick={onOpenFeaturedManager}
-                        className="text-xs text-zinc-500 hover:text-white whitespace-nowrap cursor-pointer"
-                      >
-                        Configurar
-                      </button>
-                    )}
-                  </div>
-                </div>
+                )
               )}
             </motion.div>
           </div>

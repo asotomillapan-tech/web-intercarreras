@@ -945,18 +945,36 @@ export function createTursoRouter({
           args: [],
         });
         rows = rs.rows as unknown as Array<Record<string, unknown>>;
-      } else if (actor.role === 'delegado' && actor.delegatedTeamId) {
-        const rs = await client.execute({
-          sql: 'SELECT player_id, team_id, rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private WHERE team_id = ?',
-          args: [actor.delegatedTeamId],
-        });
-        rows = rs.rows as unknown as Array<Record<string, unknown>>;
-      } else if (actor.role === 'jugador' && actor.linkedPlayerId) {
-        const rs = await client.execute({
-          sql: 'SELECT player_id, team_id, rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private WHERE player_id = ? LIMIT 1',
-          args: [actor.linkedPlayerId],
-        });
-        rows = rs.rows as unknown as Array<Record<string, unknown>>;
+      } else {
+        const collected: Array<Record<string, unknown>> = [];
+        const seenIds = new Set<string>();
+        if (actor.role === 'delegado' && actor.delegatedTeamId) {
+          const rs = await client.execute({
+            sql: 'SELECT player_id, team_id, rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private WHERE team_id = ?',
+            args: [actor.delegatedTeamId],
+          });
+          for (const r of rs.rows as unknown as Array<Record<string, unknown>>) {
+            const pid = String(r.player_id || '');
+            if (pid && !seenIds.has(pid)) {
+              seenIds.add(pid);
+              collected.push(r);
+            }
+          }
+        }
+        if (actor.linkedPlayerId && !seenIds.has(actor.linkedPlayerId)) {
+          const rs = await client.execute({
+            sql: 'SELECT player_id, team_id, rut, numero_matricula, correo_institucional, fecha_nacimiento FROM player_private WHERE player_id = ? LIMIT 1',
+            args: [actor.linkedPlayerId],
+          });
+          for (const r of rs.rows as unknown as Array<Record<string, unknown>>) {
+            const pid = String(r.player_id || '');
+            if (pid && !seenIds.has(pid)) {
+              seenIds.add(pid);
+              collected.push(r);
+            }
+          }
+        }
+        rows = collected;
       }
 
       const privateMap: Record<
@@ -1938,9 +1956,9 @@ export function createTursoRouter({
           ? req.body.delegatedTeamId.trim()
           : undefined;
       const linkedPlayerId =
-        nextRole === 'jugador' && typeof req.body?.linkedPlayerId === 'string' && req.body.linkedPlayerId.trim()
-          ? req.body.linkedPlayerId.trim()
-          : undefined;
+        typeof req.body?.linkedPlayerId === 'string'
+          ? req.body.linkedPlayerId.trim() || undefined
+          : existing.linkedPlayerId;
 
       const updated: AppUserProfile = {
         ...existing,
@@ -2298,6 +2316,7 @@ export function createTursoRouter({
               homeBlocks: normalizeHomeBlocksConfig(merged.homeBlocks),
             }
           : {}),
+        ...(merged.homeFeatured ? { homeFeatured: merged.homeFeatured } : {}),
       });
     } catch (err) {
       console.error('[Turso] PUT /settings failed:', err);
@@ -5835,10 +5854,9 @@ export function createTursoRouter({
         sql: `INSERT INTO match_evaluations (id, temporada, match_id, discipline_id, team_id, referee_uid, data_json, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(match_id, team_id) DO UPDATE SET
-                cancha_noop = excluded.updated_at`.replace(
-          'cancha_noop = excluded.updated_at',
-          'data_json = excluded.data_json, referee_uid = excluded.referee_uid, updated_at = excluded.updated_at'
-        ),
+                data_json = excluded.data_json,
+                referee_uid = excluded.referee_uid,
+                updated_at = excluded.updated_at`,
         args: [
           evaluation.id,
           evaluation.temporada,

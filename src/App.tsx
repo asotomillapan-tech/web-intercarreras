@@ -602,6 +602,8 @@ function AppContent() {
                 {activeSection === 'inicio' && (
                   <HomeView
                     state={displayState}
+                    allMatches={state.matches}
+                    allTeams={state.teams}
                     currentUser={currentUser}
                     selectedDiscipline={selectedDiscipline}
                     editorialPhotos={editorialPhotos}

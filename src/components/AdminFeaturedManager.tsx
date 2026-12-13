@@ -1,25 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Calendar,
   CheckCircle2,
-  MapPin,
   Plus,
-  Search,
   Sparkles,
   Star,
   Trash2,
   Trophy,
+  Wand2,
 } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
-import { sortMatchesChronologically } from '../domain/matchFilterEngine';
+import { TeamCrest } from './TeamCrest';
 import type {
   DisciplineId,
   HomeChampionSpotlightItem,
   HomeFeaturedConfig,
   HomeFeaturedCtaSection,
-  HomeFeaturedMode,
-  Match,
   TournamentState,
 } from '../types/tournament';
 
@@ -39,6 +38,12 @@ const CTA_SECTION_OPTIONS: Array<{ value: HomeFeaturedCtaSection; label: string 
   { value: 'noticias', label: 'Noticias del Campeonato' },
 ];
 
+type EffectiveHeroMode = 'champions' | 'custom';
+
+function normalizeManagerMode(cfg?: HomeFeaturedConfig): EffectiveHeroMode {
+  return cfg?.mode === 'custom' ? 'custom' : 'champions';
+}
+
 export function AdminFeaturedManager({
   state,
   onSaveHomeFeatured,
@@ -46,8 +51,7 @@ export function AdminFeaturedManager({
 }: AdminFeaturedManagerProps) {
   const initialConfig: HomeFeaturedConfig = state.homeFeatured ?? { mode: 'champions' };
 
-  const [mode, setMode] = useState<HomeFeaturedMode>(initialConfig.mode);
-  const [matchId, setMatchId] = useState<string>(initialConfig.matchId ?? '');
+  const [mode, setMode] = useState<EffectiveHeroMode>(() => normalizeManagerMode(initialConfig));
   const [badgeLabel, setBadgeLabel] = useState<string>(initialConfig.badgeLabel ?? '');
   const [customTitle, setCustomTitle] = useState<string>(initialConfig.customTitle ?? '');
   const [customSubtitle, setCustomSubtitle] = useState<string>(initialConfig.customSubtitle ?? '');
@@ -73,16 +77,12 @@ export function AdminFeaturedManager({
   const [newChampTeamId, setNewChampTeamId] = useState<string>('');
   const [newChampScore, setNewChampScore] = useState<string>('');
 
-  const [discFilter, setDiscFilter] = useState<'ALL' | DisciplineId>('ALL');
-  const [matchSearch, setMatchSearch] = useState('');
-
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     const cfg = state.homeFeatured ?? { mode: 'champions' };
-    setMode(cfg.mode);
-    setMatchId(cfg.matchId ?? '');
+    setMode(normalizeManagerMode(cfg));
     setBadgeLabel(cfg.badgeLabel ?? '');
     setCustomTitle(cfg.customTitle ?? '');
     setCustomSubtitle(cfg.customSubtitle ?? '');
@@ -96,38 +96,72 @@ export function AdminFeaturedManager({
 
   const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
 
-  const orderedMatches = useMemo(() => {
-    const sorted = sortMatchesChronologically(state.matches, 'newest');
-    const q = matchSearch.trim().toLowerCase();
-    return sorted.filter((m) => {
-      if (discFilter !== 'ALL' && m.disciplineId !== discFilter) return false;
-      if (!q) return true;
-      const home = teamMap.get(m.homeTeamId)?.nombre ?? m.homeTeamId;
-      const away = teamMap.get(m.awayTeamId)?.nombre ?? m.awayTeamId;
-      const disc = DISCIPLINE_MAP[m.disciplineId]?.nombre ?? '';
-      return `${home} ${away} ${disc} ${m.fecha} ${m.fase} ${m.groupName} ${m.cancha}`
-        .toLowerCase()
-        .includes(q);
-    });
-  }, [state.matches, discFilter, matchSearch, teamMap]);
-
-  const autoMatch: Match | undefined = useMemo(() => {
-    return sortMatchesChronologically(state.matches, 'newest')[0];
-  }, [state.matches]);
-
-  const selectedMatch: Match | undefined = useMemo(() => {
-    if (mode === 'match' && matchId) {
-      return state.matches.find((m) => m.id === matchId);
+  const detectedFinalsChampions = useMemo<HomeChampionSpotlightItem[]>(() => {
+    const items: HomeChampionSpotlightItem[] = [];
+    for (const disc of DISCIPLINES) {
+      const finalMatches = state.matches.filter(
+        (m) => m.disciplineId === disc.id && m.fase === 'Final' && m.status === 'FINALIZADO'
+      );
+      if (finalMatches.length === 0) continue;
+      const finalMatch = finalMatches[finalMatches.length - 1];
+      let winnerId: string | null = null;
+      if (finalMatch.homeScore > finalMatch.awayScore) winnerId = finalMatch.homeTeamId;
+      else if (finalMatch.awayScore > finalMatch.homeScore) winnerId = finalMatch.awayTeamId;
+      else if (finalMatch.penaltyScore) {
+        if (finalMatch.penaltyScore.home > finalMatch.penaltyScore.away) {
+          winnerId = finalMatch.homeTeamId;
+        } else if (finalMatch.penaltyScore.away > finalMatch.penaltyScore.home) {
+          winnerId = finalMatch.awayTeamId;
+        }
+      }
+      if (!winnerId) continue;
+      const winner = teamMap.get(winnerId);
+      const loserId =
+        winnerId === finalMatch.homeTeamId ? finalMatch.awayTeamId : finalMatch.homeTeamId;
+      const loser = teamMap.get(loserId);
+      const scoreText = `${finalMatch.homeScore}–${finalMatch.awayScore}${
+        finalMatch.penaltyScore
+          ? ` (${finalMatch.penaltyScore.home}–${finalMatch.penaltyScore.away} pen.)`
+          : ''
+      }`;
+      items.push({
+        disciplineId: disc.id,
+        teamId: winnerId,
+        teamName: winner?.nombre ?? winnerId,
+        sigla: winner?.sigla ?? 'CAM',
+        disciplineLabel: disc.nombreCorto,
+        season: finalMatch.temporada || state.temporada,
+        scoreSummary: loser ? `Final ${scoreText} vs ${loser.nombre}` : `Final ${scoreText}`,
+      });
     }
-    return autoMatch;
-  }, [mode, matchId, state.matches, autoMatch]);
+    return items;
+  }, [state.matches, state.temporada, teamMap]);
+
+  const previewChampions = useMemo(() => {
+    const source = championsList.length > 0 ? championsList : detectedFinalsChampions;
+    return source.map((item) => {
+      const tm = item.teamId ? teamMap.get(item.teamId) : undefined;
+      return {
+        ...item,
+        escudo: tm?.escudo,
+        sigla: item.sigla || tm?.sigla || 'CAM',
+      };
+    });
+  }, [championsList, detectedFinalsChampions, teamMap]);
+
+  const moveChampion = (index: number, delta: -1 | 1) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= championsList.length) return;
+    setChampionsList((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(nextIdx, 0, moved);
+      return next;
+    });
+  };
 
   const handleSave = async () => {
     setFeedback(null);
-    if (mode === 'match' && !matchId) {
-      setFeedback({ type: 'err', text: 'Selecciona un partido para fijar en portada.' });
-      return;
-    }
     if (mode === 'custom' && customTitle.trim().length < 3) {
       setFeedback({ type: 'err', text: 'Ingresa un título de al menos 3 caracteres.' });
       return;
@@ -139,9 +173,7 @@ export function AdminFeaturedManager({
     };
     if (badgeLabel.trim()) payload.badgeLabel = badgeLabel.trim().slice(0, 80);
 
-    if (mode === 'match') {
-      payload.matchId = matchId;
-    } else if (mode === 'custom') {
+    if (mode === 'custom') {
       payload.customTitle = customTitle.trim().slice(0, 140);
       if (customSubtitle.trim()) payload.customSubtitle = customSubtitle.trim().slice(0, 160);
       if (customDescription.trim()) {
@@ -149,7 +181,7 @@ export function AdminFeaturedManager({
       }
       if (ctaLabel.trim()) payload.ctaLabel = ctaLabel.trim().slice(0, 60);
       payload.ctaSection = ctaSection;
-    } else if (mode === 'champions') {
+    } else {
       if (championsHeadline.trim()) {
         payload.championsHeadline = championsHeadline.trim().slice(0, 140);
       }
@@ -165,7 +197,7 @@ export function AdminFeaturedManager({
     setSaving(true);
     try {
       await onSaveHomeFeatured(payload);
-      setFeedback({ type: 'ok', text: 'Bloque destacado de portada actualizado.' });
+      setFeedback({ type: 'ok', text: 'Cartel destacado de portada actualizado.' });
     } catch (err: unknown) {
       setFeedback({
         type: 'err',
@@ -187,21 +219,22 @@ export function AdminFeaturedManager({
         }`}
       >
         <div className="space-y-1">
-          <p className="text-[11px] uppercase tracking-[0.2em] text-[#a5b0ff]">
-            {embedded ? 'Tarjeta destacada del Hero' : 'Portada · Bloque Hero'}
+          <p className="text-[11px] uppercase tracking-[0.2em] text-amber-300">
+            {embedded ? 'Cartel principal del Hero' : 'Portada · Bloque Hero'}
           </p>
           {embedded ? (
             <h3 className="text-lg font-medium tracking-[-0.02em] text-white">
-              Contenido destacado superior
+              Cartel de Campeones y anuncios de portada
             </h3>
           ) : (
             <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.025em] text-white">
-              Contenido{' '}
-              <span className="font-editorial italic font-normal text-[#c8ceff]">destacado</span>
+              Cartel de{' '}
+              <span className="font-editorial italic font-normal text-amber-200">campeones</span>
             </h2>
           )}
           <p className="text-xs text-zinc-400 max-w-2xl">
-            Define qué aparece en la tarjeta destacada derecha del bloque Hero (automático, partido fijado o anuncio libre).
+            Configura el cartel de uno o más campeones en la portada principal o cambia a un anuncio
+            institucional libre.
           </p>
         </div>
 
@@ -209,10 +242,10 @@ export function AdminFeaturedManager({
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-[#707ef9] hover:bg-[#5c6bf0] text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start md:self-auto whitespace-nowrap"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-amber-300 hover:bg-amber-200 text-xs font-medium text-[#050507] transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start md:self-auto whitespace-nowrap"
         >
           <Star className="w-4 h-4" />
-          <span>{saving ? 'Guardando...' : 'Guardar tarjeta destacada'}</span>
+          <span>{saving ? 'Guardando...' : 'Guardar cartel de portada'}</span>
         </button>
       </div>
 
@@ -233,14 +266,20 @@ export function AdminFeaturedManager({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 space-y-5">
           <div className="space-y-2.5">
-            <span className="text-xs text-zinc-400 block">Modo del bloque</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            <span className="text-xs text-zinc-400 block">Tipo de cartel en portada</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {(
                 [
-                  { id: 'champions' as const, title: 'Cartel Campeones', desc: 'Anuncia uno o más campeones.' },
-                  { id: 'auto' as const, title: 'Auto Partido', desc: 'Partido más reciente o en juego.' },
-                  { id: 'match' as const, title: 'Partido fijado', desc: 'Elige un encuentro específico.' },
-                  { id: 'custom' as const, title: 'Anuncio libre', desc: 'Comunicado o aviso propio.' },
+                  {
+                    id: 'champions' as const,
+                    title: 'Cartel de Campeones',
+                    desc: 'Anuncia uno o varios campeones (automático desde finales o selección curada).',
+                  },
+                  {
+                    id: 'custom' as const,
+                    title: 'Anuncio libre',
+                    desc: 'Comunicado institucional o convocatoria personalizada.',
+                  },
                 ]
               ).map((opt) => (
                 <button
@@ -250,7 +289,7 @@ export function AdminFeaturedManager({
                     setMode(opt.id);
                     setFeedback(null);
                   }}
-                  className={`text-left p-3.5 rounded-2xl border transition-colors cursor-pointer ${
+                  className={`text-left p-4 rounded-2xl border transition-colors cursor-pointer ${
                     mode === opt.id
                       ? 'bg-white text-[#050507] border-white'
                       : 'bg-[#101016] text-white border-white/[0.08] hover:border-white/[0.22]'
@@ -269,7 +308,26 @@ export function AdminFeaturedManager({
             </div>
           </div>
 
-          {mode === 'champions' && (
+          <div>
+            <label htmlFor="featured-badge-label" className="text-xs text-zinc-400 block mb-1.5">
+              Etiqueta superior (opcional)
+            </label>
+            <input
+              id="featured-badge-label"
+              type="text"
+              maxLength={80}
+              value={badgeLabel}
+              onChange={(e) => setBadgeLabel(e.target.value)}
+              placeholder={
+                mode === 'champions'
+                  ? `Ej. Campeones · Temporada ${state.temporada}`
+                  : 'Ej. Aviso Oficial · Fase Final'
+              }
+              className={inputCls}
+            />
+          </div>
+
+          {mode === 'champions' ? (
             <div className="rounded-2xl border border-amber-400/20 bg-[#101016] p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -318,19 +376,31 @@ export function AdminFeaturedManager({
               </div>
 
               <div className="pt-3 border-t border-white/[0.08] space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-amber-300">
-                    Campeones anunciados manualmente ({championsList.length})
+                    Campeones en el cartel ({championsList.length > 0 ? championsList.length : `auto: ${detectedFinalsChampions.length}`})
                   </span>
-                  {championsList.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setChampionsList([])}
-                      className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
-                    >
-                      Usar detección automática
-                    </button>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {detectedFinalsChampions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setChampionsList(detectedFinalsChampions)}
+                        className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 cursor-pointer"
+                      >
+                        <Wand2 className="w-3 h-3" />
+                        <span>Importar finales ({detectedFinalsChampions.length})</span>
+                      </button>
+                    )}
+                    {championsList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setChampionsList([])}
+                        className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Usar automático
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -414,130 +484,43 @@ export function AdminFeaturedManager({
                             <span className="text-amber-300/80"> · {item.scoreSummary}</span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setChampionsList((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label="Quitar campeón"
-                          className="text-zinc-500 hover:text-red-300 cursor-pointer p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveChampion(idx, -1)}
+                            aria-label="Subir campeón"
+                            className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer p-1"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === championsList.length - 1}
+                            onClick={() => moveChampion(idx, 1)}
+                            aria-label="Bajar campeón"
+                            className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer p-1"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChampionsList((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="Quitar campeón"
+                            className="text-zinc-500 hover:text-red-300 cursor-pointer p-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
             </div>
-          )}
-
-          {mode !== 'auto' && (
-            <div>
-              <label htmlFor="featured-badge-label" className="text-xs text-zinc-400 block mb-1.5">
-                Etiqueta superior (opcional)
-              </label>
-              <input
-                id="featured-badge-label"
-                type="text"
-                maxLength={80}
-                value={badgeLabel}
-                onChange={(e) => setBadgeLabel(e.target.value)}
-                placeholder={
-                  mode === 'match'
-                    ? 'Ej. Partido de la Fecha'
-                    : 'Ej. Aviso Oficial · Fase Final'
-                }
-                className={inputCls}
-              />
-            </div>
-          )}
-
-          {mode === 'match' && (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={matchSearch}
-                    onChange={(e) => setMatchSearch(e.target.value)}
-                    placeholder="Buscar equipo, fecha o fase..."
-                    aria-label="Buscar partido para destacar en portada"
-                    className="w-full rounded-xl bg-[#050507] border border-white/[0.1] pl-10 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#707ef9]"
-                  />
-                </div>
-                <select
-                  aria-label="Filtrar partidos por disciplina"
-                  value={discFilter}
-                  onChange={(e) => setDiscFilter(e.target.value as 'ALL' | DisciplineId)}
-                  className="rounded-xl bg-[#050507] border border-white/[0.1] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#707ef9]"
-                >
-                  <option value="ALL">Todas las disciplinas</option>
-                  {DISCIPLINES.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="max-h-80 overflow-y-auto divide-y divide-white/[0.06] rounded-2xl border border-white/[0.08] bg-[#050507]">
-                {orderedMatches.length === 0 ? (
-                  <p className="p-6 text-center text-xs text-zinc-500">
-                    No se encontraron partidos.
-                  </p>
-                ) : (
-                  orderedMatches.slice(0, 60).map((m) => {
-                    const home = teamMap.get(m.homeTeamId)?.nombre ?? m.homeTeamId;
-                    const away = teamMap.get(m.awayTeamId)?.nombre ?? m.awayTeamId;
-                    const disc = DISCIPLINE_MAP[m.disciplineId];
-                    const active = m.id === matchId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMatchId(m.id)}
-                        className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                          active ? 'bg-[#707ef9]/15' : 'hover:bg-white/[0.03]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[#a5b0ff] font-medium">{disc.nombreCorto}</span>
-                            <span>·</span>
-                            <span>{m.fase === 'Grupos' ? m.groupName : m.fase}</span>
-                            <span>·</span>
-                            <span className="tabular-nums">
-                              {m.fecha} {m.hora}
-                            </span>
-                          </p>
-                          <p className="text-sm font-medium text-white mt-0.5 truncate">
-                            {home} vs {away}
-                          </p>
-                        </div>
-                        <span
-                          className={`text-[11px] font-medium shrink-0 ${
-                            active ? 'text-[#c8ceff]' : 'text-zinc-500'
-                          }`}
-                        >
-                          {active
-                            ? 'Seleccionado'
-                            : m.status === 'EN_VIVO'
-                            ? 'En vivo'
-                            : m.status === 'FINALIZADO'
-                            ? `${m.homeScore}-${m.awayScore}`
-                            : 'Prog.'}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {mode === 'custom' && (
+          ) : (
             <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-5 space-y-4">
               <div>
                 <label htmlFor="featured-custom-title" className="text-xs text-zinc-400 block mb-1.5">
@@ -619,13 +602,6 @@ export function AdminFeaturedManager({
               </div>
             </div>
           )}
-
-          {mode === 'auto' && (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101016] p-5 text-xs text-zinc-400 leading-relaxed">
-              Muestra automáticamente el encuentro en curso o el partido más reciente/próximo del
-              campeonato.
-            </div>
-          )}
         </div>
 
         {/* Live Preview Column */}
@@ -633,39 +609,82 @@ export function AdminFeaturedManager({
           <p className="text-xs text-zinc-400">Vista previa en portada</p>
           <div className="rounded-3xl border border-white/[0.1] bg-[#050507] p-5">
             {mode === 'champions' ? (
-              <div className="rounded-2xl bg-[#101016] border border-amber-400/25 p-6 space-y-4 text-white">
+              <div className="rounded-2xl bg-[#101016] border border-amber-300/30 p-6 space-y-4 text-white">
                 <div className="flex items-center justify-between gap-2 text-xs border-b border-white/[0.08] pb-3">
                   <span className="text-amber-300 font-medium inline-flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5" />
-                    <span>{badgeLabel.trim() || `Cuadro de Honor · Temporada ${state.temporada}`}</span>
+                    <span>
+                      {badgeLabel.trim() || `Campeones · Temporada ${state.temporada}`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                    {previewChampions.length}{' '}
+                    {previewChampions.length === 1 ? 'campeón' : 'campeones'}
                   </span>
                 </div>
                 <div className="space-y-1.5">
                   <h3 className="text-xl font-medium tracking-tight text-white">
-                    {championsHeadline.trim() || 'Campeones Oficiales UFRO'}
+                    {championsHeadline.trim() ||
+                      (previewChampions.length === 1
+                        ? 'Campeón Oficial UFRO'
+                        : 'Campeones Oficiales UFRO')}
                   </h3>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {championsSubtitle.trim() ||
-                      'Monarcas coronados en las finales oficiales del Campeonato Intercarreras.'}
+                      'Cuadro de honor con los monarcas coronados en las finales oficiales Intercarreras.'}
                   </p>
                 </div>
-                <div className="space-y-2">
-                  {championsList.length > 0 ? (
-                    championsList.map((c, idx) => (
+                {previewChampions.length === 1 ? (
+                  <div className="rounded-2xl bg-amber-300/[0.07] border border-amber-300/25 p-4 flex items-center gap-3">
+                    <TeamCrest
+                      escudo={previewChampions[0].escudo}
+                      sigla={previewChampions[0].sigla}
+                      nombre={previewChampions[0].teamName}
+                      size="md"
+                      surface="dark"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-amber-300 uppercase tracking-wider">
+                        {previewChampions[0].disciplineLabel}
+                      </p>
+                      <p className="text-base font-semibold text-white truncate">
+                        {previewChampions[0].teamName}
+                      </p>
+                      {previewChampions[0].scoreSummary && (
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {previewChampions[0].scoreSummary}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : previewChampions.length > 1 ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {previewChampions.map((c, idx) => (
                       <div
-                        key={idx}
-                        className="rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2 text-xs flex items-center justify-between"
+                        key={`${c.teamId ?? c.teamName}-${idx}`}
+                        className="rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2 text-xs flex items-center justify-between gap-2"
                       >
-                        <span className="font-medium text-white">{c.teamName}</span>
-                        <span className="text-zinc-400">{c.disciplineLabel}</span>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TeamCrest
+                            escudo={c.escudo}
+                            sigla={c.sigla}
+                            nombre={c.teamName}
+                            size="xs"
+                            surface="dark"
+                          />
+                          <span className="font-medium text-white truncate">{c.teamName}</span>
+                        </div>
+                        <span className="text-amber-300/90 text-[11px] shrink-0">
+                          {c.disciplineLabel}
+                        </span>
                       </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-zinc-500">
-                      Se mostrarán automáticamente los campeones de todas las finales cerradas.
-                    </p>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    Sin finales cerradas aún. Agrega uno o más campeones manualmente.
+                  </p>
+                )}
                 <div className="pt-3 border-t border-white/[0.08]">
                   <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-300 text-[#050507] text-xs font-medium">
                     <Trophy className="w-3.5 h-3.5" />
@@ -673,7 +692,7 @@ export function AdminFeaturedManager({
                   </span>
                 </div>
               </div>
-            ) : mode === 'custom' ? (
+            ) : (
               <div className="rounded-2xl bg-[#101016] border border-white/[0.1] p-6 space-y-4 text-white">
                 <div className="flex items-center justify-between gap-2 text-xs border-b border-white/[0.08] pb-3">
                   <span className="text-[#a5b0ff] font-medium">
@@ -703,55 +722,6 @@ export function AdminFeaturedManager({
                     <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
-              </div>
-            ) : selectedMatch ? (
-              <div className="rounded-2xl bg-[#101016] border border-white/[0.1] p-6 space-y-5 text-white">
-                <div className="flex items-center justify-between gap-3 text-xs border-b border-white/[0.08] pb-3">
-                  <span className="font-medium text-white truncate">
-                    {badgeLabel.trim()
-                      ? `${badgeLabel.trim()} · ${DISCIPLINE_MAP[selectedMatch.disciplineId].nombreCorto}`
-                      : DISCIPLINE_MAP[selectedMatch.disciplineId].nombreCorto}
-                  </span>
-                  <span className="text-zinc-500 tabular-nums shrink-0">
-                    {selectedMatch.fecha} · {selectedMatch.hora}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 py-1">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white leading-tight break-words">
-                      {teamMap.get(selectedMatch.homeTeamId)?.nombre ?? selectedMatch.homeTeamId}
-                    </p>
-                    <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
-                      {teamMap.get(selectedMatch.homeTeamId)?.carrera}
-                    </p>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-full bg-[#050507] border border-white/[0.1] text-base font-mono tabular-nums">
-                    {selectedMatch.status === 'FINALIZADO'
-                      ? `${selectedMatch.homeScore} — ${selectedMatch.awayScore}`
-                      : 'vs'}
-                  </div>
-                  <div className="text-right min-w-0">
-                    <p className="text-sm font-medium text-white leading-tight break-words">
-                      {teamMap.get(selectedMatch.awayTeamId)?.nombre ?? selectedMatch.awayTeamId}
-                    </p>
-                    <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
-                      {teamMap.get(selectedMatch.awayTeamId)?.carrera}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.08] text-xs text-zinc-500">
-                  <span className="flex items-center gap-1.5 truncate">
-                    <MapPin className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
-                    <span className="truncate">{selectedMatch.cancha}</span>
-                  </span>
-                  <span className="text-white whitespace-nowrap">Ver ficha →</span>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-[#101016] border border-white/[0.08] p-6 text-xs text-zinc-500">
-                Sin partidos registrados. Puedes usar el modo Anuncio libre.
               </div>
             )}
           </div>

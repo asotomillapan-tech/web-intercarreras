@@ -295,14 +295,27 @@ export function AccountView({
   const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 400_000) {
+      setProfileErrors(['La fotografía no puede superar los 400 KB.']);
+      setProfileSavedMsg(null);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         updateDraftField('fotografia', reader.result);
+        setProfileErrors([]);
       }
     };
     reader.readAsDataURL(file);
   };
+
+  const canEditOfficialSelectionFlag =
+    currentUser.role === 'admin' ||
+    currentUser.role === 'moderador' ||
+    (currentUser.role === 'delegado' &&
+      Boolean(activeDraft) &&
+      currentUser.delegatedTeamId === activeDraft?.teamId);
 
   const handleSaveOwnPlayerData = (e: FormEvent) => {
     e.preventDefault();
@@ -310,13 +323,20 @@ export function AccountView({
     const errs: string[] = [];
     if (!activeDraft.nombre.trim()) errs.push('Ingresa tu Nombre.');
     if (!activeDraft.apellidoPaterno.trim()) errs.push('Ingresa tu Apellido Paterno.');
-    if (!activeDraft.apellidoMaterno.trim()) errs.push('Ingresa tu Apellido Materno.');
-    if (!validateRut(activeDraft.rut)) errs.push('El RUT ingresado no es válido.');
-    if (!activeDraft.numeroMatricula.trim()) errs.push('Ingresa tu Número de Matrícula.');
-    if (!validateUfroEmail(activeDraft.correoInstitucional)) {
+    const trimmedRut = (activeDraft.rut || '').trim();
+    if (trimmedRut && !validateRut(trimmedRut)) {
+      errs.push('El RUT ingresado no es válido.');
+    }
+    const trimmedEmail = (activeDraft.correoInstitucional || '').trim().toLowerCase();
+    if (trimmedEmail && !validateUfroEmail(trimmedEmail)) {
       errs.push('El correo institucional debe ser @ufromail.cl o @ufrontera.cl.');
     }
-    if (!activeDraft.fechaNacimiento) errs.push('Ingresa tu Fecha de Nacimiento.');
+    if (
+      activeDraft.fechaNacimiento &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(activeDraft.fechaNacimiento.trim())
+    ) {
+      errs.push('La fecha de nacimiento no tiene un formato válido.');
+    }
 
     if (errs.length > 0) {
       setProfileErrors(errs);
@@ -326,8 +346,12 @@ export function AccountView({
 
     onUpdatePlayerProfile({
       ...activeDraft,
-      rut: formatRut(activeDraft.rut),
-      correoInstitucional: activeDraft.correoInstitucional.trim().toLowerCase(),
+      nombre: activeDraft.nombre.trim(),
+      apellidoPaterno: activeDraft.apellidoPaterno.trim(),
+      apellidoMaterno: (activeDraft.apellidoMaterno || '').trim(),
+      rut: trimmedRut ? formatRut(trimmedRut) : '',
+      numeroMatricula: (activeDraft.numeroMatricula || '').trim(),
+      correoInstitucional: trimmedEmail,
     });
     setProfileErrors([]);
     setProfileSavedMsg('Tus datos estudiantiles oficiales han sido actualizados correctamente.');
@@ -1144,15 +1168,25 @@ export function AccountView({
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
-                <label className="inline-flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={activeDraft.esSeleccionadoUfro}
-                    onChange={(e) => updateDraftField('esSeleccionadoUfro', e.target.checked)}
-                    className="accent-[#707ef9] w-4 h-4"
-                  />
-                  <span>Seleccionado oficial UFRO</span>
-                </label>
+                {canEditOfficialSelectionFlag ? (
+                  <label className="inline-flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activeDraft.esSeleccionadoUfro}
+                      onChange={(e) => updateDraftField('esSeleccionadoUfro', e.target.checked)}
+                      className="accent-[#707ef9] w-4 h-4"
+                    />
+                    <span>Seleccionado oficial UFRO</span>
+                  </label>
+                ) : (
+                  <span className="text-xs text-zinc-400">
+                    Seleccionado UFRO:{' '}
+                    <strong className="text-zinc-200">
+                      {activeDraft.esSeleccionadoUfro ? 'Sí' : 'No'}
+                    </strong>{' '}
+                    <span className="text-zinc-500">(administrado por organización)</span>
+                  </span>
+                )}
 
                 <button
                   type="submit"

@@ -218,7 +218,7 @@ export function useTournamentAuth({
     if (currentUser.role === 'delegado' && currentUser.delegatedTeamId) {
       void handleLoadTeamPlayers(currentUser.delegatedTeamId);
     }
-    if (currentUser.role === 'jugador' && currentUser.linkedPlayerId) {
+    if (currentUser.linkedPlayerId) {
       const alreadyLoaded = stateRef.current.players.some(
         (p) => p.id === currentUser.linkedPlayerId
       );
@@ -247,13 +247,14 @@ export function useTournamentAuth({
     if (
       !isAdminOrModerator(currentUser) &&
       currentUser.role !== 'delegado' &&
-      currentUser.role !== 'jugador'
+      currentUser.role !== 'jugador' &&
+      !currentUser.linkedPlayerId
     ) {
       return;
     }
     if (state.players.length === 0) return;
 
-    const hydrationKey = `${currentUser.uid}:${currentUser.role}:${state.players.length}`;
+    const hydrationKey = `${currentUser.uid}:${currentUser.role}:${currentUser.linkedPlayerId ?? ''}:${state.players.length}`;
     if (piiHydratedKeyRef.current === hydrationKey) return;
     piiHydratedKeyRef.current = hydrationKey;
 
@@ -413,6 +414,9 @@ export function useTournamentAuth({
       throw new Error(check.error || 'No autorizado para modificar roles.');
     }
 
+    const effectiveLinkedPlayerId =
+      linkedPlayerId !== undefined ? linkedPlayerId : targetUser.linkedPlayerId;
+
     await adminUpdateFirestoreUserRole({
       actorUid: currentUser.uid,
       targetUid: targetUser.uid,
@@ -420,14 +424,14 @@ export function useTournamentAuth({
       targetDisplayName: targetUser.displayName,
       nextRole,
       delegatedTeamId: nextRole === 'delegado' ? delegatedTeamId : undefined,
-      linkedPlayerId: nextRole === 'jugador' ? linkedPlayerId : undefined,
+      linkedPlayerId: effectiveLinkedPlayerId,
     });
 
     const updatedTarget: AppUserProfile = {
       ...targetUser,
       role: nextRole,
       delegatedTeamId: nextRole === 'delegado' ? delegatedTeamId : undefined,
-      linkedPlayerId: nextRole === 'jugador' ? linkedPlayerId : undefined,
+      linkedPlayerId: effectiveLinkedPlayerId,
       updatedAt: new Date().toISOString(),
     };
 

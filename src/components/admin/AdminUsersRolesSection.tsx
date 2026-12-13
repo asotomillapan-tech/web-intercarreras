@@ -278,7 +278,7 @@ export function AdminUsersRolesSection({
         targetUser.uid,
         draft.role,
         draft.role === 'delegado' ? draft.delegatedTeamId || undefined : undefined,
-        draft.role === 'jugador' ? draft.linkedPlayerId || undefined : undefined
+        draft.linkedPlayerId || undefined
       );
       setRoleStatusMsg(
         `Rol de ${targetUser.displayName} actualizado a ${ROLE_META[draft.role].label}.`
