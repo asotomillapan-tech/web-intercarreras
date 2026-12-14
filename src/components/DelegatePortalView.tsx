@@ -30,6 +30,7 @@ import {
 import { isAdminOrModerator } from '../domain/rbacEngine';
 import { computeStandings } from '../domain/tournamentEngine';
 import { fetchClaims } from '../services/repositories/regulationsRepository';
+import { loadAuthorizedPlayerPrivateMap } from '../services/repositories/rosterRepository';
 import {
   createScheduleProposal,
   fetchMatchEvaluations,
@@ -97,6 +98,47 @@ export function DelegatePortalView({
         .filter((p) => p.teamId === activeTeamId)
         .sort((a, b) => (a.dorsal || 999) - (b.dorsal || 999)),
     [state.players, activeTeamId]
+  );
+
+  const [privatePlayerMap, setPrivatePlayerMap] = useState<
+    Record<
+      string,
+      { rut: string; numeroMatricula: string; correoInstitucional: string; fechaNacimiento: string }
+    >
+  >({});
+
+  useEffect(() => {
+    if (!canAccess || !currentUser || !activeTeamId) {
+      setPrivatePlayerMap({});
+      return;
+    }
+    let active = true;
+    void loadAuthorizedPlayerPrivateMap(currentUser, roster)
+      .then((map) => {
+        if (active) setPrivatePlayerMap(map);
+      })
+      .catch(() => {
+        if (active) setPrivatePlayerMap({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [canAccess, currentUser, activeTeamId, roster.length]);
+
+  const enrichedRoster = useMemo(
+    () =>
+      roster.map((p) => {
+        const priv = privatePlayerMap[p.id];
+        if (!priv) return p;
+        return {
+          ...p,
+          rut: priv.rut || p.rut,
+          numeroMatricula: priv.numeroMatricula || p.numeroMatricula,
+          correoInstitucional: priv.correoInstitucional || p.correoInstitucional,
+          fechaNacimiento: priv.fechaNacimiento || p.fechaNacimiento,
+        };
+      }),
+    [roster, privatePlayerMap]
   );
 
   const teamMatches = useMemo(() => {
@@ -536,7 +578,7 @@ export function DelegatePortalView({
           {/* PRE-TOURNAMENT ROSTER READINESS TRAFFIC LIGHT */}
           <DelegateRosterReadinessCard
             team={activeTeam}
-            teamPlayers={roster}
+            teamPlayers={enrichedRoster}
             seasonMatches={state.matches}
             disciplineConfig={state.configs[activeTeam.disciplineId]}
           />
@@ -805,7 +847,7 @@ export function DelegatePortalView({
                       onClick={() =>
                         printOfficialRosterPdf({
                           team: activeTeam,
-                          players: roster,
+                          players: enrichedRoster,
                           disciplineName: activeDisc?.nombre ?? activeTeam.disciplineId,
                           temporada: state.temporada,
                           disciplineAlertsByPlayerId: disciplineAlerts.byPlayerId,
@@ -821,7 +863,7 @@ export function DelegatePortalView({
                       onClick={() => {
                         const csv = buildRosterCsv({
                           team: activeTeam,
-                          players: roster,
+                          players: enrichedRoster,
                           disciplineName: activeDisc?.nombre ?? activeTeam.disciplineId,
                           temporada: state.temporada,
                           disciplineAlertsByPlayerId: disciplineAlerts.byPlayerId,

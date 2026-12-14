@@ -355,8 +355,18 @@ function isSafeCanvasImageSrc(url: string): boolean {
   return /^https?:\/\//i.test(trimmed);
 }
 
+const IMAGE_CACHE_LIMIT = 24;
+const decodedImageCache = new Map<string, HTMLImageElement>();
+
 export function loadImageForCanvas(url: string): Promise<HTMLImageElement | null> {
   if (!isSafeCanvasImageSrc(url)) return Promise.resolve(null);
+  const cached = decodedImageCache.get(url);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    // Refresh LRU order
+    decodedImageCache.delete(url);
+    decodedImageCache.set(url, cached);
+    return Promise.resolve(cached);
+  }
   return new Promise((resolve) => {
     const img = new Image();
     if (/^https?:\/\//i.test(url)) {
@@ -365,6 +375,13 @@ export function loadImageForCanvas(url: string): Promise<HTMLImageElement | null
     const timer = setTimeout(() => resolve(null), 6000);
     img.onload = () => {
       clearTimeout(timer);
+      if (img.naturalWidth > 0) {
+        if (decodedImageCache.size >= IMAGE_CACHE_LIMIT) {
+          const oldestKey = decodedImageCache.keys().next().value;
+          if (oldestKey !== undefined) decodedImageCache.delete(oldestKey);
+        }
+        decodedImageCache.set(url, img);
+      }
       resolve(img);
     };
     img.onerror = () => {
@@ -486,23 +503,28 @@ function drawTeamEmblem(
  */
 export async function renderGraphicsStudioCanvas(
   canvas: HTMLCanvasElement,
-  state: GraphicsStudioState
+  state: GraphicsStudioState,
+  options?: { shouldAbort?: () => boolean }
 ): Promise<void> {
   const format = GRAPHICS_FORMATS[state.format];
   const tpl = GRAPHICS_TEMPLATES[state.template];
   const W = format.width;
   const H = format.height;
 
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
   const [bgImg, homeImg, awayImg] = await Promise.all([
     loadImageForCanvas(state.backgroundPhotoUrl),
     loadImageForCanvas(state.homeLogoUrl),
     loadImageForCanvas(state.awayLogoUrl),
   ]);
+
+  if (options?.shouldAbort?.()) return;
+
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
 
   // 1. Base gradient backdrop
   const bgGrad = ctx.createLinearGradient(0, 0, W, H);

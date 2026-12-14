@@ -131,7 +131,18 @@ export const FreeAgentsView: React.FC<FreeAgentsViewProps> = ({
   }, [recruitableTeams]);
 
   const hydrateMyForm = useCallback((item: FreeAgentListing | null) => {
-    if (!item) return;
+    if (!item) {
+      setCarrera('');
+      setFacultad('');
+      setSelectedDisciplines(['f7-h-1']);
+      setPositionsInput('');
+      setAvailability('Tardes y viernes');
+      setBio('');
+      setContactInfo('');
+      setEsSeleccionadoUfro(false);
+      setListingStatus('disponible');
+      return;
+    }
     setCarrera(item.carrera || '');
     setFacultad(item.facultad || '');
     setSelectedDisciplines(
@@ -154,9 +165,7 @@ export const FreeAgentsView: React.FC<FreeAgentsViewProps> = ({
       setVacancies(catalog.vacancies);
       setMyListing(catalog.myListing);
       setCanViewContact(catalog.canViewContact);
-      if (catalog.myListing) {
-        hydrateMyForm(catalog.myListing);
-      }
+      hydrateMyForm(catalog.myListing);
       if (currentUser) {
         const invs = await fetchFreeAgentInvitations().catch(() => []);
         setInvitations(invs);
@@ -512,6 +521,14 @@ export const FreeAgentsView: React.FC<FreeAgentsViewProps> = ({
       {/* TAB 1: FREE AGENTS DIRECTORY */}
       {activeTab === 'jugadores' && (
         <>
+          {canViewContact && (
+            <div className="flex items-center gap-2 rounded-lg border border-[#707ef9]/25 bg-[#707ef9]/10 px-3.5 py-2 text-xs text-[#d6dbff]">
+              <Shield className="h-3.5 w-3.5 shrink-0 text-[#a5b0ff]" />
+              <span>
+                Modo delegado/oficial activo: tienes acceso al contacto directo de los jugadores y puedes enviar invitaciones oficiales.
+              </span>
+            </div>
+          )}
           {loading ? (
             <div className="rounded-xl border border-white/[0.08] bg-[#0c0d13] p-10 text-center text-xs text-slate-400">
               Cargando jugadores disponibles…

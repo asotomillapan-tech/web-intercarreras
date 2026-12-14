@@ -817,6 +817,7 @@ export function AdminRefereeView({
     if (effectivePanel === 'prensa' && canPress) {
       if (subTab === 'galeria' && canUpload) return 'galeria';
       if (subTab === 'noticias' && canEditNews) return 'noticias';
+      if (subTab === 'graficas') return 'graficas';
       return canUpload ? 'galeria' : 'noticias';
     }
     if (effectivePanel === 'arbitraje' && canRefPanel) {
@@ -843,7 +844,7 @@ export function AdminRefereeView({
       label: 'Panel de Prensa',
       headline: 'Panel de',
       italic: 'Prensa',
-      subtitle: 'Galería fotográfica oficial y redacción de noticias del campeonato.',
+      subtitle: 'Galería fotográfica oficial, noticias y editor de gráficas para redes sociales.',
     },
     arbitraje: {
       label: 'Panel de Arbitraje',

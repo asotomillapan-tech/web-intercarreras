@@ -91,6 +91,7 @@ export const MatchGraphicsStudio: React.FC<MatchGraphicsStudioProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draggingLayerRef = useRef<GraphicsLayerId | null>(null);
+  const renderSeqRef = useRef<number>(0);
 
   // Sync if initialMatchId changes externally (e.g. modal opened for a different match)
   useEffect(() => {
@@ -196,16 +197,15 @@ export const MatchGraphicsStudio: React.FC<MatchGraphicsStudioProps> = ({
 
   // Re-render live preview canvas whenever studio state changes
   useEffect(() => {
-    let cancelled = false;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const timer = window.setTimeout(() => {
-      if (cancelled || !canvasRef.current) return;
-      void renderGraphicsStudioCanvas(canvasRef.current, studio);
-    }, 35);
+    const seq = ++renderSeqRef.current;
+    const rafId = window.requestAnimationFrame(() => {
+      if (seq !== renderSeqRef.current || !canvasRef.current) return;
+      void renderGraphicsStudioCanvas(canvasRef.current, studio, {
+        shouldAbort: () => seq !== renderSeqRef.current,
+      });
+    });
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(rafId);
     };
   }, [studio]);
 
@@ -260,8 +260,15 @@ export const MatchGraphicsStudio: React.FC<MatchGraphicsStudioProps> = ({
     updateLayer(draggingId, { x: xPct, y: yPct });
   };
 
-  const handleStagePointerUp = () => {
+  const handleStagePointerUp = (e?: React.PointerEvent<HTMLElement>) => {
     draggingLayerRef.current = null;
+    if (e && e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer already released
+      }
+    }
   };
 
   const handleExportPng = async () => {
@@ -374,7 +381,10 @@ export const MatchGraphicsStudio: React.FC<MatchGraphicsStudioProps> = ({
               ref={stageRef}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
-              onPointerLeave={handleStagePointerUp}
+              onPointerCancel={handleStagePointerUp}
+              onPointerLeave={() => {
+                draggingLayerRef.current = null;
+              }}
               className={`relative w-full ${stageMaxWidthClass} ${stageAspectClass} select-none overflow-hidden rounded-xl border border-white/[0.12] bg-black shadow-2xl touch-none`}
             >
               <canvas
@@ -394,7 +404,11 @@ export const MatchGraphicsStudio: React.FC<MatchGraphicsStudioProps> = ({
                       type="button"
                       onPointerDown={(e) => {
                         e.stopPropagation();
-                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        try {
+                          stageRef.current?.setPointerCapture(e.pointerId);
+                        } catch {
+                          // Fallback to stage mouse/pointer listeners
+                        }
                         draggingLayerRef.current = layerId;
                         setSelectedLayerId(layerId);
                       }}

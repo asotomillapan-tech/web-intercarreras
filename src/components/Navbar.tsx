@@ -75,6 +75,7 @@ export function Navbar({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const notifContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!currentUser) {
@@ -125,13 +126,25 @@ export function Navbar({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
-      } else if (e.key === 'Escape' && searchOpen) {
-        setSearchOpen(false);
+      } else if (e.key === 'Escape') {
+        if (searchOpen) setSearchOpen(false);
+        if (notifOpen) setNotifOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen]);
+  }, [searchOpen, notifOpen]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onPointerDown = (e: globalThis.MouseEvent) => {
+      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [notifOpen]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -304,7 +317,7 @@ export function Navbar({
         {/* Centered floating glass navigation capsule (Artfolio reference rhythm) */}
         <nav
           aria-label="Navegación principal"
-          className="hidden lg:flex items-center p-1 rounded-full bg-white/[0.03] border border-white/[0.08]"
+          className="hidden lg:flex items-center min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-1 rounded-full bg-white/[0.03] border border-white/[0.08]"
         >
           {visibleNavItems.map((item) => {
             const isActive = activeSection === item.id;
@@ -316,7 +329,7 @@ export function Navbar({
                 href={item.href}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={(e) => handleLinkClick(e, item.id)}
-                className={`relative px-3.5 xl:px-4 py-1.5 rounded-full text-[13px] font-normal transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#707ef9] ${
+                className={`relative px-2.5 xl:px-3.5 py-1.5 rounded-full text-[12px] xl:text-[13px] font-normal transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#707ef9] ${
                   isActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
                 }`}
               >
@@ -387,7 +400,7 @@ export function Navbar({
           </button>
           <PWAInstallButton variant="navbar" />
           {currentUser ? (
-            <div className="relative">
+            <div ref={notifContainerRef} className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((prev) => !prev)}
