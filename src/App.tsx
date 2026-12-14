@@ -134,6 +134,7 @@ function AppContent() {
   const [activeReminderToast, setActiveReminderToast] = useState<ScheduledReminderItem | null>(
     null
   );
+  const [isPlayingMinigame, setIsPlayingMinigame] = useState(false);
 
   const stateRef = useRef(state);
   const currentUserRoleRef = useRef<UserRole | null>(null);
@@ -486,7 +487,16 @@ function AppContent() {
     handleNavigate('posiciones');
   }, [handleNavigate]);
 
-  const isFullscreenView = activeSection === 'toty' || activeSection === 'kiosco';
+  useEffect(() => {
+    if (activeSection !== 'minijuegos' && isPlayingMinigame) {
+      setIsPlayingMinigame(false);
+    }
+  }, [activeSection, isPlayingMinigame]);
+
+  const isFullscreenView =
+    activeSection === 'toty' ||
+    activeSection === 'kiosco' ||
+    (activeSection === 'minijuegos' && isPlayingMinigame);
   const showArchiveBanner =
     !isFullscreenView &&
     isViewingArchive &&
@@ -718,6 +728,7 @@ function AppContent() {
                     currentUser={currentUser}
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onSaveLeyendasEntry={handleSaveLeyendasEntry}
+                    onPlayingChange={setIsPlayingMinigame}
                   />
                 )}
 

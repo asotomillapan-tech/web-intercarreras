@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
@@ -36,6 +36,7 @@ interface MinigamesViewProps {
   currentUser: AppUserProfile | null;
   onOpenAuth: () => void;
   onSaveLeyendasEntry: (entry: LeyendasLeaderboardEntry) => Promise<void>;
+  onPlayingChange?: (isPlaying: boolean) => void;
 }
 
 export function MinigamesView({
@@ -43,8 +44,16 @@ export function MinigamesView({
   currentUser,
   onOpenAuth,
   onSaveLeyendasEntry,
+  onPlayingChange,
 }: MinigamesViewProps) {
   const [activeGame, setActiveGame] = useState<'hub' | 'leyendas' | 'dt-career'>('hub');
+
+  useEffect(() => {
+    onPlayingChange?.(activeGame !== 'hub');
+    return () => {
+      onPlayingChange?.(false);
+    };
+  }, [activeGame, onPlayingChange]);
 
   const weeklyTop3 = useMemo(() => {
     const weekInfo = getChileWeekInfo(new Date());

@@ -1,10 +1,38 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Archive, Bell, BookOpen, Calendar, LogIn, Menu, Search, Shield, User, Users, X } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
+import {
+  Archive,
+  ArrowLeftRight,
+  Award,
+  Bell,
+  BookOpen,
+  Briefcase,
+  Calendar,
+  ChevronDown,
+  ClipboardList,
+  Gamepad2,
+  Image as ImageIcon,
+  LogIn,
+  LogOut,
+  Menu,
+  Search,
+  Shield,
+  Trophy,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { DISCIPLINE_MAP, LOGO_LIGHT_SVG } from '../data/ufroSeed';
 import {
   getSectionPath,
-  HEADER_NAV_ITEMS,
   isPrimarySpaNavigationClick,
   type NavSection,
 } from '../domain/navigationRoutes';
@@ -51,6 +79,23 @@ interface NavbarProps {
   remindersEnabled?: boolean;
 }
 
+type OpenDropdown = 'torneo' | 'comunidad' | 'gestion' | 'notif' | 'profile' | null;
+
+interface DropdownNavLink {
+  id: NavSection;
+  label: string;
+  description: string;
+  href: string;
+  icon: ComponentType<{ className?: string }>;
+  badgeCount?: number;
+}
+
+function getUserInitials(displayName: string): string {
+  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return displayName.trim().slice(0, 2).toUpperCase() || 'UF';
+}
+
 export function Navbar({
   activeSection,
   currentUser,
@@ -68,14 +113,22 @@ export function Navbar({
   remindersEnabled,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenDropdown>(null);
   const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [inboxItems, setInboxItems] = useState<UserNotificationItem[]>([]);
   const [inboxUnreadCount, setInboxUnreadCount] = useState<number>(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const notifContainerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+
+  const notifOpen = openMenu === 'notif';
+  const hasMultipleSeasons = Boolean(
+    availableSeasons && availableSeasons.length > 1 && onSelectSeason && viewingSeason
+  );
+  const isViewingArchive = Boolean(
+    hasMultipleSeasons && activeSeason && viewingSeason && viewingSeason !== activeSeason
+  );
 
   useEffect(() => {
     if (!currentUser) {
@@ -125,26 +178,28 @@ export function Navbar({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setOpenMenu(null);
         setSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         if (searchOpen) setSearchOpen(false);
-        if (notifOpen) setNotifOpen(false);
+        if (openMenu) setOpenMenu(null);
+        if (mobileOpen) setMobileOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, notifOpen]);
+  }, [searchOpen, openMenu, mobileOpen]);
 
   useEffect(() => {
-    if (!notifOpen) return;
+    if (!openMenu) return;
     const onPointerDown = (e: globalThis.MouseEvent) => {
-      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
-        setNotifOpen(false);
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [notifOpen]);
+  }, [openMenu]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -173,7 +228,7 @@ export function Navbar({
       setInboxUnreadCount((c) => Math.max(0, c - 1));
       void markUserNotificationRead(item.id).catch(() => {});
     }
-    setNotifOpen(false);
+    setOpenMenu(null);
     const validSections = new Set<NavSection>([
       'inicio',
       'posiciones',
@@ -201,15 +256,8 @@ export function Navbar({
     void markAllUserNotificationsRead().catch(() => {});
   };
 
-  const teamMap = useMemo(
-    () => new Map(state.teams.map((t) => [t.id, t])),
-    [state.teams]
-  );
-
-  const matchMap = useMemo(
-    () => new Map(state.matches.map((m) => [m.id, m])),
-    [state.matches]
-  );
+  const teamMap = useMemo(() => new Map(state.teams.map((t) => [t.id, t])), [state.teams]);
+  const matchMap = useMemo(() => new Map(state.matches.map((m) => [m.id, m])), [state.matches]);
 
   const globalSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -246,7 +294,7 @@ export function Navbar({
   const handleSelect = (section: NavSection) => {
     onNavigate(section);
     setMobileOpen(false);
-    setNotifOpen(false);
+    setOpenMenu(null);
     setSearchOpen(false);
   };
 
@@ -259,32 +307,11 @@ export function Navbar({
   const hasOfficialAccess = canAccessAdminPanel(currentUser);
   const officialPanelLabel = getOfficialPanelButtonLabel(currentUser);
   const isDelegadoUser = canAccessDelegateTransfers(currentUser);
+  const hasManagementAccess = isDelegadoUser || hasOfficialAccess;
   const hasOpenRegistrations = useMemo(
     () => Object.values(state.configs).some((cfg) => cfg.inscripcionesAbiertas),
     [state.configs]
   );
-
-  const visibleNavItems = useMemo(() => {
-    const baseItems = hasOpenRegistrations
-      ? [...HEADER_NAV_ITEMS]
-      : HEADER_NAV_ITEMS.filter((item) => item.id !== 'inscripciones');
-
-    return isDelegadoUser
-      ? [
-          ...baseItems,
-          {
-            id: 'delegado' as NavSection,
-            label: 'Mi Equipo',
-            href: getSectionPath('delegado'),
-          },
-          {
-            id: 'transferencias' as NavSection,
-            label: 'Transferencias',
-            href: getSectionPath('transferencias'),
-          },
-        ]
-      : baseItems;
-  }, [hasOpenRegistrations, isDelegadoUser]);
 
   const pendingDelegateTransferCount = useMemo(() => {
     if (!isDelegadoUser) return 0;
@@ -293,47 +320,352 @@ export function Navbar({
     ).length;
   }, [isDelegadoUser, currentUser, state.transfers]);
 
+  const torneoLinks = useMemo<DropdownNavLink[]>(() => {
+    const items: DropdownNavLink[] = [
+      {
+        id: 'posiciones',
+        label: 'Posiciones y Fixture',
+        description: 'Tablas, calendario y llaves de playoffs',
+        href: getSectionPath('posiciones'),
+        icon: Trophy,
+      },
+      {
+        id: 'equipos',
+        label: 'Equipos',
+        description: 'Clubes por carrera, planteles y escudos',
+        href: getSectionPath('equipos'),
+        icon: Users,
+      },
+      {
+        id: 'jugadores',
+        label: 'Jugadores',
+        description: 'Padrón oficial, goleadores y estadísticas',
+        href: getSectionPath('jugadores'),
+        icon: User,
+      },
+    ];
+    if (hasOpenRegistrations) {
+      items.push({
+        id: 'inscripciones',
+        label: 'Inscripciones',
+        description: 'Registro oficial de equipos y nóminas',
+        href: getSectionPath('inscripciones'),
+        icon: ClipboardList,
+      });
+    }
+    return items;
+  }, [hasOpenRegistrations]);
+
+  const comunidadLinks = useMemo<DropdownNavLink[]>(
+    () => [
+      {
+        id: 'votaciones',
+        label: 'Votaciones',
+        description: 'MVP, Jugador del Mes y TOTY',
+        href: getSectionPath('votaciones'),
+        icon: Award,
+      },
+      {
+        id: 'minijuegos',
+        label: 'Minijuegos',
+        description: 'Leyendas UFRO y Modo Carrera DT',
+        href: getSectionPath('minijuegos'),
+        icon: Gamepad2,
+      },
+      {
+        id: 'galeria',
+        label: 'Galería',
+        description: 'Fotografía oficial de las jornadas',
+        href: getSectionPath('galeria'),
+        icon: ImageIcon,
+      },
+      {
+        id: 'bolsa',
+        label: 'Bolsa de Jugadores',
+        description: 'Jugadores libres y vacantes de equipos',
+        href: getSectionPath('bolsa'),
+        icon: Briefcase,
+      },
+    ],
+    []
+  );
+
+  const gestionLinks = useMemo<DropdownNavLink[]>(() => {
+    const items: DropdownNavLink[] = [];
+    if (isDelegadoUser) {
+      items.push(
+        {
+          id: 'delegado',
+          label: 'Mi Equipo',
+          description: 'Portal del delegado, semáforo y horarios',
+          href: getSectionPath('delegado'),
+          icon: ClipboardList,
+        },
+        {
+          id: 'transferencias',
+          label: 'Transferencias',
+          description: 'Fichajes y pases entre equipos',
+          href: getSectionPath('transferencias'),
+          icon: ArrowLeftRight,
+          badgeCount: pendingDelegateTransferCount,
+        }
+      );
+    }
+    if (hasOfficialAccess) {
+      items.push({
+        id: 'panel',
+        label:
+          officialPanelLabel === 'Prensa'
+            ? 'Panel de Prensa'
+            : officialPanelLabel === 'Arbitraje'
+            ? 'Panel de Arbitraje'
+            : 'Panel Oficial',
+        description: 'Administración, prensa y arbitraje',
+        href: getSectionPath('panel'),
+        icon: Shield,
+      });
+    }
+    return items;
+  }, [isDelegadoUser, hasOfficialAccess, officialPanelLabel, pendingDelegateTransferCount]);
+
+  const isTorneoActive = torneoLinks.some((item) => item.id === activeSection);
+  const isComunidadActive = comunidadLinks.some((item) => item.id === activeSection);
+  const isBasesActive = activeSection === 'bases';
+  const isGestionActive = gestionLinks.some((item) => item.id === activeSection);
+
+  const toggleMenu = (menu: Exclude<OpenDropdown, null>) => {
+    setOpenMenu((prev) => (prev === menu ? null : menu));
+  };
+
+  const renderDropdownPanel = (
+    items: DropdownNavLink[],
+    footer?: ReactNode
+  ) => (
+    <motion.div
+      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+      transition={{ duration: 0.16, ease: EDITORIAL_EASE }}
+      className="absolute left-0 top-full mt-2.5 w-72 rounded-2xl bg-[#0e0e14]/98 backdrop-blur-xl border border-white/[0.1] shadow-2xl shadow-black/85 p-1.5 z-50"
+    >
+      <div className="space-y-0.5">
+        {items.map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <a
+              key={item.id}
+              href={item.href}
+              aria-current={active ? 'page' : undefined}
+              onClick={(e) => handleLinkClick(e, item.id)}
+              className={`flex items-start gap-3 px-3 py-2.5 rounded-xl transition-colors cursor-pointer ${
+                active
+                  ? 'bg-white/[0.09] text-white'
+                  : 'text-zinc-300 hover:bg-white/[0.05] hover:text-white'
+              }`}
+            >
+              <span
+                className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  active
+                    ? 'bg-[#707ef9]/25 text-[#c8ceff]'
+                    : 'bg-white/[0.04] text-zinc-400'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-2 text-xs font-medium leading-tight">
+                  <span>{item.label}</span>
+                  {item.badgeCount && item.badgeCount > 0 ? (
+                    <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
+                      {item.badgeCount}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="block text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                  {item.description}
+                </span>
+              </span>
+            </a>
+          );
+        })}
+      </div>
+      {footer}
+    </motion.div>
+  );
+
   return (
-    <header className="pwa-mobile-header sticky top-0 z-40 bg-[#050507]/80 backdrop-blur-xl border-b border-white/[0.06] text-zinc-100">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-18 flex items-center justify-between gap-4">
-        {/* Brand Lockup (Primary route: /) */}
+    <header
+      ref={headerRef}
+      className="pwa-mobile-header sticky top-0 z-40 bg-[#050507]/82 backdrop-blur-xl border-b border-white/[0.06] text-zinc-100"
+    >
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-14 md:h-[60px] flex items-center justify-between gap-4">
+        {/* Left: Brand Lockup */}
         <a
           href={getSectionPath('inicio')}
           aria-current={activeSection === 'inicio' ? 'page' : undefined}
           onClick={(e) => handleLinkClick(e, 'inicio')}
-          className="flex items-center gap-2.5 py-2 md:py-0 text-left whitespace-nowrap shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#707ef9]"
+          className="flex items-center gap-2.5 py-1.5 text-left whitespace-nowrap shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#707ef9]"
         >
           <img
             src={LOGO_LIGHT_SVG}
             alt="Isotipo Campeonato Intercarreras UFRO"
-            className="h-7 w-auto shrink-0 transition-transform duration-300 group-hover:scale-105"
+            className="h-6 w-auto shrink-0 transition-transform duration-300 group-hover:scale-105"
             referrerPolicy="no-referrer"
           />
-          <span className="text-[17px] font-medium tracking-[-0.02em] text-white">
-            Inter<span className="font-editorial text-[19px] text-zinc-300">carreras</span>
+          <span className="text-[16px] font-medium tracking-[-0.02em] text-white">
+            Inter<span className="font-editorial text-[18px] text-zinc-300">carreras</span>
           </span>
+          {isViewingArchive && viewingSeason && (
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[#707ef9]/18 border border-[#707ef9]/40 text-[10px] font-medium text-[#d3d9ff] tabular-nums">
+              {viewingSeason}
+            </span>
+          )}
         </a>
 
-        {/* Centered floating glass navigation capsule (Artfolio reference rhythm) */}
+        {/* Center: Simplified 3-4 Item Glass Navigation Capsule (Option A) */}
         <nav
           aria-label="Navegación principal"
-          className="hidden lg:flex items-center min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-1 rounded-full bg-white/[0.03] border border-white/[0.08]"
+          className="hidden lg:flex items-center gap-0.5 p-1 rounded-full bg-white/[0.03] border border-white/[0.08]"
         >
-          {visibleNavItems.map((item) => {
-            const isActive = activeSection === item.id;
-            const showPendingCount =
-              item.id === 'transferencias' && pendingDelegateTransferCount > 0;
-            return (
-              <a
-                key={item.id}
-                href={item.href}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={(e) => handleLinkClick(e, item.id)}
-                className={`relative px-2.5 xl:px-3.5 py-1.5 rounded-full text-[12px] xl:text-[13px] font-normal transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#707ef9] ${
-                  isActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
+          {/* 1. Torneo ▾ */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={openMenu === 'torneo'}
+              onClick={() => toggleMenu('torneo')}
+              className={`relative inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-[13px] font-normal transition-colors whitespace-nowrap cursor-pointer ${
+                isTorneoActive || openMenu === 'torneo'
+                  ? 'text-white'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              {isTorneoActive && (
+                <motion.span
+                  layoutId="nav-active-capsule"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-full bg-white/[0.09] border border-white/[0.15]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1">
+                <span>Torneo</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
+                    openMenu === 'torneo' ? 'rotate-180 text-white' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            <AnimatePresence>
+              {openMenu === 'torneo' &&
+                renderDropdownPanel(
+                  torneoLinks,
+                  hasMultipleSeasons && availableSeasons && onSelectSeason && viewingSeason ? (
+                    <div className="mt-1.5 pt-2 px-2 pb-1 border-t border-white/[0.08]">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500 mb-1.5 flex items-center gap-1.5">
+                        <Archive className="w-3 h-3 text-[#a5b0ff]" />
+                        <span>Temporada</span>
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableSeasons.map((season) => {
+                          const isSelected = viewingSeason === season;
+                          const isArch = Boolean(activeSeason && season !== activeSeason);
+                          return (
+                            <button
+                              key={season}
+                              type="button"
+                              onClick={() => {
+                                onSelectSeason(season);
+                                setOpenMenu(null);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#707ef9] text-white'
+                                  : 'bg-white/[0.04] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {isArch ? `Archivo ${season}` : season}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : undefined
+                )}
+            </AnimatePresence>
+          </div>
+
+          {/* 2. Comunidad ▾ */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={openMenu === 'comunidad'}
+              onClick={() => toggleMenu('comunidad')}
+              className={`relative inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-[13px] font-normal transition-colors whitespace-nowrap cursor-pointer ${
+                isComunidadActive || openMenu === 'comunidad'
+                  ? 'text-white'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              {isComunidadActive && (
+                <motion.span
+                  layoutId="nav-active-capsule"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-full bg-white/[0.09] border border-white/[0.15]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1">
+                <span>Comunidad</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
+                    openMenu === 'comunidad' ? 'rotate-180 text-white' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            <AnimatePresence>
+              {openMenu === 'comunidad' && renderDropdownPanel(comunidadLinks)}
+            </AnimatePresence>
+          </div>
+
+          {/* 3. Bases (Direct Link) */}
+          <a
+            href={getSectionPath('bases')}
+            aria-current={isBasesActive ? 'page' : undefined}
+            onClick={(e) => handleLinkClick(e, 'bases')}
+            className={`relative px-3.5 py-1.5 rounded-full text-[13px] font-normal transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#707ef9] ${
+              isBasesActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            {isBasesActive && (
+              <motion.span
+                layoutId="nav-active-capsule"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 rounded-full bg-white/[0.09] border border-white/[0.15]"
+                aria-hidden="true"
+              />
+            )}
+            <span className="relative z-10">Bases</span>
+          </a>
+
+          {/* 4. Gestión ▾ (Only for Delegates or Official Staff) */}
+          {hasManagementAccess && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-expanded={openMenu === 'gestion'}
+                onClick={() => toggleMenu('gestion')}
+                className={`relative inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-[13px] font-normal transition-colors whitespace-nowrap cursor-pointer ${
+                  isGestionActive || openMenu === 'gestion'
+                    ? 'text-white'
+                    : 'text-zinc-400 hover:text-zinc-100'
                 }`}
               >
-                {isActive && (
+                {isGestionActive && (
                   <motion.span
                     layoutId="nav-active-capsule"
                     transition={{ type: 'spring', stiffness: 420, damping: 34 }}
@@ -342,71 +674,56 @@ export function Navbar({
                   />
                 )}
                 <span className="relative z-10 inline-flex items-center gap-1.5">
-                  <span>{item.label}</span>
-                  {showPendingCount && (
-                    <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
+                  <span>Gestión</span>
+                  {pendingDelegateTransferCount > 0 && (
+                    <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
                       {pendingDelegateTransferCount}
                     </span>
                   )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
+                      openMenu === 'gestion' ? 'rotate-180 text-white' : ''
+                    }`}
+                  />
                 </span>
-              </a>
-            );
-          })}
-        </nav>
+              </button>
 
-        {/* Right Controls: Season Switcher + Global Search + Install PWA + Notifications + Account / Login + Panel */}
-        <div className="flex items-center gap-2 shrink-0">
-          {availableSeasons && availableSeasons.length > 1 && onSelectSeason && viewingSeason && (
-            <div className="hidden md:flex items-center relative">
-              <Archive
-                className={`w-3.5 h-3.5 absolute left-3 pointer-events-none ${
-                  activeSeason && viewingSeason !== activeSeason
-                    ? 'text-[#a5b0ff]'
-                    : 'text-zinc-400'
-                }`}
-              />
-              <select
-                aria-label="Seleccionar temporada o archivo histórico"
-                value={viewingSeason}
-                onChange={(e) => onSelectSeason(e.target.value)}
-                className={`h-9 pl-8 pr-3 rounded-full border text-xs font-medium tabular-nums cursor-pointer focus:outline-none focus:border-[#707ef9] transition-colors ${
-                  activeSeason && viewingSeason !== activeSeason
-                    ? 'bg-[#707ef9]/15 border-[#707ef9]/45 text-[#d8ddff]'
-                    : 'bg-white/[0.03] border-white/[0.1] hover:border-white/25 text-zinc-200'
-                }`}
-              >
-                {availableSeasons.map((season) => (
-                  <option key={season} value={season} className="bg-[#0e0e14] text-zinc-100">
-                    {activeSeason && season !== activeSeason
-                      ? `Archivo ${season}`
-                      : `Temporada ${season}`}
-                  </option>
-                ))}
-              </select>
+              <AnimatePresence>
+                {openMenu === 'gestion' && renderDropdownPanel(gestionLinks)}
+              </AnimatePresence>
             </div>
           )}
+        </nav>
 
+        {/* Right Controls: 3 Clean Controls (Search Icon + Bell + Profile Avatar / Entrar) */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* 1. Search Icon Only */}
           <button
             type="button"
-            onClick={() => setSearchOpen(true)}
+            onClick={() => {
+              setOpenMenu(null);
+              setSearchOpen(true);
+            }}
+            title="Buscar (⌘K)"
             aria-label="Buscar equipos, jugadores y partidos (Ctrl+K)"
-            className="inline-flex items-center gap-2 h-11 md:h-9 px-3 md:px-3 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
           >
-            <Search className="w-4 h-4 shrink-0" />
-            <span className="hidden xl:inline text-xs text-zinc-400">Buscar</span>
-            <kbd className="hidden xl:inline-block px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono text-zinc-400">
-              ⌘K
-            </kbd>
+            <Search className="w-4 h-4" />
           </button>
-          <PWAInstallButton variant="navbar" />
+
+          {/* 2. Notifications Bell */}
           {currentUser ? (
-            <div ref={notifContainerRef} className="relative">
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotifOpen((prev) => !prev)}
-                aria-label="Abrir notificaciones de equipos favoritos"
+                onClick={() => toggleMenu('notif')}
+                aria-label="Abrir bandeja de avisos"
                 aria-expanded={notifOpen}
-                className="relative inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full bg-white/[0.03] border border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer ${
+                  notifOpen
+                    ? 'bg-white/[0.1] border-white/25 text-white'
+                    : 'bg-white/[0.03] border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white'
+                }`}
               >
                 <Bell className="w-4 h-4" />
                 {totalNotifBadgeCount > 0 && (
@@ -423,7 +740,7 @@ export function Navbar({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 6, scale: 0.98 }}
                     transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
-                    className="absolute right-0 mt-2.5 w-80 sm:w-[400px] rounded-2xl bg-[#0e0e13] text-zinc-100 border border-white/[0.1] shadow-2xl shadow-black/80 overflow-hidden z-50"
+                    className="absolute right-0 mt-2.5 w-80 sm:w-[390px] rounded-2xl bg-[#0e0e13] text-zinc-100 border border-white/[0.1] shadow-2xl shadow-black/80 overflow-hidden z-50"
                   >
                     <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02]">
                       <span className="text-xs font-semibold text-zinc-100">
@@ -443,7 +760,7 @@ export function Navbar({
                           <button
                             type="button"
                             onClick={() => {
-                              setNotifOpen(false);
+                              setOpenMenu(null);
                               onOpenReminders();
                             }}
                             className="text-xs text-[#c8ceff] hover:text-white transition-colors cursor-pointer"
@@ -527,7 +844,7 @@ export function Navbar({
                               key={n.id}
                               type="button"
                               onClick={() => {
-                                setNotifOpen(false);
+                                setOpenMenu(null);
                                 if (m) onOpenMatchModal(m);
                               }}
                               className="w-full text-left p-3.5 hover:bg-white/[0.04] transition-colors block cursor-pointer"
@@ -562,8 +879,9 @@ export function Navbar({
               <button
                 type="button"
                 onClick={onOpenReminders}
+                title="Recordatorios"
                 aria-label="Configurar recordatorios de partidos e inscripciones"
-                className={`relative inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full border transition-colors cursor-pointer ${
+                className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer ${
                   remindersEnabled
                     ? 'bg-[#707ef9]/20 border-[#707ef9]/45 text-[#d8ddff]'
                     : 'bg-white/[0.03] border-white/[0.1] hover:border-white/25 text-zinc-300 hover:text-white'
@@ -577,67 +895,198 @@ export function Navbar({
             )
           )}
 
+          {/* 3. Unified Profile Avatar Menu (or Compact Entrar) */}
           {currentUser ? (
-            <>
-              <a
-                href={getSectionPath('cuenta')}
-                aria-current={activeSection === 'cuenta' ? 'page' : undefined}
-                onClick={(e) => handleLinkClick(e, 'cuenta')}
-                className={`hidden sm:inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeSection === 'cuenta'
-                    ? 'bg-white text-[#050507] border-white'
-                    : 'bg-white/[0.03] border-white/[0.12] text-zinc-200 hover:border-white/30 hover:text-white'
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => toggleMenu('profile')}
+                aria-label="Abrir menú de cuenta y opciones"
+                aria-expanded={openMenu === 'profile'}
+                className={`inline-flex items-center gap-1.5 h-9 pl-1 pr-2.5 rounded-full border transition-colors cursor-pointer ${
+                  openMenu === 'profile' || activeSection === 'cuenta' || activeSection === 'panel'
+                    ? 'bg-white/[0.12] border-white/30 text-white'
+                    : 'bg-white/[0.04] border-white/[0.12] hover:border-white/25 text-zinc-200 hover:text-white'
                 }`}
               >
-                <User className="w-3.5 h-3.5 text-[#707ef9] shrink-0" />
-                <span className="max-w-[100px] truncate">
-                  {currentUser.displayName.split(' ')[0]}
+                <span className="w-7 h-7 rounded-full bg-[#707ef9]/25 border border-[#707ef9]/45 text-[11px] font-semibold text-[#e0e4ff] flex items-center justify-center shrink-0">
+                  {getUserInitials(currentUser.displayName)}
                 </span>
-                <span className="text-[11px] text-zinc-400">
-                  {ROLE_META[currentUser.role].shortLabel}
-                </span>
-              </a>
-
-              {hasOfficialAccess && (
-                <a
-                  href={getSectionPath('panel')}
-                  aria-current={activeSection === 'panel' ? 'page' : undefined}
-                  onClick={(e) => handleLinkClick(e, 'panel')}
-                  className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeSection === 'panel'
-                      ? 'bg-white text-[#050507]'
-                      : 'bg-[#707ef9] text-white hover:bg-[#5f6ef5]'
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
+                    openMenu === 'profile' ? 'rotate-180 text-white' : ''
                   }`}
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>{officialPanelLabel}</span>
-                </a>
-              )}
-            </>
+                />
+              </button>
+
+              <AnimatePresence>
+                {openMenu === 'profile' && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: EDITORIAL_EASE }}
+                    className="absolute right-0 mt-2.5 w-64 rounded-2xl bg-[#0e0e14]/98 backdrop-blur-xl border border-white/[0.1] shadow-2xl shadow-black/85 overflow-hidden z-50"
+                  >
+                    <div className="px-4 py-3 border-b border-white/[0.08] bg-white/[0.02]">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {currentUser.displayName}
+                      </p>
+                      <p className="text-[11px] text-[#a5b0ff] mt-0.5">
+                        {ROLE_META[currentUser.role].shortLabel}
+                      </p>
+                    </div>
+
+                    <div className="p-1.5 space-y-0.5">
+                      <a
+                        href={getSectionPath('cuenta')}
+                        onClick={(e) => handleLinkClick(e, 'cuenta')}
+                        className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center gap-2.5 transition-colors cursor-pointer ${
+                          activeSection === 'cuenta'
+                            ? 'bg-white/[0.09] text-white font-medium'
+                            : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                        <span>Mi Cuenta y Perfil</span>
+                      </a>
+
+                      {isDelegadoUser && (
+                        <>
+                          <a
+                            href={getSectionPath('delegado')}
+                            onClick={(e) => handleLinkClick(e, 'delegado')}
+                            className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center gap-2.5 transition-colors cursor-pointer ${
+                              activeSection === 'delegado'
+                                ? 'bg-white/[0.09] text-white font-medium'
+                                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <ClipboardList className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                            <span>Mi Equipo (Delegado)</span>
+                          </a>
+                          <a
+                            href={getSectionPath('transferencias')}
+                            onClick={(e) => handleLinkClick(e, 'transferencias')}
+                            className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              activeSection === 'transferencias'
+                                ? 'bg-white/[0.09] text-white font-medium'
+                                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                              <span>Transferencias</span>
+                            </span>
+                            {pendingDelegateTransferCount > 0 && (
+                              <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
+                                {pendingDelegateTransferCount}
+                              </span>
+                            )}
+                          </a>
+                        </>
+                      )}
+
+                      {hasOfficialAccess && (
+                        <a
+                          href={getSectionPath('panel')}
+                          onClick={(e) => handleLinkClick(e, 'panel')}
+                          className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center gap-2.5 transition-colors cursor-pointer ${
+                            activeSection === 'panel'
+                              ? 'bg-[#707ef9] text-white font-medium'
+                              : 'text-[#d3d9ff] hover:text-white hover:bg-[#707ef9]/20'
+                          }`}
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>
+                            {officialPanelLabel === 'Prensa'
+                              ? 'Panel de Prensa'
+                              : officialPanelLabel === 'Arbitraje'
+                              ? 'Panel de Arbitraje'
+                              : 'Panel Oficial'}
+                          </span>
+                        </a>
+                      )}
+                    </div>
+
+                    {hasMultipleSeasons && availableSeasons && onSelectSeason && viewingSeason && (
+                      <div className="px-3.5 py-2.5 border-t border-white/[0.08] space-y-1.5">
+                        <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500 flex items-center gap-1.5">
+                          <Archive className="w-3 h-3 text-[#a5b0ff]" />
+                          <span>Temporada</span>
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableSeasons.map((season) => {
+                            const isSelected = viewingSeason === season;
+                            const isArch = Boolean(activeSeason && season !== activeSeason);
+                            return (
+                              <button
+                                key={season}
+                                type="button"
+                                onClick={() => {
+                                  onSelectSeason(season);
+                                  setOpenMenu(null);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#707ef9] text-white'
+                                    : 'bg-white/[0.04] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {isArch ? `Archivo ${season}` : season}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="p-1.5 border-t border-white/[0.08] space-y-0.5">
+                      <PWAInstallButton variant="menu-item" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onOpenAuth();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl text-left text-xs text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Cambiar cuenta / Salir</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           ) : (
             <button
               type="button"
               onClick={onOpenAuth}
-              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.14] hover:border-white/30 text-zinc-100 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.14] hover:border-white/30 text-zinc-100 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-[#9aa5ff]" />
-              <span>Iniciar Sesión</span>
+              <span>Entrar</span>
             </button>
           )}
 
+          {/* Mobile Drawer Trigger */}
           <button
             type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
+            onClick={() => {
+              setOpenMenu(null);
+              setMobileOpen((prev) => !prev);
+            }}
             aria-label={mobileOpen ? 'Cerrar menú de navegación' : 'Abrir menú de navegación'}
             aria-expanded={mobileOpen}
-            className="lg:hidden inline-flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.03] border border-white/[0.08] text-zinc-200 hover:text-white transition-colors cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/[0.03] border border-white/[0.1] text-zinc-200 hover:text-white transition-colors cursor-pointer"
           >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Navigation Drawer (Grouped by same Option A categories) */}
       <AnimatePresence>
         {mobileOpen && (
           <motion.nav
@@ -648,12 +1097,12 @@ export function Navbar({
             transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
             className="lg:hidden overflow-hidden bg-[#08080c] border-t border-white/[0.08]"
           >
-            <div className="pwa-mobile-drawer px-4 py-4 space-y-1">
-              {availableSeasons && availableSeasons.length > 1 && onSelectSeason && viewingSeason && (
-                <div className="pb-3 mb-2 border-b border-white/[0.08] space-y-2">
+            <div className="pwa-mobile-drawer px-4 py-4 space-y-4 max-h-[82vh] overflow-y-auto">
+              {hasMultipleSeasons && availableSeasons && onSelectSeason && viewingSeason && (
+                <div className="pb-3 border-b border-white/[0.08] space-y-2">
                   <p className="px-1 text-[11px] font-mono uppercase tracking-[0.16em] text-zinc-500 flex items-center gap-1.5">
                     <Archive className="w-3 h-3 text-[#a5b0ff]" />
-                    <span>Temporada y archivo histórico</span>
+                    <span>Temporada y archivo</span>
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {availableSeasons.map((season) => {
@@ -683,33 +1132,111 @@ export function Navbar({
                 </div>
               )}
 
-              {visibleNavItems.map((item) => {
-                const isActive = activeSection === item.id;
-                const showPendingCount =
-                  item.id === 'transferencias' && pendingDelegateTransferCount > 0;
-                return (
-                  <a
-                    key={item.id}
-                    href={item.href}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={(e) => handleLinkClick(e, item.id)}
-                    className={`w-full text-left px-4 py-3 rounded-xl text-sm font-normal transition-colors flex items-center justify-between cursor-pointer ${
-                      isActive
-                        ? 'text-white bg-white/[0.08] border border-white/[0.12]'
-                        : 'text-zinc-400 hover:text-white hover:bg-white/[0.03]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {showPendingCount && (
-                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
-                        {pendingDelegateTransferCount}
-                      </span>
-                    )}
-                  </a>
-                );
-              })}
+              {/* Group: Torneo */}
+              <div className="space-y-1">
+                <p className="px-2 text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
+                  Torneo
+                </p>
+                {torneoLinks.map((item) => {
+                  const active = activeSection === item.id;
+                  const Icon = item.icon;
+                  return (
+                    <a
+                      key={item.id}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={(e) => handleLinkClick(e, item.id)}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors flex items-center gap-3 cursor-pointer ${
+                        active
+                          ? 'text-white bg-white/[0.08] border border-white/[0.12]'
+                          : 'text-zinc-300 hover:text-white hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                      <span>{item.label}</span>
+                    </a>
+                  );
+                })}
+              </div>
 
-              <div className="pt-3 mt-2 space-y-2 border-t border-white/[0.08]">
+              {/* Group: Comunidad */}
+              <div className="space-y-1">
+                <p className="px-2 text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
+                  Comunidad
+                </p>
+                {comunidadLinks.map((item) => {
+                  const active = activeSection === item.id;
+                  const Icon = item.icon;
+                  return (
+                    <a
+                      key={item.id}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={(e) => handleLinkClick(e, item.id)}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors flex items-center gap-3 cursor-pointer ${
+                        active
+                          ? 'text-white bg-white/[0.08] border border-white/[0.12]'
+                          : 'text-zinc-300 hover:text-white hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                      <span>{item.label}</span>
+                    </a>
+                  );
+                })}
+                <a
+                  href={getSectionPath('bases')}
+                  aria-current={isBasesActive ? 'page' : undefined}
+                  onClick={(e) => handleLinkClick(e, 'bases')}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors flex items-center gap-3 cursor-pointer ${
+                    isBasesActive
+                      ? 'text-white bg-white/[0.08] border border-white/[0.12]'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.03]'
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                  <span>Bases y NotBot</span>
+                </a>
+              </div>
+
+              {/* Group: Gestión */}
+              {hasManagementAccess && (
+                <div className="space-y-1">
+                  <p className="px-2 text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
+                    Gestión
+                  </p>
+                  {gestionLinks.map((item) => {
+                    const active = activeSection === item.id;
+                    const Icon = item.icon;
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.href}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={(e) => handleLinkClick(e, item.id)}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors flex items-center justify-between cursor-pointer ${
+                          active
+                            ? 'text-white bg-white/[0.08] border border-white/[0.12]'
+                            : 'text-zinc-300 hover:text-white hover:bg-white/[0.03]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                          <span>{item.label}</span>
+                        </span>
+                        {item.badgeCount && item.badgeCount > 0 ? (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#707ef9] text-white text-[10px] font-semibold tabular-nums inline-flex items-center justify-center">
+                            {item.badgeCount}
+                          </span>
+                        ) : null}
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Account & Install Footer */}
+              <div className="pt-3 space-y-2 border-t border-white/[0.08]">
                 <PWAInstallButton variant="mobile-menu" />
                 {currentUser ? (
                   <>
@@ -719,7 +1246,9 @@ export function Navbar({
                       className="w-full py-3 px-4 rounded-xl border border-white/[0.12] bg-white/[0.03] text-white text-left text-xs font-medium flex items-center justify-between"
                     >
                       <span>Mi Cuenta · {currentUser.displayName}</span>
-                      <span className="text-[#9aa5ff]">{ROLE_META[currentUser.role].shortLabel}</span>
+                      <span className="text-[#9aa5ff]">
+                        {ROLE_META[currentUser.role].shortLabel}
+                      </span>
                     </a>
                     <button
                       type="button"
@@ -743,20 +1272,6 @@ export function Navbar({
                   >
                     Iniciar Sesión UFRO
                   </button>
-                )}
-
-                {hasOfficialAccess && (
-                  <a
-                    href={getSectionPath('panel')}
-                    onClick={(e) => handleLinkClick(e, 'panel')}
-                    className="block w-full py-3 rounded-full bg-[#707ef9] text-white text-center font-medium text-sm"
-                  >
-                    {officialPanelLabel === 'Prensa'
-                      ? 'Panel de Prensa'
-                      : officialPanelLabel === 'Arbitraje'
-                      ? 'Panel de Arbitraje'
-                      : 'Panel Oficial'}
-                  </a>
                 )}
               </div>
             </div>

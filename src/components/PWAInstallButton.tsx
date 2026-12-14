@@ -3,10 +3,11 @@ import { Download, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
-  variant?: 'navbar' | 'mobile-menu' | 'footer';
+  variant?: 'navbar' | 'mobile-menu' | 'footer' | 'menu-item';
+  onAction?: () => void;
 }
 
-export function PWAInstallButton({ variant = 'navbar' }: PWAInstallButtonProps) {
+export function PWAInstallButton({ variant = 'navbar', onAction }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -15,6 +16,7 @@ export function PWAInstallButton({ variant = 'navbar' }: PWAInstallButtonProps) 
   }
 
   const handleClick = () => {
+    onAction?.();
     if (isInstallable) {
       void install();
       return;
@@ -29,6 +31,8 @@ export function PWAInstallButton({ variant = 'navbar' }: PWAInstallButtonProps) 
   const buttonClasses =
     variant === 'navbar'
       ? 'hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.14] hover:border-[#707ef9]/50 text-zinc-100 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer'
+      : variant === 'menu-item'
+      ? 'w-full px-3 py-2 rounded-xl text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] flex items-center gap-2.5 transition-colors cursor-pointer'
       : variant === 'mobile-menu'
       ? 'w-full py-3 px-4 rounded-xl border border-[#707ef9]/35 bg-[#707ef9]/12 text-[#c8ceff] hover:bg-[#707ef9]/20 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer'
       : 'inline-flex items-center gap-2 px-4 py-2 rounded-full border border-white/[0.14] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white text-xs font-medium transition-colors cursor-pointer';
