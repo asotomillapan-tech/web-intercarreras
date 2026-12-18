@@ -1,15 +1,43 @@
-import { DISCIPLINE_MAP } from '../data/ufroSeed.ts';
+import { DISCIPLINE_MAP, LOGO_LIGHT_SVG } from '../data/ufroSeed.ts';
 import type { Match, Team } from '../types/tournament.ts';
 
 export type GraphicsFormatId = 'story_9_16' | 'post_3_4';
 
 export type GraphicsTemplateId =
-  | 'editorial_ufro'
-  | 'matchday_poster'
-  | 'campeon_dorado'
-  | 'minimal_cristal';
+  | 'fulltime_glow'
+  | 'editorial_barca'
+  | 'espacio_libre'
+  | 'banda_color'
+  | 'diagonal_monaco'
+  | 'esquinas_libres';
 
-export type GraphicsLayerId = 'header' | 'scoreboard' | 'scorers' | 'footer';
+export type GraphicsFontId =
+  | 'anton'
+  | 'playfair'
+  | 'cormorant'
+  | 'oswald'
+  | 'syne'
+  | 'gotica';
+
+export type GraphicsScoreMode = 'unified' | 'split';
+
+export type GraphicsScorersAlign = 'right' | 'left' | 'split';
+
+export type GraphicsScorePresetId =
+  | 'bottom'
+  | 'center'
+  | 'top'
+  | 'right'
+  | 'diagonal'
+  | 'corners';
+
+export type GraphicsLayerId =
+  | 'header'
+  | 'scoreboard'
+  | 'homeScore'
+  | 'awayScore'
+  | 'scorers'
+  | 'footer';
 
 export interface GraphicsFormatSpec {
   id: GraphicsFormatId;
@@ -39,72 +67,236 @@ export const GRAPHICS_FORMATS: Record<GraphicsFormatId, GraphicsFormatSpec> = {
   },
 };
 
+export interface GraphicsFontMeta {
+  id: GraphicsFontId;
+  name: string;
+  tagline: string;
+  scoreFamily: string;
+  scoreWeight: number;
+  headlineFamily: string;
+  headlineWeight: number;
+  metaFamily: string;
+  supportsItalic: boolean;
+  defaultItalic: boolean;
+  /** Font scale optical correction so all faces feel balanced at 1.0x */
+  scoreOpticalScale: number;
+}
+
+export const GRAPHICS_FONTS: Record<GraphicsFontId, GraphicsFontMeta> = {
+  anton: {
+    id: 'anton',
+    name: 'Impacto',
+    tagline: 'Condensada gruesa estilo Bundesliga',
+    scoreFamily: '"Anton", "Oswald", Impact, sans-serif',
+    scoreWeight: 400,
+    headlineFamily: '"Anton", "Oswald", sans-serif',
+    headlineWeight: 400,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: false,
+    defaultItalic: false,
+    scoreOpticalScale: 1.04,
+  },
+  playfair: {
+    id: 'playfair',
+    name: 'Editorial Serif',
+    tagline: 'Clásica de alto contraste estilo Barça',
+    scoreFamily: '"Playfair Display", Georgia, serif',
+    scoreWeight: 800,
+    headlineFamily: '"Playfair Display", Georgia, serif',
+    headlineWeight: 700,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: true,
+    defaultItalic: true,
+    scoreOpticalScale: 1.02,
+  },
+  cormorant: {
+    id: 'cormorant',
+    name: 'Fina Revista',
+    tagline: 'Elegante y liviana estilo AS Mónaco',
+    scoreFamily: '"Cormorant Garamond", Georgia, serif',
+    scoreWeight: 400,
+    headlineFamily: '"Cormorant Garamond", Georgia, serif',
+    headlineWeight: 600,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: true,
+    defaultItalic: true,
+    scoreOpticalScale: 1.24,
+  },
+  oswald: {
+    id: 'oswald',
+    name: 'Estadio',
+    tagline: 'Atlética vertical y limpia',
+    scoreFamily: '"Oswald", "Inter", sans-serif',
+    scoreWeight: 700,
+    headlineFamily: '"Oswald", "Inter", sans-serif',
+    headlineWeight: 700,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: false,
+    defaultItalic: false,
+    scoreOpticalScale: 1.0,
+  },
+  syne: {
+    id: 'syne',
+    name: 'Moderna',
+    tagline: 'Geométrica contemporánea ancha',
+    scoreFamily: '"Syne", "Inter", sans-serif',
+    scoreWeight: 800,
+    headlineFamily: '"Syne", "Inter", sans-serif',
+    headlineWeight: 800,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: false,
+    defaultItalic: false,
+    scoreOpticalScale: 0.92,
+  },
+  gotica: {
+    id: 'gotica',
+    name: 'Gótica Póster',
+    tagline: 'Titular gótico + números atléticos',
+    scoreFamily: '"Oswald", "Anton", sans-serif',
+    scoreWeight: 700,
+    headlineFamily: '"UnifrakturMaguntia", "Playfair Display", serif',
+    headlineWeight: 400,
+    metaFamily: '"Inter", system-ui, sans-serif',
+    supportsItalic: false,
+    defaultItalic: false,
+    scoreOpticalScale: 1.0,
+  },
+};
+
 export interface GraphicsTemplateMeta {
   id: GraphicsTemplateId;
   name: string;
   tagline: string;
-  accentHex: string;
-  secondaryHex: string;
+  referenceHint: string;
+  defaultFont: GraphicsFontId;
+  defaultItalic: boolean;
+  defaultScoreMode: GraphicsScoreMode;
+  defaultScoreColorHex: string;
+  defaultAccentColorHex: string;
+  defaultScorersAlign: GraphicsScorersAlign;
+  defaultShowCrests: boolean;
+  defaultShowSiglas: boolean;
+  defaultShowTeamNames: boolean;
+  defaultBottomFade: number;
   bgStartHex: string;
   bgEndHex: string;
-  cardFillRgba: string;
-  cardBorderRgba: string;
-  textPrimaryHex: string;
-  textMutedHex: string;
+  backdropStyle: 'glow_fade' | 'clean_photo' | 'solid_band';
 }
 
 export const GRAPHICS_TEMPLATES: Record<GraphicsTemplateId, GraphicsTemplateMeta> = {
-  editorial_ufro: {
-    id: 'editorial_ufro',
-    name: 'Editorial UFRO',
-    tagline: 'Obsidiana y azul cobalto',
-    accentHex: '#707ef9',
-    secondaryHex: '#a5b0ff',
-    bgStartHex: '#070812',
-    bgEndHex: '#10142c',
-    cardFillRgba: 'rgba(10, 12, 22, 0.78)',
-    cardBorderRgba: 'rgba(165, 176, 255, 0.28)',
-    textPrimaryHex: '#ffffff',
-    textMutedHex: '#b6c0e2',
+  fulltime_glow: {
+    id: 'fulltime_glow',
+    name: 'Full Time Glow',
+    tagline: 'Números gigantes + degradado inferior de color',
+    referenceHint: 'Estilo Leipzig / Full Time',
+    defaultFont: 'anton',
+    defaultItalic: false,
+    defaultScoreMode: 'unified',
+    defaultScoreColorHex: '#ffffff',
+    defaultAccentColorHex: '#d9043d',
+    defaultScorersAlign: 'split',
+    defaultShowCrests: true,
+    defaultShowSiglas: false,
+    defaultShowTeamNames: false,
+    defaultBottomFade: 0.88,
+    bgStartHex: '#0b0b10',
+    bgEndHex: '#1c0b14',
+    backdropStyle: 'glow_fade',
   },
-  matchday_poster: {
-    id: 'matchday_poster',
-    name: 'Matchday Poster',
-    tagline: 'Contraste deportivo vibrante',
-    accentHex: '#22d3ee',
-    secondaryHex: '#38bdf8',
-    bgStartHex: '#040b14',
-    bgEndHex: '#0c233a',
-    cardFillRgba: 'rgba(6, 17, 30, 0.84)',
-    cardBorderRgba: 'rgba(34, 211, 238, 0.36)',
-    textPrimaryHex: '#ffffff',
-    textMutedHex: '#9fd7ea',
+  editorial_barca: {
+    id: 'editorial_barca',
+    name: 'Editorial Clásico',
+    tagline: 'Serif gigante, escudos limpios y goleadores al costado',
+    referenceHint: 'Estilo Editorial Serif',
+    defaultFont: 'playfair',
+    defaultItalic: true,
+    defaultScoreMode: 'unified',
+    defaultScoreColorHex: '#ffffff',
+    defaultAccentColorHex: '#22e6ff',
+    defaultScorersAlign: 'right',
+    defaultShowCrests: true,
+    defaultShowSiglas: false,
+    defaultShowTeamNames: false,
+    defaultBottomFade: 0.45,
+    bgStartHex: '#07090e',
+    bgEndHex: '#101522',
+    backdropStyle: 'clean_photo',
   },
-  campeon_dorado: {
-    id: 'campeon_dorado',
-    name: 'Campeón Dorado',
-    tagline: 'Edición final y título',
-    accentHex: '#f5c451',
-    secondaryHex: '#fde68a',
-    bgStartHex: '#0a0804',
-    bgEndHex: '#211706',
-    cardFillRgba: 'rgba(16, 12, 6, 0.82)',
-    cardBorderRgba: 'rgba(245, 196, 81, 0.42)',
-    textPrimaryHex: '#fffbeb',
-    textMutedHex: '#e5cf93',
+  espacio_libre: {
+    id: 'espacio_libre',
+    name: 'Espacio Libre',
+    tagline: 'Marcador flotante minimalista con siglas centrales',
+    referenceHint: 'Estilo Nocturno Minimal',
+    defaultFont: 'oswald',
+    defaultItalic: false,
+    defaultScoreMode: 'unified',
+    defaultScoreColorHex: '#f5f4ee',
+    defaultAccentColorHex: '#ffffff',
+    defaultScorersAlign: 'right',
+    defaultShowCrests: false,
+    defaultShowSiglas: true,
+    defaultShowTeamNames: false,
+    defaultBottomFade: 0.28,
+    bgStartHex: '#050608',
+    bgEndHex: '#0f1318',
+    backdropStyle: 'clean_photo',
   },
-  minimal_cristal: {
-    id: 'minimal_cristal',
-    name: 'Minimalista Cristal',
-    tagline: 'Protagonismo total a tu foto',
-    accentHex: '#f8fafc',
-    secondaryHex: '#cbd5e1',
-    bgStartHex: '#0b0c10',
-    bgEndHex: '#171923',
-    cardFillRgba: 'rgba(12, 13, 18, 0.56)',
-    cardBorderRgba: 'rgba(255, 255, 255, 0.24)',
-    textPrimaryHex: '#ffffff',
-    textMutedHex: '#d4d8e4',
+  banda_color: {
+    id: 'banda_color',
+    name: 'Banda Editorial',
+    tagline: 'Foto superior + franja inferior sólida con divisor vertical',
+    referenceHint: 'Estilo Póster Deportivo',
+    defaultFont: 'gotica',
+    defaultItalic: false,
+    defaultScoreMode: 'unified',
+    defaultScoreColorHex: '#ffffff',
+    defaultAccentColorHex: '#b91c1c',
+    defaultScorersAlign: 'split',
+    defaultShowCrests: true,
+    defaultShowSiglas: false,
+    defaultShowTeamNames: true,
+    defaultBottomFade: 0.2,
+    bgStartHex: '#141418',
+    bgEndHex: '#231618',
+    backdropStyle: 'solid_band',
+  },
+  diagonal_monaco: {
+    id: 'diagonal_monaco',
+    name: 'Diagonal Fina',
+    tagline: 'Dos números cursivos escalonados en diagonal libre',
+    referenceHint: 'Estilo Revista Mónaco',
+    defaultFont: 'cormorant',
+    defaultItalic: true,
+    defaultScoreMode: 'split',
+    defaultScoreColorHex: '#ffffff',
+    defaultAccentColorHex: '#ffffff',
+    defaultScorersAlign: 'left',
+    defaultShowCrests: false,
+    defaultShowSiglas: true,
+    defaultShowTeamNames: false,
+    defaultBottomFade: 0.25,
+    bgStartHex: '#0a0b0e',
+    bgEndHex: '#16181f',
+    backdropStyle: 'clean_photo',
+  },
+  esquinas_libres: {
+    id: 'esquinas_libres',
+    name: 'Esquinas Libres',
+    tagline: 'Cada resultado independiente en esquinas opuestas',
+    referenceHint: 'Estilo Split Editorial',
+    defaultFont: 'cormorant',
+    defaultItalic: true,
+    defaultScoreMode: 'split',
+    defaultScoreColorHex: '#ffffff',
+    defaultAccentColorHex: '#707ef9',
+    defaultScorersAlign: 'left',
+    defaultShowCrests: false,
+    defaultShowSiglas: true,
+    defaultShowTeamNames: false,
+    defaultBottomFade: 0.22,
+    bgStartHex: '#07080d',
+    bgEndHex: '#141724',
+    backdropStyle: 'clean_photo',
   },
 };
 
@@ -123,14 +315,25 @@ export interface GraphicsLayerTransform {
 export interface GraphicsStudioState {
   format: GraphicsFormatId;
   template: GraphicsTemplateId;
+  fontId: GraphicsFontId;
+  scoreItalic: boolean;
+  scoreMode: GraphicsScoreMode;
+  scoreColorHex: string;
+  accentColorHex: string;
+  showCrests: boolean;
+  showSiglas: boolean;
+  showTeamNames: boolean;
+  textShadow: boolean;
+  scorersAlign: GraphicsScorersAlign;
   headline: string;
   subheadline: string;
   homeTeamName: string;
   awayTeamName: string;
+  homeSigla: string;
+  awaySigla: string;
   homeLogoUrl: string;
   awayLogoUrl: string;
-  homeColorHex: string;
-  awayColorHex: string;
+  brandLogoUrl: string;
   homeScore: string;
   awayScore: string;
   penaltyNote: string;
@@ -144,6 +347,7 @@ export interface GraphicsStudioState {
   bgOffsetY: number;
   bgBlur: number;
   scrimOpacity: number;
+  bottomFadeStrength: number;
   layers: Record<GraphicsLayerId, GraphicsLayerTransform>;
 }
 
@@ -159,74 +363,395 @@ export function clampLayerScale(value: number): number {
 
 export function buildDefaultLayersForFormat(
   format: GraphicsFormatId,
-  template: GraphicsTemplateId = 'editorial_ufro'
+  template: GraphicsTemplateId = 'fulltime_glow'
 ): Record<GraphicsLayerId, GraphicsLayerTransform> {
-  if (format === 'story_9_16') {
-    if (template === 'minimal_cristal') {
-      return {
-        header: { id: 'header', label: 'Encabezado', x: 50, y: 12, scale: 1, visible: true },
-        scoreboard: {
-          id: 'scoreboard',
-          label: 'Resultado y Escudos',
-          x: 50,
-          y: 66,
-          scale: 1,
-          visible: true,
-        },
-        scorers: { id: 'scorers', label: 'Goleadores', x: 50, y: 81, scale: 0.96, visible: true },
-        footer: { id: 'footer', label: 'Pie / Marca', x: 50, y: 93, scale: 1, visible: true },
-      };
-    }
+  const isStory = format === 'story_9_16';
+
+  if (template === 'fulltime_glow') {
     return {
-      header: { id: 'header', label: 'Encabezado', x: 50, y: 13, scale: 1, visible: true },
+      header: {
+        id: 'header',
+        label: 'Encabezado',
+        x: 50,
+        y: isStory ? 8 : 7,
+        scale: 0.9,
+        visible: false,
+      },
       scoreboard: {
         id: 'scoreboard',
-        label: 'Resultado y Escudos',
+        label: 'Marcador',
         x: 50,
-        y: 50,
-        scale: 1.04,
+        y: isStory ? 76 : 77,
+        scale: isStory ? 1.06 : 1.04,
         visible: true,
       },
-      scorers: { id: 'scorers', label: 'Goleadores', x: 50, y: 74, scale: 1, visible: true },
-      footer: { id: 'footer', label: 'Pie / Marca', x: 50, y: 92, scale: 1, visible: true },
+      homeScore: {
+        id: 'homeScore',
+        label: 'Resultado Local',
+        x: 34,
+        y: isStory ? 76 : 77,
+        scale: 1.05,
+        visible: true,
+      },
+      awayScore: {
+        id: 'awayScore',
+        label: 'Resultado Visita',
+        x: 66,
+        y: isStory ? 76 : 77,
+        scale: 1.05,
+        visible: true,
+      },
+      scorers: {
+        id: 'scorers',
+        label: 'Goleadores',
+        x: 50,
+        y: isStory ? 63 : 62,
+        scale: 0.9,
+        visible: false,
+      },
+      footer: {
+        id: 'footer',
+        label: 'Marca UFRO',
+        x: 50,
+        y: isStory ? 92 : 91,
+        scale: 1,
+        visible: true,
+      },
     };
   }
 
-  // 3:4 Post format
-  if (template === 'minimal_cristal') {
+  if (template === 'editorial_barca') {
     return {
-      header: { id: 'header', label: 'Encabezado', x: 50, y: 11, scale: 0.96, visible: true },
-      scoreboard: {
-        id: 'scoreboard',
-        label: 'Resultado y Escudos',
+      header: {
+        id: 'header',
+        label: 'Encabezado',
         x: 50,
-        y: 63,
-        scale: 0.98,
+        y: isStory ? 7 : 6.5,
+        scale: 0.92,
         visible: true,
       },
-      scorers: { id: 'scorers', label: 'Goleadores', x: 50, y: 80, scale: 0.94, visible: true },
-      footer: { id: 'footer', label: 'Pie / Marca', x: 50, y: 93, scale: 0.95, visible: true },
+      scoreboard: {
+        id: 'scoreboard',
+        label: 'Marcador',
+        x: 50,
+        y: isStory ? 72 : 71,
+        scale: isStory ? 1.08 : 1.04,
+        visible: true,
+      },
+      homeScore: {
+        id: 'homeScore',
+        label: 'Resultado Local',
+        x: 34,
+        y: isStory ? 72 : 71,
+        scale: 1.06,
+        visible: true,
+      },
+      awayScore: {
+        id: 'awayScore',
+        label: 'Resultado Visita',
+        x: 66,
+        y: isStory ? 72 : 71,
+        scale: 1.06,
+        visible: true,
+      },
+      scorers: {
+        id: 'scorers',
+        label: 'Goleadores',
+        x: 84,
+        y: isStory ? 84 : 83,
+        scale: 0.92,
+        visible: true,
+      },
+      footer: {
+        id: 'footer',
+        label: 'Marca UFRO',
+        x: 50,
+        y: isStory ? 93 : 93,
+        scale: 0.9,
+        visible: true,
+      },
     };
   }
 
+  if (template === 'espacio_libre') {
+    return {
+      header: {
+        id: 'header',
+        label: 'Encabezado',
+        x: 50,
+        y: isStory ? 7.5 : 7,
+        scale: 0.95,
+        visible: true,
+      },
+      scoreboard: {
+        id: 'scoreboard',
+        label: 'Marcador',
+        x: 64,
+        y: isStory ? 44 : 44,
+        scale: 1.0,
+        visible: true,
+      },
+      homeScore: {
+        id: 'homeScore',
+        label: 'Resultado Local',
+        x: 52,
+        y: 44,
+        scale: 1.0,
+        visible: true,
+      },
+      awayScore: {
+        id: 'awayScore',
+        label: 'Resultado Visita',
+        x: 76,
+        y: 44,
+        scale: 1.0,
+        visible: true,
+      },
+      scorers: {
+        id: 'scorers',
+        label: 'Goleadores',
+        x: 78,
+        y: isStory ? 60 : 62,
+        scale: 0.9,
+        visible: false,
+      },
+      footer: {
+        id: 'footer',
+        label: 'Marca UFRO',
+        x: 50,
+        y: 94,
+        scale: 0.85,
+        visible: false,
+      },
+    };
+  }
+
+  if (template === 'banda_color') {
+    return {
+      header: {
+        id: 'header',
+        label: 'Encabezado',
+        x: 50,
+        y: isStory ? 66 : 65,
+        scale: 1.08,
+        visible: true,
+      },
+      scoreboard: {
+        id: 'scoreboard',
+        label: 'Marcador',
+        x: 50,
+        y: isStory ? 81 : 80,
+        scale: 1.0,
+        visible: true,
+      },
+      homeScore: {
+        id: 'homeScore',
+        label: 'Resultado Local',
+        x: 34,
+        y: isStory ? 81 : 80,
+        scale: 1.0,
+        visible: true,
+      },
+      awayScore: {
+        id: 'awayScore',
+        label: 'Resultado Visita',
+        x: 66,
+        y: isStory ? 81 : 80,
+        scale: 1.0,
+        visible: true,
+      },
+      scorers: {
+        id: 'scorers',
+        label: 'Goleadores',
+        x: 50,
+        y: isStory ? 56 : 55,
+        scale: 0.88,
+        visible: false,
+      },
+      footer: {
+        id: 'footer',
+        label: 'Marca UFRO',
+        x: 50,
+        y: isStory ? 94 : 93,
+        scale: 0.88,
+        visible: true,
+      },
+    };
+  }
+
+  if (template === 'diagonal_monaco') {
+    return {
+      header: {
+        id: 'header',
+        label: 'Encabezado',
+        x: 50,
+        y: isStory ? 6.5 : 6,
+        scale: 0.9,
+        visible: true,
+      },
+      scoreboard: {
+        id: 'scoreboard',
+        label: 'Marcador',
+        x: 68,
+        y: 42,
+        scale: 1.0,
+        visible: true,
+      },
+      homeScore: {
+        id: 'homeScore',
+        label: 'Resultado Local',
+        x: 66,
+        y: isStory ? 44 : 43,
+        scale: 1.15,
+        visible: true,
+      },
+      awayScore: {
+        id: 'awayScore',
+        label: 'Resultado Visita',
+        x: 82,
+        y: isStory ? 33 : 31,
+        scale: 1.15,
+        visible: true,
+      },
+      scorers: {
+        id: 'scorers',
+        label: 'Goleadores',
+        x: 20,
+        y: isStory ? 86 : 85,
+        scale: 0.9,
+        visible: false,
+      },
+      footer: {
+        id: 'footer',
+        label: 'Marca UFRO',
+        x: 84,
+        y: isStory ? 93 : 92,
+        scale: 0.9,
+        visible: true,
+      },
+    };
+  }
+
+  // esquinas_libres (Ref. 8 — Split opposite corners)
   return {
-    header: { id: 'header', label: 'Encabezado', x: 50, y: 12, scale: 0.96, visible: true },
+    header: {
+      id: 'header',
+      label: 'Encabezado',
+      x: 50,
+      y: isStory ? 6.5 : 6,
+      scale: 0.88,
+      visible: false,
+    },
     scoreboard: {
       id: 'scoreboard',
-      label: 'Resultado y Escudos',
+      label: 'Marcador',
       x: 50,
-      y: 48,
-      scale: 1,
+      y: 74,
+      scale: 1.0,
       visible: true,
     },
-    scorers: { id: 'scorers', label: 'Goleadores', x: 50, y: 74, scale: 0.96, visible: true },
-    footer: { id: 'footer', label: 'Pie / Marca', x: 50, y: 93, scale: 0.95, visible: true },
+    homeScore: {
+      id: 'homeScore',
+      label: 'Resultado Local',
+      x: 21,
+      y: isStory ? 20 : 21,
+      scale: 1.32,
+      visible: true,
+    },
+    awayScore: {
+      id: 'awayScore',
+      label: 'Resultado Visita',
+      x: 79,
+      y: isStory ? 76 : 76,
+      scale: 1.32,
+      visible: true,
+    },
+    scorers: {
+      id: 'scorers',
+      label: 'Goleadores',
+      x: 22,
+      y: isStory ? 86 : 86,
+      scale: 0.9,
+      visible: false,
+    },
+    footer: {
+      id: 'footer',
+      label: 'Marca UFRO',
+      x: 50,
+      y: 94,
+      scale: 0.88,
+      visible: false,
+    },
+  };
+}
+
+/**
+ * Applies a 1-click quick placement preset for the match result(s).
+ */
+export function applyScorePositionPreset(
+  prev: GraphicsStudioState,
+  preset: GraphicsScorePresetId
+): GraphicsStudioState {
+  const layers = { ...prev.layers };
+  if (preset === 'bottom') {
+    layers.scoreboard = { ...layers.scoreboard, x: 50, y: 76 };
+    layers.homeScore = { ...layers.homeScore, x: 34, y: 76 };
+    layers.awayScore = { ...layers.awayScore, x: 66, y: 76 };
+    return { ...prev, scoreMode: 'unified', layers };
+  }
+  if (preset === 'center') {
+    layers.scoreboard = { ...layers.scoreboard, x: 50, y: 50 };
+    layers.homeScore = { ...layers.homeScore, x: 34, y: 50 };
+    layers.awayScore = { ...layers.awayScore, x: 66, y: 50 };
+    return { ...prev, scoreMode: 'unified', layers };
+  }
+  if (preset === 'top') {
+    layers.scoreboard = { ...layers.scoreboard, x: 50, y: 24 };
+    layers.homeScore = { ...layers.homeScore, x: 34, y: 24 };
+    layers.awayScore = { ...layers.awayScore, x: 66, y: 24 };
+    return { ...prev, scoreMode: 'unified', layers };
+  }
+  if (preset === 'right') {
+    layers.scoreboard = { ...layers.scoreboard, x: 66, y: 44 };
+    layers.homeScore = { ...layers.homeScore, x: 54, y: 44 };
+    layers.awayScore = { ...layers.awayScore, x: 78, y: 44 };
+    return { ...prev, scoreMode: 'unified', layers };
+  }
+  if (preset === 'diagonal') {
+    layers.homeScore = { ...layers.homeScore, x: 64, y: 44, scale: 1.15 };
+    layers.awayScore = { ...layers.awayScore, x: 82, y: 31, scale: 1.15 };
+    return { ...prev, scoreMode: 'split', layers };
+  }
+  // corners
+  layers.homeScore = { ...layers.homeScore, x: 21, y: 21, scale: 1.32 };
+  layers.awayScore = { ...layers.awayScore, x: 79, y: 76, scale: 1.32 };
+  return { ...prev, scoreMode: 'split', layers };
+}
+
+export function applyTemplatePreset(
+  prev: GraphicsStudioState,
+  templateId: GraphicsTemplateId
+): GraphicsStudioState {
+  const tpl = GRAPHICS_TEMPLATES[templateId];
+  return {
+    ...prev,
+    template: templateId,
+    fontId: tpl.defaultFont,
+    scoreItalic: tpl.defaultItalic,
+    scoreMode: tpl.defaultScoreMode,
+    scoreColorHex: tpl.defaultScoreColorHex,
+    accentColorHex: tpl.defaultAccentColorHex,
+    scorersAlign: tpl.defaultScorersAlign,
+    showCrests: tpl.defaultShowCrests,
+    showSiglas: tpl.defaultShowSiglas,
+    showTeamNames: tpl.defaultShowTeamNames,
+    bottomFadeStrength: tpl.defaultBottomFade,
+    layers: buildDefaultLayersForFormat(prev.format, templateId),
   };
 }
 
 /**
  * Extracts formatted scorer lines for both home & away teams from a match's event log.
- * Football/Futsal shows minutes (e.g. "M. Pérez 12', 48'"), while Basketball/Volleyball shows totals.
  */
 export function extractMatchScorersForGraphic(match: Match): {
   homeScorers: string[];
@@ -285,6 +810,17 @@ export function extractMatchScorersForGraphic(match: Match): {
   };
 }
 
+function buildFallbackSigla(name: string, sigla?: string): string {
+  const clean = (sigla || '').trim().toUpperCase();
+  if (clean) return clean.slice(0, 5);
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 1);
+  if (words.length >= 2) return `${words[0][0]}${words[1].slice(0, 2)}`.toUpperCase();
+  return name.trim().slice(0, 3).toUpperCase() || 'UFR';
+}
+
 export function buildGraphicsStateFromMatch(params: {
   match: Match | null;
   homeTeam?: Team | null;
@@ -293,8 +829,9 @@ export function buildGraphicsStateFromMatch(params: {
   format?: GraphicsFormatId;
   template?: GraphicsTemplateId;
 }): GraphicsStudioState {
-  const format = params.format ?? 'story_9_16';
-  const template = params.template ?? 'editorial_ufro';
+  const format = params.format ?? 'post_3_4';
+  const template = params.template ?? 'fulltime_glow';
+  const tpl = GRAPHICS_TEMPLATES[template];
   const match = params.match;
   const discipline = match ? DISCIPLINE_MAP[match.disciplineId] : null;
   const { homeScorers, awayScorers } = match
@@ -303,7 +840,7 @@ export function buildGraphicsStateFromMatch(params: {
 
   const statusHeadline =
     match?.status === 'FINALIZADO'
-      ? 'FINAL DEL PARTIDO'
+      ? 'FINAL'
       : match?.status === 'EN_VIVO'
       ? 'EN VIVO'
       : 'DÍA DE PARTIDO';
@@ -313,36 +850,55 @@ export function buildGraphicsStateFromMatch(params: {
     : '';
 
   const subParts = [
-    discipline?.nombre,
+    discipline?.nombreCorto || discipline?.nombre,
     match?.fase,
-    match?.fase === 'Grupos' && match?.groupName ? match.groupName : '',
   ].filter(Boolean);
+
+  const homeName = params.homeTeam?.nombre || 'Equipo Local';
+  const awayName = params.awayTeam?.nombre || 'Equipo Visita';
+
+  const defaultLayers = buildDefaultLayersForFormat(format, template);
+  if ((homeScorers.length > 0 || awayScorers.length > 0) && template === 'editorial_barca') {
+    defaultLayers.scorers = { ...defaultLayers.scorers, visible: true };
+  }
 
   return {
     format,
     template,
+    fontId: tpl.defaultFont,
+    scoreItalic: tpl.defaultItalic,
+    scoreMode: tpl.defaultScoreMode,
+    scoreColorHex: tpl.defaultScoreColorHex,
+    accentColorHex: tpl.defaultAccentColorHex,
+    showCrests: tpl.defaultShowCrests,
+    showSiglas: tpl.defaultShowSiglas,
+    showTeamNames: tpl.defaultShowTeamNames,
+    textShadow: true,
+    scorersAlign: tpl.defaultScorersAlign,
     headline: statusHeadline,
     subheadline: subParts.join(' · ') || `Intercarreras UFRO ${params.temporada}`,
-    homeTeamName: params.homeTeam?.nombre || 'Equipo Local',
-    awayTeamName: params.awayTeam?.nombre || 'Equipo Visita',
+    homeTeamName: homeName,
+    awayTeamName: awayName,
+    homeSigla: buildFallbackSigla(homeName, params.homeTeam?.sigla),
+    awaySigla: buildFallbackSigla(awayName, params.awayTeam?.sigla),
     homeLogoUrl: params.homeTeam?.escudo || '',
     awayLogoUrl: params.awayTeam?.escudo || '',
-    homeColorHex: '#707ef9',
-    awayColorHex: '#22d3ee',
-    homeScore: match ? String(match.homeScore) : '2',
+    brandLogoUrl: LOGO_LIGHT_SVG,
+    homeScore: match ? String(match.homeScore) : '4',
     awayScore: match ? String(match.awayScore) : '1',
     penaltyNote,
     homeScorers,
     awayScorers,
-    footerLeft: [match?.fecha, match?.cancha].filter(Boolean).join(' · ') || `Temporada ${params.temporada}`,
+    footerLeft: `INTERCARRERAS UFRO ${params.temporada}`,
     footerRight: '@intercarrerasufro',
     backgroundPhotoUrl: '',
     bgZoom: 1,
     bgOffsetX: 0,
     bgOffsetY: 0,
     bgBlur: 0,
-    scrimOpacity: 0.56,
-    layers: buildDefaultLayersForFormat(format, template),
+    scrimOpacity: 0.14,
+    bottomFadeStrength: tpl.defaultBottomFade,
+    layers: defaultLayers,
   };
 }
 
@@ -362,7 +918,6 @@ export function loadImageForCanvas(url: string): Promise<HTMLImageElement | null
   if (!isSafeCanvasImageSrc(url)) return Promise.resolve(null);
   const cached = decodedImageCache.get(url);
   if (cached && cached.complete && cached.naturalWidth > 0) {
-    // Refresh LRU order
     decodedImageCache.delete(url);
     decodedImageCache.set(url, cached);
     return Promise.resolve(cached);
@@ -392,114 +947,140 @@ export function loadImageForCanvas(url: string): Promise<HTMLImageElement | null
   });
 }
 
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
-}
-
-function wrapTextLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number
-): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  const lines: string[] = [];
-  let current = words[0];
-
-  for (let i = 1; i < words.length; i += 1) {
-    const candidate = `${current} ${words[i]}`;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = words[i];
-      if (lines.length === maxLines - 1) {
-        const rest = [current, ...words.slice(i + 1)].join(' ');
-        let clipped = rest;
-        while (clipped.length > 3 && ctx.measureText(`${clipped}…`).width > maxWidth) {
-          clipped = clipped.slice(0, -1);
-        }
-        lines.push(clipped !== rest ? `${clipped}…` : clipped);
-        return lines;
-      }
-    }
+/**
+ * Ensures the selected Google Font is downloaded before Canvas paints.
+ */
+export async function ensureStudioFontLoaded(
+  fontId: GraphicsFontId,
+  italic: boolean
+): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  const meta = GRAPHICS_FONTS[fontId];
+  const stylePrefix = italic && meta.supportsItalic ? 'italic ' : '';
+  const requests: Promise<unknown>[] = [
+    document.fonts.load(`${stylePrefix}${meta.scoreWeight} 140px ${meta.scoreFamily}`),
+    document.fonts.load(`${meta.headlineWeight} 72px ${meta.headlineFamily}`),
+    document.fonts.load(`600 24px ${meta.metaFamily}`),
+  ];
+  try {
+    await Promise.race([
+      Promise.allSettled(requests),
+      new Promise((resolve) => setTimeout(resolve, 1800)),
+    ]);
+  } catch {
+    // Fallback to system stack gracefully
   }
-  lines.push(current);
-  return lines;
 }
 
-function getTeamInitials(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 1);
-  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  return name.trim().slice(0, 2).toUpperCase() || 'UF';
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = (hex || '#000000').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 0;
+  const g = parseInt(full.slice(2, 4), 16) || 0;
+  const b = parseInt(full.slice(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
-function drawTeamEmblem(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement | null,
-  teamName: string,
-  accentHex: string,
-  cx: number,
-  cy: number,
-  size: number
-): void {
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.stroke();
-
-  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, size / 2 - 6, 0, Math.PI * 2);
-    ctx.clip();
-    const pad = size * 0.12;
-    const avail = size - pad * 2;
-    const ratio = Math.min(avail / img.naturalWidth, avail / img.naturalHeight);
-    const dw = img.naturalWidth * ratio;
-    const dh = img.naturalHeight * ratio;
-    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
-    ctx.restore();
-  } else {
-    ctx.beginPath();
-    ctx.arc(cx, cy, size / 2 - 8, 0, Math.PI * 2);
-    ctx.fillStyle = accentHex || '#707ef9';
-    ctx.globalAlpha = 0.28;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `800 ${Math.round(size * 0.34)}px Inter, system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(getTeamInitials(teamName), cx, cy + 2);
+function applyEditorialShadow(ctx: CanvasRenderingContext2D, enabled: boolean, strong = false): void {
+  if (!enabled) {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    return;
   }
-  ctx.restore();
+  ctx.shadowColor = strong ? 'rgba(0, 0, 0, 0.62)' : 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = strong ? 34 : 20;
+  ctx.shadowOffsetY = strong ? 8 : 4;
 }
 
 /**
- * Renders the full-resolution match graphic onto a 1080×1920 (9:16) or 1080×1440 (3:4) HTMLCanvasElement.
+ * Draws a clean floating crest with ZERO heavy box or gray circle (like Ref. 1, 3, 4, 5, 6).
+ * Falls back to a refined minimalist typographic monogram if no logo image exists.
+ */
+function drawFloatingCrest(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  sigla: string,
+  colorHex: string,
+  cx: number,
+  cy: number,
+  size: number,
+  shadowEnabled: boolean
+): void {
+  ctx.save();
+  applyEditorialShadow(ctx, shadowEnabled, false);
+
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    const ratio = Math.min(size / img.naturalWidth, size / img.naturalHeight);
+    const dw = img.naturalWidth * ratio;
+    const dh = img.naturalHeight * ratio;
+    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+  } else {
+    // Minimalist open shield monogram (no bulky card fill)
+    ctx.strokeStyle = colorHex || '#ffffff';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.44, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = colorHex || '#ffffff';
+    ctx.font = `700 ${Math.round(size * 0.3)}px "Oswald", "Inter", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sigla.slice(0, 4).toUpperCase(), cx, cy + 2);
+  }
+
+  ctx.restore();
+}
+
+function buildScoreFontString(
+  fontMeta: GraphicsFontMeta,
+  sizePx: number,
+  italic: boolean
+): string {
+  const style = italic && fontMeta.supportsItalic ? 'italic ' : '';
+  const scaledSize = Math.round(sizePx * fontMeta.scoreOpticalScale);
+  return `${style}${fontMeta.scoreWeight} ${scaledSize}px ${fontMeta.scoreFamily}`;
+}
+
+function drawTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  letterSpacing: number,
+  align: CanvasTextAlign = 'center'
+): void {
+  const chars = Array.from(text);
+  if (chars.length === 0) return;
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const totalWidth =
+    widths.reduce((acc, w) => acc + w, 0) + Math.max(0, chars.length - 1) * letterSpacing;
+
+  let startX = cx;
+  if (align === 'center') startX = cx - totalWidth / 2;
+  else if (align === 'right') startX = cx - totalWidth;
+
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'left';
+  let cursor = startX;
+  for (let i = 0; i < chars.length; i += 1) {
+    ctx.fillText(chars[i], cursor, cy);
+    cursor += widths[i] + letterSpacing;
+  }
+  ctx.textAlign = prevAlign;
+}
+
+/**
+ * Renders the full-resolution minimalist match graphic onto 1080×1920 (9:16) or 1080×1440 (3:4).
  */
 export async function renderGraphicsStudioCanvas(
   canvas: HTMLCanvasElement,
@@ -508,13 +1089,16 @@ export async function renderGraphicsStudioCanvas(
 ): Promise<void> {
   const format = GRAPHICS_FORMATS[state.format];
   const tpl = GRAPHICS_TEMPLATES[state.template];
+  const fontMeta = GRAPHICS_FONTS[state.fontId] ?? GRAPHICS_FONTS.anton;
   const W = format.width;
   const H = format.height;
 
-  const [bgImg, homeImg, awayImg] = await Promise.all([
+  const [bgImg, homeImg, awayImg, brandImg] = await Promise.all([
     loadImageForCanvas(state.backgroundPhotoUrl),
     loadImageForCanvas(state.homeLogoUrl),
     loadImageForCanvas(state.awayLogoUrl),
+    loadImageForCanvas(state.brandLogoUrl),
+    ensureStudioFontLoaded(state.fontId, state.scoreItalic),
   ]);
 
   if (options?.shouldAbort?.()) return;
@@ -526,69 +1110,130 @@ export async function renderGraphicsStudioCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // 1. Base gradient backdrop
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, tpl.bgStartHex);
-  bgGrad.addColorStop(1, tpl.bgEndHex);
-  ctx.fillStyle = bgGrad;
+  const scoreColor = state.scoreColorHex || '#ffffff';
+  const accentColor = state.accentColorHex || tpl.defaultAccentColorHex;
+  const bandTopY = Math.round(H * 0.66);
+
+  // 1. Minimalist dark studio backdrop when no photo is uploaded
+  const baseGrad = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  baseGrad.addColorStop(0, tpl.bgStartHex);
+  baseGrad.addColorStop(1, tpl.bgEndHex);
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle decorative glow when no background photo or behind transparent areas
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.36, 40, W * 0.5, H * 0.36, W * 0.72);
-  glow.addColorStop(0, `${tpl.accentHex}38`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (!bgImg) {
+    // Subtle studio lighting vignette so template looks refined even before photo upload
+    const studioSpot = ctx.createRadialGradient(
+      W * 0.5,
+      H * 0.36,
+      40,
+      W * 0.5,
+      H * 0.42,
+      W * 0.85
+    );
+    studioSpot.addColorStop(0, hexToRgba(accentColor, 0.16));
+    studioSpot.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = studioSpot;
+    ctx.fillRect(0, 0, W, H);
+  }
 
-  // 2. Background photograph with cover-fit, zoom, pan & optional blur
+  // 2. Full-bleed background photograph with cover-fit, zoom, pan & optional blur
   if (bgImg && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
     ctx.save();
+    if (tpl.backdropStyle === 'solid_band') {
+      ctx.beginPath();
+      ctx.rect(0, 0, W, bandTopY + 4);
+      ctx.clip();
+    }
     if (state.bgBlur > 0) {
       ctx.filter = `blur(${Math.round(state.bgBlur * 2)}px)`;
     }
-    const baseScale = Math.max(W / bgImg.naturalWidth, H / bgImg.naturalHeight);
+    const targetH = tpl.backdropStyle === 'solid_band' ? bandTopY + 12 : H;
+    const baseScale = Math.max(W / bgImg.naturalWidth, targetH / bgImg.naturalHeight);
     const finalScale = baseScale * Math.max(1, Math.min(2.4, state.bgZoom));
     const dw = bgImg.naturalWidth * finalScale;
     const dh = bgImg.naturalHeight * finalScale;
     const dx = (W - dw) / 2 + (state.bgOffsetX / 100) * W * 0.45;
-    const dy = (H - dh) / 2 + (state.bgOffsetY / 100) * H * 0.45;
+    const dy = (targetH - dh) / 2 + (state.bgOffsetY / 100) * targetH * 0.45;
     ctx.drawImage(bgImg, dx, dy, dw, dh);
     ctx.restore();
   }
 
-  // 3. Readability gradient scrim + subtle template geometry
-  const scrimAlpha = Math.max(0, Math.min(0.92, state.scrimOpacity));
-  const scrim = ctx.createLinearGradient(0, 0, 0, H);
-  scrim.addColorStop(0, `rgba(5, 6, 12, ${Math.min(0.92, scrimAlpha * 1.05)})`);
-  scrim.addColorStop(0.42, `rgba(5, 6, 12, ${scrimAlpha * 0.65})`);
-  scrim.addColorStop(0.76, `rgba(5, 6, 12, ${Math.min(0.94, scrimAlpha * 1.1)})`);
-  scrim.addColorStop(1, `rgba(5, 6, 12, ${Math.min(0.96, scrimAlpha * 1.25)})`);
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, 0, W, H);
-
-  // Template frame accents
-  ctx.save();
-  if (state.template === 'matchday_poster') {
-    ctx.strokeStyle = `${tpl.accentHex}55`;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(36, 36, W - 72, H - 72);
-    ctx.fillStyle = tpl.accentHex;
-    ctx.fillRect(36, 36, 160, 10);
-    ctx.fillRect(W - 196, H - 46, 160, 10);
-  } else if (state.template === 'campeon_dorado') {
-    ctx.strokeStyle = `${tpl.accentHex}75`;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(42, 42, W - 84, H - 84);
-    ctx.strokeStyle = `${tpl.accentHex}28`;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(56, 56, W - 112, H - 112);
-  } else if (state.template === 'editorial_ufro') {
-    ctx.fillStyle = tpl.accentHex;
-    ctx.fillRect(0, 0, W, 12);
+  // 3. Global subtle contrast veil (controlled by user slider, kept light by default)
+  const scrimAlpha = Math.max(0, Math.min(0.85, state.scrimOpacity));
+  if (scrimAlpha > 0.01) {
+    ctx.fillStyle = `rgba(5, 6, 10, ${scrimAlpha})`;
+    ctx.fillRect(0, 0, W, tpl.backdropStyle === 'solid_band' ? bandTopY : H);
   }
-  ctx.restore();
 
-  // 4. Layer: HEADER
+  // 4. Template-specific minimalist atmosphere (NO heavy boxes!)
+  const fadeStrength = Math.max(0, Math.min(1, state.bottomFadeStrength));
+  if (tpl.backdropStyle === 'glow_fade') {
+    // Ref. 1: Smooth rising accent color wash from bottom edge
+    if (fadeStrength > 0.02) {
+      const washGrad = ctx.createLinearGradient(0, H * 0.38, 0, H);
+      washGrad.addColorStop(0, hexToRgba(accentColor, 0));
+      washGrad.addColorStop(0.45, hexToRgba(accentColor, fadeStrength * 0.42));
+      washGrad.addColorStop(0.76, hexToRgba(accentColor, fadeStrength * 0.92));
+      washGrad.addColorStop(1, hexToRgba(accentColor, Math.min(1, fadeStrength * 1.04)));
+      ctx.fillStyle = washGrad;
+      ctx.fillRect(0, H * 0.36, W, H * 0.64);
+    }
+    // Subtle dark top edge for crispness
+    const topVignette = ctx.createLinearGradient(0, 0, 0, H * 0.22);
+    topVignette.addColorStop(0, 'rgba(0,0,0,0.45)');
+    topVignette.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topVignette;
+    ctx.fillRect(0, 0, W, H * 0.22);
+  } else if (tpl.backdropStyle === 'solid_band') {
+    // Ref. 6: Solid matte color block on bottom 34% + subtle top vignette for corner team names
+    const topGrad = ctx.createLinearGradient(0, 0, 0, H * 0.2);
+    topGrad.addColorStop(0, 'rgba(0,0,0,0.58)');
+    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, W, H * 0.2);
+
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, bandTopY, W, H - bandTopY);
+
+    // Subtle matte grain/sheen gradient on color band
+    const bandSheen = ctx.createLinearGradient(0, bandTopY, 0, H);
+    bandSheen.addColorStop(0, 'rgba(255,255,255,0.05)');
+    bandSheen.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = bandSheen;
+    ctx.fillRect(0, bandTopY, W, H - bandTopY);
+
+    // Top-left & top-right team names + top-center UFRO mark (Ref. 6)
+    ctx.save();
+    applyEditorialShadow(ctx, true, false);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 24px ${fontMeta.metaFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(state.homeTeamName.toUpperCase().slice(0, 22), 54, 70);
+    ctx.textAlign = 'right';
+    ctx.fillText(state.awayTeamName.toUpperCase().slice(0, 22), W - 54, 70);
+    if (brandImg) {
+      drawFloatingCrest(ctx, brandImg, 'UFRO', '#ffffff', W / 2, 70, 56, true);
+    }
+    ctx.restore();
+  } else {
+    // Clean photo templates (Ref. 2, 3, 4, 7, 8): gentle top/bottom edge readability only
+    if (fadeStrength > 0.02) {
+      const botGrad = ctx.createLinearGradient(0, H * 0.52, 0, H);
+      botGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      botGrad.addColorStop(1, `rgba(0,0,0,${fadeStrength * 0.85})`);
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(0, H * 0.52, W, H * 0.48);
+    }
+    const topGrad = ctx.createLinearGradient(0, 0, 0, H * 0.18);
+    topGrad.addColorStop(0, 'rgba(0,0,0,0.48)');
+    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, W, H * 0.18);
+  }
+
+  // 5. LAYER: HEADER (Minimalist, adapts cleanly to each reference layout)
   const headerLayer = state.layers.header;
   if (headerLayer.visible) {
     const cx = (headerLayer.x / 100) * W;
@@ -596,154 +1241,426 @@ export async function renderGraphicsStudioCanvas(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(headerLayer.scale, headerLayer.scale);
-    ctx.textAlign = 'center';
+    applyEditorialShadow(ctx, state.textShadow, state.template === 'banda_color');
     ctx.textBaseline = 'middle';
 
-    // Kicker pill-less bar
-    const subText = (state.subheadline || '').trim().toUpperCase();
-    if (subText) {
-      ctx.font = '700 24px Inter, system-ui, sans-serif';
-      ctx.fillStyle = tpl.secondaryHex;
-      ctx.fillText(subText.slice(0, 56), 0, -48);
+    if (state.template === 'banda_color') {
+      // Ref. 6: Giant headline straddling the photo/band seam
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `${fontMeta.headlineWeight} 126px ${fontMeta.headlineFamily}`;
+      ctx.fillText((state.headline || 'FINAL').toUpperCase().slice(0, 18), 0, 0);
+    } else if (state.template === 'diagonal_monaco') {
+      // Ref. 7: Ultra-thin split corner metadata at top-left & top-right
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.font = `500 24px ${fontMeta.metaFamily}`;
+      ctx.textAlign = 'left';
+      ctx.fillText((state.headline || 'RESULTADO FINAL').toUpperCase().slice(0, 26), -W / 2 + 58, 0);
+      ctx.textAlign = 'right';
+      ctx.fillText((state.subheadline || 'INTERCARRERAS UFRO').toUpperCase().slice(0, 28), W / 2 - 58, 0);
+    } else if (state.template === 'espacio_libre') {
+      // Ref. 2: Minimal stacked top-center wordmark
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `800 32px ${fontMeta.metaFamily}`;
+      drawTrackedText(ctx, 'INTERCARRERAS', 0, -10, 4, 'center');
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = `500 18px ${fontMeta.metaFamily}`;
+      drawTrackedText(
+        ctx,
+        (state.subheadline || 'UFRO').toUpperCase().slice(0, 34),
+        0,
+        24,
+        3,
+        'center'
+      );
+    } else {
+      // Ref. 3 & 4: Clean centered top credit with tiny UFRO isotipo
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.textAlign = 'center';
+      ctx.font = `600 22px ${fontMeta.metaFamily}`;
+      drawTrackedText(
+        ctx,
+        (state.subheadline || 'INTERCARRERAS UFRO').toUpperCase().slice(0, 40),
+        0,
+        0,
+        3.5,
+        'center'
+      );
     }
-
-    // Accent bar
-    ctx.fillStyle = tpl.accentHex;
-    ctx.fillRect(-52, -22, 104, 5);
-
-    // Main Headline
-    ctx.font = '900 62px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.textPrimaryHex;
-    ctx.shadowColor = 'rgba(0,0,0,0.45)';
-    ctx.shadowBlur = 18;
-    ctx.fillText((state.headline || 'FINAL DEL PARTIDO').toUpperCase().slice(0, 28), 0, 28);
     ctx.restore();
   }
 
-  // 5. Layer: SCOREBOARD + TEAM LOGOS
-  const scoreLayer = state.layers.scoreboard;
-  if (scoreLayer.visible) {
-    const cx = (scoreLayer.x / 100) * W;
-    const cy = (scoreLayer.y / 100) * H;
-    const cardW = 940;
-    const cardH = state.penaltyNote.trim() ? 356 : 316;
+  // 6. LAYER(S): SCOREBOARD — UNIFIED vs SPLIT INDEPENDENT SCORES
+  if (state.scoreMode === 'unified') {
+    const scoreLayer = state.layers.scoreboard;
+    if (scoreLayer.visible) {
+      const cx = (scoreLayer.x / 100) * W;
+      const cy = (scoreLayer.y / 100) * H;
+      const homeText = (state.homeScore || '0').trim().slice(0, 3);
+      const awayText = (state.awayScore || '0').trim().slice(0, 3);
+      const isMultiDigit = homeText.length > 1 || awayText.length > 1;
 
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(scoreLayer.scale, scoreLayer.scale);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(scoreLayer.scale, scoreLayer.scale);
+      applyEditorialShadow(ctx, state.textShadow, true);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
 
-    // Card background
-    drawRoundedRectPath(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 34);
-    ctx.fillStyle = tpl.cardFillRgba;
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = tpl.cardBorderRgba;
-    ctx.stroke();
+      if (state.template === 'fulltime_glow') {
+        // Ref. 1 & 5: [Crest]  4  [FULL / TIME]  5  [Crest]
+        const numSize = isMultiDigit ? 210 : 285;
+        const digitOffset = isMultiDigit ? 185 : 155;
+        const crestOffset = isMultiDigit ? 395 : 355;
 
-    // Subtle top accent strip inside scoreboard card
-    drawRoundedRectPath(ctx, -110, -cardH / 2, 220, 6, 3);
-    ctx.fillStyle = tpl.accentHex;
-    ctx.fill();
+        ctx.fillStyle = scoreColor;
+        ctx.font = buildScoreFontString(fontMeta, numSize, state.scoreItalic);
+        ctx.fillText(homeText, -digitOffset, 0);
+        ctx.fillText(awayText, digitOffset, 0);
 
-    // Home team logo + name
-    const sideOffset = 310;
-    const logoY = -36;
-    drawTeamEmblem(ctx, homeImg, state.homeTeamName, state.homeColorHex, -sideOffset, logoY, 152);
-    drawTeamEmblem(ctx, awayImg, state.awayTeamName, state.awayColorHex, sideOffset, logoY, 152);
+        // Stacked center status label ("FULL / TIME" or split headline words)
+        const words = (state.headline || 'FINAL')
+          .toUpperCase()
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        ctx.fillStyle = scoreColor;
+        ctx.font = `700 ${words.length >= 2 ? 44 : 38}px "Anton", "Oswald", sans-serif`;
+        if (words.length >= 2) {
+          ctx.fillText(words[0].slice(0, 10), 0, -24);
+          ctx.fillText(words.slice(1).join(' ').slice(0, 10), 0, 26);
+        } else {
+          ctx.fillText(words[0].slice(0, 10), 0, 0);
+        }
 
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = tpl.textPrimaryHex;
-    ctx.font = '800 30px Inter, system-ui, sans-serif';
+        if (state.showCrests) {
+          drawFloatingCrest(
+            ctx,
+            homeImg,
+            state.homeSigla,
+            scoreColor,
+            -crestOffset,
+            -4,
+            132,
+            state.textShadow
+          );
+          drawFloatingCrest(
+            ctx,
+            awayImg,
+            state.awaySigla,
+            scoreColor,
+            crestOffset,
+            -4,
+            132,
+            state.textShadow
+          );
+        }
 
-    const homeLines = wrapTextLines(ctx, state.homeTeamName, 260, 2);
-    homeLines.forEach((line, idx) => {
-      ctx.fillText(line, -sideOffset, 72 + idx * 36);
-    });
-    const awayLines = wrapTextLines(ctx, state.awayTeamName, 260, 2);
-    awayLines.forEach((line, idx) => {
-      ctx.fillText(line, sideOffset, 72 + idx * 36);
-    });
+        if (state.showSiglas || state.showTeamNames) {
+          ctx.font = `700 22px ${fontMeta.metaFamily}`;
+          ctx.fillStyle = hexToRgba(scoreColor, 0.9);
+          const leftLbl = state.showTeamNames
+            ? state.homeTeamName.slice(0, 18)
+            : state.homeSigla;
+          const rightLbl = state.showTeamNames
+            ? state.awayTeamName.slice(0, 18)
+            : state.awaySigla;
+          ctx.fillText(leftLbl.toUpperCase(), -crestOffset, 92);
+          ctx.fillText(rightLbl.toUpperCase(), crestOffset, 92);
+        }
+      } else if (state.template === 'espacio_libre') {
+        // Ref. 2: Floating negative-space score: 1   [emblem / LOC × VIS]   3
+        const numSize = isMultiDigit ? 185 : 240;
+        const digitOffset = isMultiDigit ? 195 : 165;
 
-    // Score digits
-    ctx.font = '900 124px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.textPrimaryHex;
-    ctx.fillText(state.homeScore || '0', -98, -14);
-    ctx.fillText(state.awayScore || '0', 98, -14);
+        ctx.fillStyle = scoreColor;
+        ctx.font = buildScoreFontString(fontMeta, numSize, state.scoreItalic);
+        ctx.fillText(homeText, -digitOffset, 0);
+        ctx.fillText(awayText, digitOffset, 0);
 
-    // Separator dash
-    ctx.fillStyle = tpl.accentHex;
-    ctx.font = '900 72px Inter, system-ui, sans-serif';
-    ctx.fillText('–', 0, -22);
+        if (brandImg) {
+          drawFloatingCrest(ctx, brandImg, '', scoreColor, 0, -34, 42, state.textShadow);
+        }
+        ctx.fillStyle = hexToRgba(scoreColor, 0.92);
+        ctx.font = `700 24px ${fontMeta.metaFamily}`;
+        ctx.fillText(
+          `${state.homeSigla} × ${state.awaySigla}`.toUpperCase(),
+          0,
+          brandImg ? 18 : 0
+        );
 
-    // Optional penalties line
-    if (state.penaltyNote.trim()) {
-      ctx.font = '700 24px Inter, system-ui, sans-serif';
-      ctx.fillStyle = tpl.secondaryHex;
-      ctx.fillText(state.penaltyNote.trim().slice(0, 40), 0, 126);
+        if (state.showCrests) {
+          drawFloatingCrest(
+            ctx,
+            homeImg,
+            state.homeSigla,
+            scoreColor,
+            -digitOffset - 135,
+            0,
+            88,
+            state.textShadow
+          );
+          drawFloatingCrest(
+            ctx,
+            awayImg,
+            state.awaySigla,
+            scoreColor,
+            digitOffset + 135,
+            0,
+            88,
+            state.textShadow
+          );
+        }
+      } else if (state.template === 'banda_color') {
+        // Ref. 6: [Crest]   46  |  37   [Crest]
+        const numSize = isMultiDigit ? 164 : 210;
+        const digitOffset = isMultiDigit ? 132 : 112;
+        const crestOffset = isMultiDigit ? 345 : 310;
+
+        ctx.fillStyle = scoreColor;
+        ctx.font = buildScoreFontString(fontMeta, numSize, state.scoreItalic);
+        ctx.fillText(homeText, -digitOffset, 0);
+        ctx.fillText(awayText, digitOffset, 0);
+
+        // Crisp vertical divider line
+        ctx.strokeStyle = hexToRgba(scoreColor, 0.72);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, -68);
+        ctx.lineTo(0, 68);
+        ctx.stroke();
+
+        if (state.showCrests) {
+          drawFloatingCrest(
+            ctx,
+            homeImg,
+            state.homeSigla,
+            scoreColor,
+            -crestOffset,
+            0,
+            116,
+            false
+          );
+          drawFloatingCrest(
+            ctx,
+            awayImg,
+            state.awaySigla,
+            scoreColor,
+            crestOffset,
+            0,
+            116,
+            false
+          );
+        }
+      } else {
+        // Ref. 3 & 4 (editorial_barca & fallback): [Crest]  0 - 3  [Crest] + FINAL below
+        const numSize = isMultiDigit ? 210 : 300;
+        const digitOffset = isMultiDigit ? 175 : 148;
+        const crestOffset = isMultiDigit ? 388 : 346;
+
+        ctx.fillStyle = scoreColor;
+        ctx.font = buildScoreFontString(fontMeta, numSize, state.scoreItalic);
+        ctx.fillText(homeText, -digitOffset, 0);
+        ctx.fillText(awayText, digitOffset, 0);
+
+        // Refined thin dash separator
+        ctx.font = buildScoreFontString(fontMeta, 110, state.scoreItalic);
+        ctx.fillText('–', 0, -4);
+
+        if (state.showCrests) {
+          drawFloatingCrest(
+            ctx,
+            homeImg,
+            state.homeSigla,
+            scoreColor,
+            -crestOffset,
+            4,
+            118,
+            state.textShadow
+          );
+          drawFloatingCrest(
+            ctx,
+            awayImg,
+            state.awaySigla,
+            scoreColor,
+            crestOffset,
+            4,
+            118,
+            state.textShadow
+          );
+        }
+
+        if (state.showSiglas || state.showTeamNames) {
+          ctx.font = `600 22px ${fontMeta.metaFamily}`;
+          ctx.fillStyle = hexToRgba(scoreColor, 0.9);
+          const leftLbl = state.showTeamNames
+            ? state.homeTeamName.slice(0, 18)
+            : state.homeSigla;
+          const rightLbl = state.showTeamNames
+            ? state.awayTeamName.slice(0, 18)
+            : state.awaySigla;
+          ctx.fillText(leftLbl.toUpperCase(), -crestOffset, 90);
+          ctx.fillText(rightLbl.toUpperCase(), crestOffset, 90);
+        }
+
+        // Crisp "FINAL" serif label directly under the giant digits (Ref. 3 & 4)
+        const statusText = (state.headline || 'FINAL').toUpperCase().slice(0, 20);
+        ctx.fillStyle = scoreColor;
+        ctx.font = `700 66px ${fontMeta.headlineFamily}`;
+        drawTrackedText(ctx, statusText, 0, 186, 4, 'center');
+
+        // Minimalist 3-stripe accent bar under FINAL (inspired by Ref. 4)
+        const barW = 24;
+        const barH = 14;
+        const barY = 236;
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(-barW * 1.6, barY, barW, barH);
+        ctx.fillStyle = scoreColor;
+        ctx.fillRect(-barW * 0.5, barY, barW, barH);
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(barW * 0.6, barY, barW, barH);
+      }
+
+      if (state.penaltyNote.trim()) {
+        ctx.fillStyle = hexToRgba(scoreColor, 0.88);
+        ctx.font = `600 24px ${fontMeta.metaFamily}`;
+        ctx.fillText(state.penaltyNote.trim().slice(0, 36), 0, state.template === 'editorial_barca' ? 280 : 146);
+      }
+
+      ctx.restore();
     }
+  } else {
+    // SPLIT INDEPENDENT MODE (Ref. 7 & 8 — Place Home & Away scores anywhere independently!)
+    const drawSingleSideScore = (
+      layer: GraphicsLayerTransform,
+      scoreText: string,
+      sigla: string,
+      teamName: string,
+      crestImg: HTMLImageElement | null,
+      side: 'home' | 'away'
+    ) => {
+      if (!layer.visible) return;
+      const cx = (layer.x / 100) * W;
+      const cy = (layer.y / 100) * H;
+      const cleanScore = (scoreText || '0').trim().slice(0, 3);
+      const numSize = cleanScore.length > 1 ? 230 : 320;
 
-    ctx.restore();
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(layer.scale, layer.scale);
+      applyEditorialShadow(ctx, state.textShadow, true);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Giant floating numeral
+      ctx.fillStyle = scoreColor;
+      ctx.font = buildScoreFontString(fontMeta, numSize, state.scoreItalic);
+      ctx.fillText(cleanScore, 0, 0);
+
+      // Subtle sigla / team label tucked cleanly beside or below the digit (Ref. 7 & 8)
+      if (state.showSiglas || state.showTeamNames) {
+        const labelText = (state.showTeamNames ? teamName.slice(0, 16) : sigla).toUpperCase();
+        ctx.font = `500 28px ${fontMeta.metaFamily}`;
+        ctx.fillStyle = hexToRgba(scoreColor, 0.94);
+
+        if (state.template === 'diagonal_monaco') {
+          ctx.textAlign = side === 'home' ? 'right' : 'left';
+          ctx.fillText(labelText, side === 'home' ? -98 : 98, 12);
+        } else {
+          // Ref. 8 style: tucked cleanly inside the bottom of the giant digit
+          ctx.textAlign = 'center';
+          ctx.fillText(labelText, side === 'home' ? 22 : 34, 108);
+        }
+      }
+
+      if (state.showCrests) {
+        drawFloatingCrest(
+          ctx,
+          crestImg,
+          sigla,
+          scoreColor,
+          side === 'home' ? -136 : 136,
+          10,
+          76,
+          state.textShadow
+        );
+      }
+
+      ctx.restore();
+    };
+
+    drawSingleSideScore(
+      state.layers.homeScore,
+      state.homeScore,
+      state.homeSigla,
+      state.homeTeamName,
+      homeImg,
+      'home'
+    );
+    drawSingleSideScore(
+      state.layers.awayScore,
+      state.awayScore,
+      state.awaySigla,
+      state.awayTeamName,
+      awayImg,
+      'away'
+    );
   }
 
-  // 6. Layer: SCORERS
+  // 7. LAYER: MINIMALIST BOX-LESS SCORERS (Ref. 3 & 4 — clean floating typography, zero card!)
   const scorersLayer = state.layers.scorers;
   const cleanHomeScorers = state.homeScorers.map((s) => s.trim()).filter(Boolean).slice(0, 6);
   const cleanAwayScorers = state.awayScorers.map((s) => s.trim()).filter(Boolean).slice(0, 6);
-  const maxRows = Math.max(cleanHomeScorers.length, cleanAwayScorers.length);
+  const allScorers = [...cleanHomeScorers, ...cleanAwayScorers].slice(0, 8);
 
-  if (scorersLayer.visible && maxRows > 0) {
+  if (scorersLayer.visible && allScorers.length > 0) {
     const cx = (scorersLayer.x / 100) * W;
     const cy = (scorersLayer.y / 100) * H;
-    const boxW = 900;
-    const rowH = 38;
-    const boxH = 88 + maxRows * rowH;
+    const lineH = 34;
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scorersLayer.scale, scorersLayer.scale);
-
-    drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 26);
-    ctx.fillStyle = tpl.cardFillRgba;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = tpl.cardBorderRgba;
-    ctx.stroke();
-
-    // Section title
-    ctx.textAlign = 'center';
+    applyEditorialShadow(ctx, true, false);
     ctx.textBaseline = 'middle';
-    ctx.font = '800 22px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.accentHex;
-    ctx.fillText('GOLEADORES / ANOTADORES', 0, -boxH / 2 + 34);
+    ctx.font = `600 24px ${fontMeta.metaFamily}`;
+    ctx.fillStyle =
+      state.template === 'editorial_barca' ? scoreColor : hexToRgba(scoreColor, 0.94);
 
-    // Center divider
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, -boxH / 2 + 64);
-    ctx.lineTo(0, boxH / 2 - 22);
-    ctx.stroke();
-
-    ctx.font = '600 25px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.textPrimaryHex;
-
-    for (let i = 0; i < maxRows; i += 1) {
-      const yPos = -boxH / 2 + 80 + i * rowH;
-      if (cleanHomeScorers[i]) {
-        ctx.textAlign = 'right';
-        ctx.fillText(cleanHomeScorers[i].slice(0, 32), -26, yPos);
+    if (state.scorersAlign === 'split') {
+      const maxRows = Math.max(cleanHomeScorers.length, cleanAwayScorers.length);
+      const startY = -((maxRows - 1) * lineH) / 2;
+      for (let i = 0; i < maxRows; i += 1) {
+        const yPos = startY + i * lineH;
+        if (cleanHomeScorers[i]) {
+          ctx.textAlign = 'right';
+          ctx.fillText(cleanHomeScorers[i].slice(0, 30), -36, yPos);
+        }
+        if (cleanAwayScorers[i]) {
+          ctx.textAlign = 'left';
+          ctx.fillText(cleanAwayScorers[i].slice(0, 30), 36, yPos);
+        }
       }
-      if (cleanAwayScorers[i]) {
-        ctx.textAlign = 'left';
-        ctx.fillText(cleanAwayScorers[i].slice(0, 32), 26, yPos);
-      }
+    } else {
+      const lines =
+        state.scorersAlign === 'right'
+          ? cleanAwayScorers.length > 0 && cleanHomeScorers.length === 0
+            ? cleanAwayScorers
+            : allScorers
+          : allScorers;
+      const startY = -((lines.length - 1) * lineH) / 2;
+      ctx.textAlign = state.scorersAlign === 'right' ? 'right' : 'left';
+      const anchorX = state.scorersAlign === 'right' ? 95 : -95;
+      lines.forEach((line, idx) => {
+        ctx.fillText(line.slice(0, 32), anchorX, startY + idx * lineH);
+      });
     }
 
     ctx.restore();
   }
 
-  // 7. Layer: FOOTER
+  // 8. LAYER: MINIMALIST BRAND / FOOTER MARK (Ref. 1, 3, 6, 7)
   const footerLayer = state.layers.footer;
   if (footerLayer.visible) {
     const cx = (footerLayer.x / 100) * W;
@@ -751,25 +1668,27 @@ export async function renderGraphicsStudioCanvas(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(footerLayer.scale, footerLayer.scale);
-
-    const barW = 920;
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-barW / 2, -26);
-    ctx.lineTo(barW / 2, -26);
-    ctx.stroke();
-
+    applyEditorialShadow(ctx, state.textShadow, false);
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 24px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.textMutedHex;
-    ctx.textAlign = 'left';
-    ctx.fillText((state.footerLeft || 'INTERCARRERAS UFRO').slice(0, 48), -barW / 2, 10);
 
-    ctx.font = '800 26px Inter, system-ui, sans-serif';
-    ctx.fillStyle = tpl.accentHex;
-    ctx.textAlign = 'right';
-    ctx.fillText((state.footerRight || '@intercarrerasufro').slice(0, 32), barW / 2, 10);
+    if (brandImg && state.template !== 'diagonal_monaco') {
+      drawFloatingCrest(ctx, brandImg, '', '#ffffff', 0, -18, 56, state.textShadow);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = `600 18px ${fontMeta.metaFamily}`;
+      drawTrackedText(
+        ctx,
+        (state.footerRight || '@intercarrerasufro').toUpperCase().slice(0, 30),
+        0,
+        28,
+        2.5,
+        'center'
+      );
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.font = `italic 600 32px "Playfair Display", Georgia, serif`;
+      ctx.fillText((state.footerRight || 'Intercarreras UFRO').slice(0, 26), 0, 0);
+    }
 
     ctx.restore();
   }

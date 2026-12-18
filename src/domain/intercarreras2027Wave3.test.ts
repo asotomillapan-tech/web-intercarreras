@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  applyScorePositionPreset,
+  applyTemplatePreset,
   buildDefaultLayersForFormat,
   buildGraphicsStateFromMatch,
   clampLayerCoord,
   clampLayerScale,
   extractMatchScorersForGraphic,
+  GRAPHICS_FONTS,
   GRAPHICS_FORMATS,
+  GRAPHICS_TEMPLATES,
 } from './graphicsStudioEngine.ts';
 import { computeHeadToHead } from './headToHeadEngine.ts';
 import { computeTeamRosterReadiness } from './rosterReadinessEngine.ts';
@@ -229,23 +233,28 @@ describe('headToHeadEngine (Streak & Multi-discipline Career Rivalry)', () => {
   });
 });
 
-describe('graphicsStudioEngine (Canva-style 9:16 & 3:4 Editor)', () => {
-  it('defines exact 9:16 and 3:4 HD dimensions and clamps layer transforms', () => {
+describe('graphicsStudioEngine (Minimalist Editorial 9:16 & 3:4 Editor)', () => {
+  it('defines exact 9:16 and 3:4 HD dimensions, 6 minimalist templates, 6 fonts, and split positioning presets', () => {
     assert.equal(GRAPHICS_FORMATS.story_9_16.width, 1080);
     assert.equal(GRAPHICS_FORMATS.story_9_16.height, 1920);
     assert.equal(GRAPHICS_FORMATS.post_3_4.width, 1080);
     assert.equal(GRAPHICS_FORMATS.post_3_4.height, 1440);
+    assert.equal(Object.keys(GRAPHICS_TEMPLATES).length, 6);
+    assert.equal(Object.keys(GRAPHICS_FONTS).length, 6);
     assert.equal(clampLayerCoord(-20), 8);
     assert.equal(clampLayerCoord(150), 92);
     assert.equal(clampLayerScale(0.1), 0.6);
     assert.equal(clampLayerScale(5), 1.5);
-    const layers = buildDefaultLayersForFormat('post_3_4', 'campeon_dorado');
-    assert.equal(layers.scoreboard.visible, true);
+
+    const layers = buildDefaultLayersForFormat('post_3_4', 'esquinas_libres');
+    assert.equal(layers.homeScore.visible, true);
+    assert.equal(layers.awayScore.visible, true);
+    assert.ok(layers.homeScore.x < 35 && layers.awayScore.x > 65);
   });
 
-  it('extracts grouped football scorers with minutes and builds studio state', () => {
-    const home = makeTeam({ id: 'h1', nombre: 'Derecho' });
-    const away = makeTeam({ id: 'a1', nombre: 'Kinesiología' });
+  it('extracts grouped football scorers, builds studio state, and switches templates/presets cleanly', () => {
+    const home = makeTeam({ id: 'h1', nombre: 'Derecho', sigla: 'DER' });
+    const away = makeTeam({ id: 'a1', nombre: 'Kinesiología', sigla: 'KIN' });
     const match = makeMatch({
       id: 'mg1',
       disciplineId: 'f7-h-1',
@@ -301,8 +310,18 @@ describe('graphicsStudioEngine (Canva-style 9:16 & 3:4 Editor)', () => {
     });
     assert.equal(state.homeTeamName, 'Derecho');
     assert.equal(state.awayTeamName, 'Kinesiología');
+    assert.equal(state.homeSigla, 'DER');
+    assert.equal(state.awaySigla, 'KIN');
     assert.equal(state.homeScore, '2');
     assert.equal(state.awayScore, '1');
-    assert.equal(state.headline, 'FINAL DEL PARTIDO');
+    assert.equal(state.headline, 'FINAL');
+
+    const diagonal = applyTemplatePreset(state, 'diagonal_monaco');
+    assert.equal(diagonal.scoreMode, 'split');
+    assert.equal(diagonal.fontId, 'cormorant');
+
+    const corners = applyScorePositionPreset(state, 'corners');
+    assert.equal(corners.scoreMode, 'split');
+    assert.ok(corners.layers.homeScore.y < 30 && corners.layers.awayScore.y > 65);
   });
 });
