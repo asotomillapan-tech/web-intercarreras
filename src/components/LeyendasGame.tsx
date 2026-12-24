@@ -132,6 +132,10 @@ import { LeyendasTotyAwardCard } from './leyendas/LeyendasTotyAwardCard';
 import { LeyendasTotyLineupModal } from './leyendas/LeyendasTotyLineupModal';
 import { LeyendasTryoutsScreen } from './leyendas/LeyendasTryoutsScreen';
 import { LeyendasWeeklyRankingSection } from './leyendas/LeyendasWeeklyRankingSection';
+import {
+  buildPreviousWeeklyPodiums,
+  LEYENDAS_INDEX_MAX_REF,
+} from '../domain/weeklyRanking';
 
 const LOCAL_HOF_KEY = 'ufro_leyendas_hof_v1';
 
@@ -295,6 +299,7 @@ export function LeyendasGame({
   const autoPublishAttemptedKeyRef = useRef<string | null>(null);
   const dailyRngRef = useRef<(() => number) | null>(null);
   const [rankingTab, setRankingTab] = useState<LeyendasRankingCategory>('general');
+  const [rankingScope, setRankingScope] = useState<'week' | 'all'>('week');
   const [inspectedEntry, setInspectedEntry] = useState<LeyendasLeaderboardEntry | null>(null);
   const [localHof, setLocalHof] = useState<LocalHofEntry[]>(() => loadLocalHof());
   const [weekInfo, setWeekInfo] = useState(() => getChileWeekInfo(new Date()));
@@ -396,8 +401,30 @@ export function LeyendasGame({
   }, [sportPositions, pos]);
 
   const weeklyRanking = useMemo(
-    () => buildWeeklyLeaderboardViews(state.leyendasLeaderboard, weekInfo.weekKey, rankingTab),
-    [state.leyendasLeaderboard, weekInfo.weekKey, rankingTab]
+    () =>
+      buildWeeklyLeaderboardViews(
+        state.leyendasLeaderboard,
+        weekInfo.weekKey,
+        rankingTab,
+        rankingScope
+      ),
+    [state.leyendasLeaderboard, weekInfo.weekKey, rankingTab, rankingScope]
+  );
+
+  const { podiums: previousPodiums, championUids: weeklyChampionUids } = useMemo(
+    () =>
+      buildPreviousWeeklyPodiums(
+        state.leyendasLeaderboard,
+        weekInfo.weekKey,
+        (entry) => ({
+          name: entry.playerName,
+          clubName: entry.finalTeam,
+          subtitle: `${entry.career} · ${SPORT_CONFIG[entry.sportKey]?.shortName ?? entry.sportKey}`,
+        }),
+        LEYENDAS_INDEX_MAX_REF,
+        4
+      ),
+    [state.leyendasLeaderboard, weekInfo.weekKey]
   );
 
   // Auto-save finished career to local Hall of Fame (and Daily Blitz board if applicable) once
@@ -3099,8 +3126,15 @@ export function LeyendasGame({
         {/* ==================== TOP GLOBAL SEMANAL ==================== */}
         <LeyendasWeeklyRankingSection
           weekLabel={weekInfo.label}
+          dateRangeLabel={weekInfo.dateRangeLabel}
+          countdownLabel={formatWeeklyCountdown(weekInfo.msRemaining)}
+          rankingScope={rankingScope}
+          onChangeScope={setRankingScope}
           rankingTab={rankingTab}
           weeklyRanking={weeklyRanking}
+          previousPodiums={previousPodiums}
+          weeklyChampionUids={weeklyChampionUids}
+          allEntriesForPodium={state.leyendasLeaderboard}
           inspectedEntry={inspectedEntry}
           onSelectTab={setRankingTab}
           onInspectEntry={setInspectedEntry}

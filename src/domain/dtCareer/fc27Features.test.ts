@@ -20,6 +20,7 @@ import {
   generateKeyMomentsForMatch,
   getPlayerScoutDisplay,
   getSharpnessOvrDelta,
+  migrateLoadedCareerState,
   promoteYouthProspect,
   resolveKeyMomentChoice,
   startScoutAssignment,
@@ -224,9 +225,43 @@ describe('NOT F.C · Calendario Académico UFRO y Mejoras EA FC 27', () => {
     assert.equal(typeof res.accepted, 'boolean');
     assert.ok(res.approvalChancePct >= 8 && res.approvalChancePct <= 96);
 
-    const moments = generateKeyMomentsForMatch('Club A', 'Club B', 'm-test-1');
+    const moments = generateKeyMomentsForMatch('Club A', 'Club B', 'm-test-1', {
+      starName: 'Martina Palma',
+      starRoleLabel: 'EXT++',
+      duoLabel: 'Martina–Fabiana',
+      sharpnessAvg: 80,
+      roleBonus: 0.05,
+    });
     assert.equal(moments.length, 4);
-    const out = resolveKeyMomentChoice(moments[0], moments[0].options[0], 72, 68, 'seed-1');
+    const out = resolveKeyMomentChoice(moments[0], moments[0].options[0], 72, 68, 'seed-1', {
+      starName: 'Martina Palma',
+      roleBonus: 0.05,
+    });
     assert.equal(typeof out.narration, 'string');
+  });
+
+  it('migra partidas antiguas corrigiendo rol de arquero (POR) y ajustando fechas de fin de semana', () => {
+    const base = buildTestCareer();
+    const brokenKeeper = {
+      ...base.players[0],
+      position: 'POR',
+      assignedRole: 'HOLDING_MID' as const,
+      sharpness: undefined,
+    };
+    const legacyState = {
+      ...base,
+      currentDateISO: '2027-03-14', // Domingo
+      players: [brokenKeeper, ...base.players.slice(1)],
+      matches: base.matches.map((m, idx) =>
+        idx === 0 ? { ...m, played: false, dateISO: '2027-03-14' } : m
+      ),
+    };
+
+    const migrated = migrateLoadedCareerState(legacyState, snapToUfroMatchday);
+    assert.notEqual(migrated.players[0].assignedRole, 'HOLDING_MID');
+    assert.equal(typeof migrated.players[0].sharpness, 'number');
+    assert.equal(isWeekdayISO(migrated.currentDateISO), true);
+    assert.equal(isWeekdayISO(migrated.matches[0].dateISO), true);
+    assert.equal(isUfroRecessDate(migrated.matches[0].dateISO), false);
   });
 });

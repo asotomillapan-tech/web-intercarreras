@@ -2,9 +2,13 @@ import { useMemo, useState } from 'react';
 import { FastForward, Play, Trophy, X } from 'lucide-react';
 import type { DtCareerState, DtMatch } from '../../../domain/dtCareer/types';
 import {
+  computeRoleAffinity,
+  FC_IQ_ROLE_MAP,
   generateKeyMomentsForMatch,
   resolveKeyMomentChoice,
+  type KeyMomentContext,
 } from '../../../domain/dtCareer/fc27Features';
+import { computeLineupChemistry } from '../../../domain/dtCareer/careerExtras';
 import { quickSimMatch, type LiveMatchSimState } from '../../../domain/dtCareer/matchSimEngine';
 import { DT_DISCIPLINE_GROUP_MAP } from '../../../domain/dtCareer/types';
 
@@ -27,9 +31,59 @@ export function DtFc27KeyMomentsModal({
   const userClub = isUserHome ? homeClub : awayClub;
   const oppClub = isUserHome ? awayClub : homeClub;
 
+  const keyMomentCtx = useMemo<KeyMomentContext>(() => {
+    const starterSet = new Set(userClub.tactics.starterIds);
+    const starters = state.players.filter((p) => starterSet.has(p.id));
+    const pool = starters.length > 0 ? starters : state.players.filter((p) => p.teamId === userClub.id).slice(0, 7);
+    const isKeeper = (pos: string) => {
+      const k = pos.trim().toLowerCase();
+      return k.startsWith('arq') || k.startsWith('por') || k === 'po' || k === 'gk';
+    };
+    const keeper = pool.find((p) => isKeeper(p.position));
+    const fieldPlayers = pool.filter((p) => !isKeeper(p.position));
+    const rankedAttackers = [...fieldPlayers].sort((a, b) => {
+      const aRole = computeRoleAffinity(a);
+      const bRole = computeRoleAffinity(b);
+      const aBonus = aRole.affinity === '++' ? 4 : aRole.affinity === '+' ? 2 : 0;
+      const bBonus = bRole.affinity === '++' ? 4 : bRole.affinity === '+' ? 2 : 0;
+      return b.ovr + bBonus - (a.ovr + aBonus);
+    });
+    const star = rankedAttackers[0];
+    const partner = rankedAttackers[1];
+    const starAffinity = star ? computeRoleAffinity(star) : null;
+    const starRoleLabel =
+      star?.assignedRole && FC_IQ_ROLE_MAP[star.assignedRole]
+        ? `${FC_IQ_ROLE_MAP[star.assignedRole].shortLabel}${starAffinity?.affinity === '++' ? '++' : starAffinity?.affinity === '+' ? '+' : ''}`
+        : undefined;
+    const chem = computeLineupChemistry(userClub, pool);
+    const duoLabel =
+      star && partner && chem.score >= 65
+        ? `${star.name.split(' ')[0]}–${partner.name.split(' ')[0]}`
+        : undefined;
+    const sharpnessAvg =
+      pool.length > 0
+        ? Math.round(pool.reduce((acc, p) => acc + (p.sharpness ?? 65), 0) / pool.length)
+        : 65;
+    const avgRoleOvrDelta =
+      pool.length > 0
+        ? pool.reduce((acc, p) => acc + computeRoleAffinity(p).ovrDelta, 0) / pool.length
+        : 0;
+    const sharpBonus = (sharpnessAvg - 65) / 650;
+    const roleBonus = Math.max(-0.08, Math.min(0.08, avgRoleOvrDelta * 0.025 + sharpBonus));
+
+    return {
+      starName: star?.name,
+      starRoleLabel,
+      duoLabel,
+      keeperName: keeper?.name,
+      sharpnessAvg,
+      roleBonus,
+    };
+  }, [state.players, userClub]);
+
   const moments = useMemo(
-    () => generateKeyMomentsForMatch(userClub.nombre, oppClub.nombre, match.id),
-    [userClub.nombre, oppClub.nombre, match.id]
+    () => generateKeyMomentsForMatch(userClub.nombre, oppClub.nombre, match.id, keyMomentCtx),
+    [userClub.nombre, oppClub.nombre, match.id, keyMomentCtx]
   );
 
   const [stepIdx, setStepIdx] = useState(0);
@@ -115,7 +169,8 @@ export function DtFc27KeyMomentsModal({
       option,
       userClub.strengthOvr,
       oppClub.strengthOvr,
-      `${match.id}-${state.currentDateISO}`
+      `${match.id}-${state.currentDateISO}`,
+      keyMomentCtx
     );
     const nextUG = userGoals + outcome.userGoalsDelta;
     const nextOG = oppGoals + outcome.oppGoalsDelta;

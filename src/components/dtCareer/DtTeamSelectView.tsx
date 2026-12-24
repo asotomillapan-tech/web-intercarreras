@@ -312,7 +312,7 @@ export function DtTeamSelectView({
 
       {/* Main Content */}
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-6">
-        {/* Starting Scenario Selector (EA FC Career Scenarios) */}
+        {/* Starting Scenario Selector */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {DT_SCENARIOS.map((sc) => {
             const active = scenarioId === sc.id;

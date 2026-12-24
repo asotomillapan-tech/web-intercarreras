@@ -19,6 +19,12 @@ import {
   getDivisionLabel,
   reconcileClubLineup,
 } from './clubValuation';
+import {
+  buildDtCareerSummaryText,
+  buildDtScoreBreakdown,
+  getChileWeekInfo,
+} from '../weeklyRanking';
+import type { DtCareerLeaderboardRecord } from '../../services/repositories/votingRepository';
 
 export function buildSigningOfferLetter(
   managerName: string,
@@ -1990,23 +1996,146 @@ export function calculateCareerLeaderboardScore(state: DtCareerState): number {
     0
   );
 
-  return Math.round(
-    m.titles.length * 450 +
-      m.totalWins * 32 +
-      m.totalDraws * 10 +
-      m.reputation * 12 +
-      winRate * 5 +
-      m.seasonsCompleted * 120 +
-      Math.round((club?.boardSatisfaction ?? 60) * 2) +
-      awardsBonus
-  );
+  return buildDtScoreBreakdown({
+    titlesCount: m.titles.length,
+    wins: m.totalWins,
+    draws: m.totalDraws,
+    losses: m.totalLosses,
+    winRate,
+    reputation: m.reputation,
+    seasonsCompleted: m.seasonsCompleted,
+    boardSatisfaction: club?.boardSatisfaction ?? 60,
+    awardsBonusPoints: awardsBonus,
+  }).score;
 }
 
 export function getIsoWeekKey(date: Date = new Date()): string {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  const dayNum = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  return getChileWeekInfo(date).weekKey;
+}
+
+export function buildDtLeaderboardRecord(
+  state: DtCareerState,
+  uid: string,
+  now: Date = new Date()
+): DtCareerLeaderboardRecord {
+  const m = state.manager;
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const totalMatches = m.totalWins + m.totalDraws + m.totalLosses;
+  const winRate = totalMatches > 0 ? Math.round((m.totalWins / totalMatches) * 100) : 0;
+  const seasonsCompleted = Math.max(1, m.seasonsCompleted);
+
+  const awardsWon: Array<{ seasonYear: number; label: string; recipient: string }> = [];
+  let awardsBonusPoints = 0;
+  for (const a of state.awardsHistory ?? []) {
+    awardsBonusPoints += a.userAwardBonusPoints || 0;
+    if (a.mvp?.isUserClub) {
+      awardsWon.push({ seasonYear: a.seasonYear, label: 'MVP de la Temporada', recipient: a.mvp.playerName });
+    }
+    if (a.topScorer?.isUserClub) {
+      awardsWon.push({ seasonYear: a.seasonYear, label: 'Goleador/a', recipient: a.topScorer.playerName });
+    }
+    if (a.bestDefender?.isUserClub) {
+      awardsWon.push({ seasonYear: a.seasonYear, label: 'Mejor Defensa', recipient: a.bestDefender.playerName });
+    }
+    if (a.bestYoungster?.isUserClub) {
+      awardsWon.push({ seasonYear: a.seasonYear, label: 'Mejor Joven', recipient: a.bestYoungster.playerName });
+    }
+    if (a.bestManagerName && a.bestManagerName.toLowerCase() === m.name.toLowerCase()) {
+      awardsWon.push({ seasonYear: a.seasonYear, label: 'Mejor DT del Año', recipient: m.name });
+    }
+    const userToty = (a.toty ?? []).filter((t) => t.isUserClub);
+    if (userToty.length > 0) {
+      awardsWon.push({
+        seasonYear: a.seasonYear,
+        label: `${userToty.length} en el XI Ideal TOTY`,
+        recipient: userToty.map((t) => t.playerName).join(', ').slice(0, 80),
+      });
+    }
+  }
+
+  const indexResult = buildDtScoreBreakdown({
+    titlesCount: m.titles.length,
+    wins: m.totalWins,
+    draws: m.totalDraws,
+    losses: m.totalLosses,
+    winRate,
+    reputation: m.reputation,
+    seasonsCompleted: m.seasonsCompleted,
+    boardSatisfaction: userClub?.boardSatisfaction ?? 60,
+    awardsBonusPoints,
+    awardsCount: awardsWon.length,
+  });
+
+  const goalsFor = (state.seasonHistory ?? []).reduce((sum, s) => sum + (s.goalsFor || 0), 0);
+  const goalsAgainst = (state.seasonHistory ?? []).reduce((sum, s) => sum + (s.goalsAgainst || 0), 0);
+  const week = getChileWeekInfo(now);
+
+  const summaryText = buildDtCareerSummaryText({
+    managerName: m.name,
+    clubName: userClub?.nombre ?? 'Club UFRO',
+    disciplineLabel: meta.label,
+    seasonsCompleted,
+    titlesCount: m.titles.length,
+    wins: m.totalWins,
+    draws: m.totalDraws,
+    losses: m.totalLosses,
+    winRate,
+    reputation: m.reputation,
+    clubsCount: m.clubsManaged.length,
+  });
+
+  return {
+    id: state.id,
+    uid,
+    managerName: m.name.slice(0, 60),
+    gender: m.gender.slice(0, 24),
+    career: m.career.slice(0, 90),
+    disciplineKey: state.disciplineGroup,
+    disciplineLabel: meta.label,
+    clubName: (userClub?.nombre ?? 'Club UFRO').slice(0, 80),
+    clubSigla: (userClub?.sigla ?? 'UFRO').slice(0, 8),
+    clubEscudo: userClub?.escudo ?? '',
+    seasonsCompleted,
+    titlesCount: m.titles.length,
+    wins: m.totalWins,
+    draws: m.totalDraws,
+    losses: m.totalLosses,
+    winRate,
+    reputation: m.reputation,
+    score: indexResult.score,
+    careerIndex: indexResult.careerIndex,
+    indexTier: indexResult.indexTier,
+    scoreBreakdown: indexResult.breakdown,
+    summaryText: summaryText.slice(0, 420),
+    boardSatisfaction: userClub?.boardSatisfaction ?? 60,
+    awardsBonusPoints,
+    awardsCount: awardsWon.length,
+    titles: m.titles.slice(0, 40).map((t) => ({
+      id: t.id.slice(0, 60),
+      name: t.title.slice(0, 100),
+      year: t.seasonYear,
+      clubName: t.clubName.slice(0, 80),
+    })),
+    clubsManaged: m.clubsManaged.slice(0, 15).map((c) => c.slice(0, 80)),
+    awardsWon: awardsWon.slice(0, 24),
+    goalsFor,
+    goalsAgainst,
+    scenarioId: state.scenarioId,
+    seasonHistory: (state.seasonHistory ?? []).slice(-12).map((s) => ({
+      seasonYear: s.seasonYear,
+      clubName: s.clubName.slice(0, 80),
+      clubSigla: s.clubSigla.slice(0, 8),
+      divisionLevel: s.divisionLevel,
+      leaguePosition: s.leaguePosition,
+      wins: s.wins,
+      draws: s.draws,
+      losses: s.losses,
+      titlesWon: (s.titlesWon ?? []).slice(0, 5).map((t) => t.slice(0, 80)),
+      promoted: Boolean(s.promoted),
+      relegated: Boolean(s.relegated),
+    })),
+    weekKey: week.weekKey,
+    createdAt: now.toISOString(),
+  };
 }

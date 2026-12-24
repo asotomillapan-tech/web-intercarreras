@@ -262,11 +262,45 @@ export async function importAdminTotyBallotsToTurso(payload: {
   };
 }
 
+export interface WeeklyLeaderboardResponse<T> {
+  entries: T[];
+  weekKey?: string;
+  weekLabel?: string;
+  dateRangeLabel?: string;
+  resetsAtISO?: string;
+  msRemaining?: number;
+  previousPodiums?: Array<{
+    weekKey: string;
+    label: string;
+    entries: Array<{
+      rank: 1 | 2 | 3;
+      id: string;
+      uid: string;
+      name: string;
+      clubName: string;
+      subtitle: string;
+      score: number;
+      careerIndex: number;
+      indexTier: 'Leyenda UFRO' | 'Élite' | 'Referente' | 'Consolidado' | 'Promesa';
+      titlesCount: number;
+      weekKey: string;
+    }>;
+  }>;
+  weeklyChampionUids?: string[];
+}
+
 export async function fetchWeeklyLeyendasBounded(
-  maxDocs: number = 50
+  maxDocs: number = 50,
+  options?: { weekKey?: string; scope?: 'week' | 'all' }
 ): Promise<LeyendasLeaderboardEntry[]> {
-  const res = await tursoRequest<{ entries: LeyendasLeaderboardEntry[] }>(
-    `/leyendas?limit=${maxDocs}`
+  const qs = new URLSearchParams({ limit: String(maxDocs) });
+  if (options?.scope === 'all') {
+    qs.set('scope', 'all');
+  } else if (options?.weekKey) {
+    qs.set('weekKey', options.weekKey);
+  }
+  const res = await tursoRequest<WeeklyLeaderboardResponse<LeyendasLeaderboardEntry>>(
+    `/leyendas?${qs.toString()}`
   );
   return res.entries ?? [];
 }
@@ -302,17 +336,79 @@ export interface DtCareerLeaderboardRecord {
   score: number;
   weekKey: string;
   createdAt: string;
+  careerIndex?: number;
+  indexTier?: 'Leyenda UFRO' | 'Élite' | 'Referente' | 'Consolidado' | 'Promesa';
+  scoreBreakdown?: Array<{
+    key: string;
+    label: string;
+    valueLabel: string;
+    points: number;
+    weightPct: number;
+    category: 'titles' | 'performance' | 'awards' | 'progression' | 'milestones';
+  }>;
+  summaryText?: string;
+  boardSatisfaction?: number;
+  awardsBonusPoints?: number;
+  awardsCount?: number;
+  titles?: Array<{
+    id: string;
+    name: string;
+    year: number;
+    clubName: string;
+    divisionLevel?: number;
+  }>;
+  clubsManaged?: string[];
+  awardsWon?: Array<{
+    seasonYear: number;
+    label: string;
+    recipient: string;
+  }>;
+  goalsFor?: number;
+  goalsAgainst?: number;
+  scenarioId?: string;
+  seasonHistory?: Array<{
+    seasonYear: number;
+    clubName: string;
+    clubSigla: string;
+    divisionLevel: number;
+    leaguePosition: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    titlesWon: string[];
+    promoted?: boolean;
+    relegated?: boolean;
+  }>;
+}
+
+export async function fetchWeeklyDtCareerLeaderboardBundle(
+  weekKey?: string,
+  maxDocs: number = 50,
+  scope?: 'week' | 'all'
+): Promise<WeeklyLeaderboardResponse<DtCareerLeaderboardRecord>> {
+  const qs = new URLSearchParams({ limit: String(maxDocs) });
+  if (scope === 'all') {
+    qs.set('scope', 'all');
+  } else if (weekKey) {
+    qs.set('weekKey', weekKey);
+  }
+  const res = await tursoRequest<WeeklyLeaderboardResponse<DtCareerLeaderboardRecord>>(
+    `/dt-career/leaderboard?${qs.toString()}`
+  );
+  return {
+    ...res,
+    entries: res.entries ?? [],
+    previousPodiums: res.previousPodiums ?? [],
+    weeklyChampionUids: res.weeklyChampionUids ?? [],
+  };
 }
 
 export async function fetchWeeklyDtCareerLeaderboard(
   weekKey?: string,
-  maxDocs: number = 50
+  maxDocs: number = 50,
+  scope?: 'week' | 'all'
 ): Promise<DtCareerLeaderboardRecord[]> {
-  const qs = new URLSearchParams({ limit: String(maxDocs) });
-  if (weekKey) qs.set('weekKey', weekKey);
-  const res = await tursoRequest<{ entries: DtCareerLeaderboardRecord[] }>(
-    `/dt-career/leaderboard?${qs.toString()}`
-  );
+  const res = await fetchWeeklyDtCareerLeaderboardBundle(weekKey, maxDocs, scope);
   return res.entries ?? [];
 }
 

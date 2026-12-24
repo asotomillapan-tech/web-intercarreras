@@ -59,7 +59,7 @@ export function DtFc27CentralWidgets({
         <div className="rounded-2xl bg-[#707ef9]/12 border border-[#707ef9]/35 p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] uppercase tracking-[0.08em] text-[#c8ceff] font-medium">
-              Simulación rápida FC 27
+              Simulación rápida
             </span>
             <Play className="w-4 h-4 text-[#c8ceff]" />
           </div>

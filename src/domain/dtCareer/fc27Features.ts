@@ -23,7 +23,7 @@ import type {
 import { addCalendarDaysUTC, snapToUfroMatchday } from './ufroCalendar';
 
 // ──────────────────────────────────────────────────────────────────────────
-// 1. Escenarios de inicio (EA FC Career Scenarios)
+// 1. Escenarios de inicio de carrera
 // ──────────────────────────────────────────────────────────────────────────
 
 export interface DtScenarioMeta {
@@ -186,7 +186,7 @@ export function upgradeStaffMember(
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// 3. FC IQ Roles, Afinidad y Familiaridad Táctica
+// 3. Roles Tácticos, Afinidad y Familiaridad
 // ──────────────────────────────────────────────────────────────────────────
 
 export interface DtRoleMeta {
@@ -221,8 +221,8 @@ export const FC_IQ_ROLE_MAP: Record<DtFcIqRole, DtRoleMeta> = FC_IQ_ROLES.reduce
 );
 
 export function positionToGroup(position: string): 'ARQ' | 'DEF' | 'MED' | 'DEL' {
-  const p = position.toLowerCase();
-  if (p.includes('arq') || p.includes('port') || p === 'gk') return 'ARQ';
+  const p = position.trim().toLowerCase();
+  if (p === 'por' || p === 'po' || p.includes('arq') || p.includes('port') || p === 'gk') return 'ARQ';
   if (p.includes('def') || p.includes('cier') || p.includes('lat') || p === 'df' || p === 'cb') return 'DEF';
   if (p.includes('del') || p.includes('piv') || p.includes('ata') || p.includes('ext') || p === 'fw' || p === 'st') return 'DEL';
   return 'MED';
@@ -1107,19 +1107,34 @@ export function maybeGenerateMidSeasonJobOffer(
 // 9. Momentos Clave interactivos ("Play the Moments")
 // ──────────────────────────────────────────────────────────────────────────
 
+export interface KeyMomentContext {
+  starName?: string;
+  starRoleLabel?: string;
+  duoLabel?: string;
+  keeperName?: string;
+  sharpnessAvg?: number;
+  roleBonus?: number; // -0.08..+0.08 probability bonus
+}
+
 export function generateKeyMomentsForMatch(
   userClubName: string,
   oppClubName: string,
-  seedKey: string
+  seedKey: string,
+  ctx?: KeyMomentContext
 ): DtKeyMoment[] {
   const s = hashSeed(seedKey);
+  const star = ctx?.starName ? ctx.starName.split(' ')[0] : 'Tu delantero';
+  const roleTag = ctx?.starRoleLabel ? ` (${ctx.starRoleLabel})` : '';
+  const duoText = ctx?.duoLabel ? ` Gran conexión ${ctx.duoLabel}` : '';
+  const keeper = ctx?.keeperName ? ctx.keeperName.split(' ')[0] : 'tu arquero';
+
   const templates: Array<Omit<DtKeyMoment, 'id' | 'minute' | 'period'>> = [
     {
       kind: 'CHANCE_FOR',
-      title: 'Contragolpe 3 contra 2',
-      description: `${userClubName} recupera en mitad de cancha con ${oppClubName} mal parado.`,
+      title: ctx?.duoLabel ? `Contra letal: ${ctx.duoLabel}` : 'Contragolpe 3 contra 2',
+      description: `${userClubName} recupera con ${oppClubName} mal parado.${duoText} ${star}${roleTag} pica al espacio.`,
       options: [
-        { id: 'through-ball', label: 'Pase filtrado al espacio', description: 'Busca el mano a mano rápido.', riskLabel: 'Equilibrado', style: 'ATTACK' },
+        { id: 'through-ball', label: `Pase filtrado para ${star}`, description: 'Busca el mano a mano rápido.', riskLabel: 'Equilibrado', style: 'ATTACK' },
         { id: 'shot-outside', label: 'Remate colocado de afuera', description: 'Sorprende al arquero adelantado.', riskLabel: 'Audaz', style: 'SET_PIECE' },
         { id: 'recycle', label: 'Pausa y apertura lateral', description: 'Asegura posesión y superioridad.', riskLabel: 'Seguro', style: 'CONTROL' },
       ],
@@ -1127,19 +1142,19 @@ export function generateKeyMomentsForMatch(
     {
       kind: 'COUNTER_AGAINST',
       title: 'Rival se lanza en transición',
-      description: `${oppClubName} rompe líneas por banda y amenaza el segundo palo.`,
+      description: `${oppClubName} rompe líneas por banda y exige a ${keeper} en el área chica.`,
       options: [
         { id: 'high-press', label: 'Presión inmediata al portador', description: 'Intenta cortar antes del centro.', riskLabel: 'Audaz', style: 'ATTACK' },
-        { id: 'compact-box', label: 'Repliegue y cierre interior', description: 'Protege el área chica y fuerza corner.', riskLabel: 'Seguro', style: 'DEFEND' },
+        { id: 'compact-box', label: 'Repliegue y cierre interior', description: `Protege el arco de ${keeper} y fuerza corner.`, riskLabel: 'Seguro', style: 'DEFEND' },
         { id: 'tactical-foul', label: 'Falta táctica controlada', description: 'Corta la jugada (riesgo de amarilla).', riskLabel: 'Equilibrado', style: 'DEFEND' },
       ],
     },
     {
       kind: 'SET_PIECE',
       title: 'Tiro libre peligroso al borde del área',
-      description: 'Perfil ideal para un zurdo o una jugada preparada de laboratorio.',
+      description: `Perfil ideal para ${star}${roleTag} o una jugada preparada de laboratorio.`,
       options: [
-        { id: 'direct-shot', label: 'Disparo directo al palo del arquero', description: 'Potencia al ángulo superior.', riskLabel: 'Audaz', style: 'SET_PIECE' },
+        { id: 'direct-shot', label: `Disparo directo de ${star}`, description: 'Potencia al ángulo superior.', riskLabel: 'Audaz', style: 'SET_PIECE' },
         { id: 'routine', label: 'Jugada preparada en corto', description: 'Busca el pase atrás al punto penal.', riskLabel: 'Equilibrado', style: 'CONTROL' },
         { id: 'cross', label: 'Centro tenso al segundo palo', description: 'Asegura cabezazo o rebote.', riskLabel: 'Seguro', style: 'ATTACK' },
       ],
@@ -1147,7 +1162,7 @@ export function generateKeyMomentsForMatch(
     {
       kind: 'PRESSURE_SWING',
       title: 'Cierre de infarto',
-      description: 'Quedan pocos minutos y la barra exige una decisión desde el banquillo.',
+      description: `Quedan pocos minutos${ctx?.sharpnessAvg && ctx.sharpnessAvg >= 72 ? ' y el plantel llega con gran ritmo físico' : ''}: la barra exige una decisión.`,
       options: [
         { id: 'all-out', label: 'Adelantar líneas y presionar arriba', description: 'A todo o nada por el triunfo.', riskLabel: 'Audaz', style: 'ATTACK' },
         { id: 'keep-ball', label: 'Dormir el partido con pases cortos', description: 'Enfría el ritmo del rival.', riskLabel: 'Seguro', style: 'CONTROL' },
@@ -1186,10 +1201,14 @@ export function resolveKeyMomentChoice(
   option: DtKeyMomentOption,
   userOvr: number,
   oppOvr: number,
-  seedKey: string
+  seedKey: string,
+  ctx?: KeyMomentContext
 ): KeyMomentOutcome {
-  const edge = (userOvr - oppOvr) / 30; // ~ -0.5..+0.5
+  const roleBoost = Math.max(-0.08, Math.min(0.08, ctx?.roleBonus ?? 0));
+  const edge = (userOvr - oppOvr) / 30 + roleBoost; // ~ -0.5..+0.58
   const r = (hashSeed(`${seedKey}-${moment.id}-${option.id}`) % 100) / 100;
+  const star = ctx?.starName ? ctx.starName.split(' ')[0] : null;
+  const keeper = ctx?.keeperName ? ctx.keeperName.split(' ')[0] : null;
 
   if (moment.kind === 'CHANCE_FOR' || moment.kind === 'SET_PIECE') {
     const scoreProb =
@@ -1200,6 +1219,7 @@ export function resolveKeyMomentChoice(
           : 0.28 + edge * 0.18;
     const xg = option.riskLabel === 'Audaz' ? 0.42 : option.riskLabel === 'Equilibrado' ? 0.31 : 0.2;
     if (r < scoreProb) {
+      const roleNote = ctx?.starRoleLabel ? ` aprovechando su rol ${ctx.starRoleLabel}` : '';
       return {
         userGoalsDelta: 1,
         oppGoalsDelta: 0,
@@ -1207,7 +1227,9 @@ export function resolveKeyMomentChoice(
         oppXgDelta: 0,
         yellowCardUser: false,
         momentumShift: 28,
-        narration: `¡GOLAZO! Tu indicación (${option.label}) desarmó a la defensa rival.`,
+        narration: star
+          ? `¡GOLAZO de ${star}! Tu indicación (${option.label}) desarmó a la defensa${roleNote}.`
+          : `¡GOLAZO! Tu indicación (${option.label}) desarmó a la defensa rival.`,
       };
     }
     const concedeCounter = option.riskLabel === 'Audaz' && r > 0.84;
@@ -1272,7 +1294,9 @@ export function resolveKeyMomentChoice(
       oppXgDelta: 0.15,
       yellowCardUser: false,
       momentumShift: 14,
-      narration: 'Gran cierre defensivo. Tu equipo controló la transición y recuperó la iniciativa.',
+      narration: keeper
+        ? `Gran cierre defensivo y seguridad de ${keeper}. Tu equipo recuperó la iniciativa.`
+        : 'Gran cierre defensivo. Tu equipo controló la transición y recuperó la iniciativa.',
     };
   }
 
@@ -1286,7 +1310,9 @@ export function resolveKeyMomentChoice(
         oppXgDelta: 0.05,
         yellowCardUser: false,
         momentumShift: 30,
-        narration: '¡La presión alta dio frutos en el cierre! Gol clave para tu equipo.',
+        narration: star
+          ? `¡La presión alta dio frutos! ${star} sella un gol clave en el cierre.`
+          : '¡La presión alta dio frutos en el cierre! Gol clave para tu equipo.',
       };
     }
     if (r > 0.78) {
@@ -1310,4 +1336,69 @@ export function resolveKeyMomentChoice(
     momentumShift: 12,
     narration: 'Control emocional en los minutos finales. El plan táctico mantuvo el orden.',
   };
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// 10. Migración automática de partidas antiguas
+// ──────────────────────────────────────────────────────────────────────────
+
+export function migrateLoadedCareerState(
+  state: DtCareerState,
+  snapDateFn: (iso: string, dir?: 1 | -1) => string
+): DtCareerState {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+
+  // 1. Corregir roles incompatibles (ej. POR guardado como CON) y asegurar sharpness inicial
+  const players = state.players.map((p) => {
+    const validRoles = getRolesForPosition(p.position);
+    const hasInvalidRole = Boolean(
+      p.assignedRole && !validRoles.some((r) => r.id === p.assignedRole)
+    );
+    const needsRole = !p.assignedRole || hasInvalidRole;
+    const nextRole = needsRole ? getDefaultRoleForPlayer(p) : p.assignedRole;
+    const nextSharpness = typeof p.sharpness === 'number' ? p.sharpness : 65;
+    if (!needsRole && typeof p.sharpness === 'number') return p;
+    return {
+      ...p,
+      assignedRole: nextRole,
+      sharpness: nextSharpness,
+    };
+  });
+
+  // 2. Reajustar fecha actual y partidos futuros NO jugados a días hábiles UFRO (Lun-Vie sin receso)
+  const currentDateISO = snapDateFn(state.currentDateISO, 1);
+  const matches = state.matches.map((m) => {
+    if (m.played) return m;
+    const snapped = snapDateFn(m.dateISO, 1);
+    return snapped === m.dateISO ? m : { ...m, dateISO: snapped };
+  });
+
+  const calendarEvents = (state.calendarEvents ?? []).map((ev) => {
+    const snapped = snapDateFn(ev.dateISO, 1);
+    return snapped === ev.dateISO ? ev : { ...ev, dateISO: snapped };
+  });
+
+  // 3. Asegurar staff, continuidad y objetivos básicos si es una partida antigua
+  const staff =
+    state.staff && state.staff.length > 0
+      ? state.staff
+      : buildDefaultStaff(userClub?.divisionLevel ?? 1);
+  const seasonsAtCurrentClub =
+    typeof state.seasonsAtCurrentClub === 'number' ? state.seasonsAtCurrentClub : 1;
+
+  const migrated: DtCareerState = {
+    ...state,
+    currentDateISO,
+    players,
+    matches,
+    calendarEvents,
+    staff,
+    seasonsAtCurrentClub,
+  };
+
+  if (!migrated.boardObjectives || migrated.boardObjectives.length === 0) {
+    migrated.boardObjectives = evaluateBoardObjectives(migrated);
+  }
+
+  return migrated;
 }

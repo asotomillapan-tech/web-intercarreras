@@ -5,9 +5,11 @@ import {
   ArrowRight,
   Award,
   Briefcase,
+  Clock,
   Cloud,
   CloudCheck,
   CloudDownload,
+  Crown,
   HardDrive,
   Loader2,
   Play,
@@ -21,6 +23,16 @@ import { LOGO_LIGHT_SVG, UFRO_CAREERS } from '../../data/ufroSeed';
 import type { DtCareerLeaderboardRecord } from '../../services/repositories/votingRepository';
 import type { ManagerGender } from '../../domain/dtCareer/types';
 import { getCareerYearsTotal } from '../../domain/dtCareer/clubValuation';
+import {
+  buildDtCareerSummaryText,
+  buildDtScoreBreakdown,
+  type WeeklyPodiumWeek,
+} from '../../domain/weeklyRanking';
+import {
+  CareerRankingSummaryModal,
+  getIndexTierBadgeClass,
+} from '../CareerRankingSummaryModal';
+import { WeeklyPodiumsStrip } from '../WeeklyPodiumsStrip';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
@@ -55,7 +67,14 @@ interface DtSetupViewProps {
   onOpenAuth: () => void;
   leaderboard: DtCareerLeaderboardRecord[];
   leaderboardLoading: boolean;
+  previousPodiums?: WeeklyPodiumWeek[];
+  weeklyChampionUids?: string[];
   weekKey: string;
+  weekLabel?: string;
+  dateRangeLabel?: string;
+  countdownLabel?: string;
+  rankingScope?: 'week' | 'all';
+  onChangeRankingScope?: (scope: 'week' | 'all') => void;
   onResumeSlot: (slot: DtSaveSlotIndex) => void;
   onDeleteSlot: (slot: DtSaveSlotIndex) => void;
   onContinueToTeamSelect: (data: {
@@ -65,6 +84,38 @@ interface DtSetupViewProps {
     facultad: string;
   }) => void;
   onBackToHub: () => void;
+}
+
+function resolveDtDisplayIndex(entry: DtCareerLeaderboardRecord) {
+  if (
+    typeof entry.careerIndex === 'number' &&
+    entry.indexTier &&
+    Array.isArray(entry.scoreBreakdown) &&
+    entry.scoreBreakdown.length > 0
+  ) {
+    return {
+      careerIndex: entry.careerIndex,
+      indexTier: entry.indexTier,
+      breakdown: entry.scoreBreakdown,
+    };
+  }
+  const computed = buildDtScoreBreakdown({
+    titlesCount: entry.titlesCount,
+    wins: entry.wins,
+    draws: entry.draws,
+    losses: entry.losses,
+    winRate: entry.winRate,
+    reputation: entry.reputation,
+    seasonsCompleted: entry.seasonsCompleted,
+    boardSatisfaction: entry.boardSatisfaction ?? 60,
+    awardsBonusPoints: entry.awardsBonusPoints ?? 0,
+    awardsCount: entry.awardsCount ?? entry.awardsWon?.length ?? 0,
+  });
+  return {
+    careerIndex: entry.careerIndex ?? computed.careerIndex,
+    indexTier: entry.indexTier ?? computed.indexTier,
+    breakdown: computed.breakdown,
+  };
 }
 
 export function DtSetupView({
@@ -81,7 +132,14 @@ export function DtSetupView({
   onOpenAuth,
   leaderboard,
   leaderboardLoading,
+  previousPodiums = [],
+  weeklyChampionUids = [],
   weekKey,
+  weekLabel,
+  dateRangeLabel,
+  countdownLabel,
+  rankingScope = 'week',
+  onChangeRankingScope,
   onResumeSlot,
   onDeleteSlot,
   onContinueToTeamSelect,
@@ -89,6 +147,7 @@ export function DtSetupView({
 }: DtSetupViewProps) {
   const [name, setName] = useState(initialName);
   const [gender, setGender] = useState<ManagerGender>('Masculino');
+  const [inspectedEntry, setInspectedEntry] = useState<DtCareerLeaderboardRecord | null>(null);
   const [career, setCareer] = useState(
     UFRO_CAREERS.some((c) => c.carrera === initialCareer)
       ? initialCareer
@@ -498,19 +557,57 @@ export function DtSetupView({
 
           {/* RIGHT: Global Weekly Rankings */}
           <div className="lg:col-span-7 obsidian-card rounded-2xl overflow-hidden">
-            <div className="p-6 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 bg-[#0c0c10]">
-              <div>
-                <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
-                  <Trophy className="w-3.5 h-3.5" />
-                  <span>Ranking Global Semanal</span>
+            <div className="p-6 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#0c0c10]">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5" />
+                    {rankingScope === 'week'
+                      ? `Ranking Semanal · ${weekLabel ?? `Semana ${weekKey}`}${dateRangeLabel ? ` (${dateRangeLabel})` : ''}`
+                      : 'Histórico Global'}
+                  </span>
                 </div>
-                <h2 className="text-xl font-medium text-white mt-1">
+                <h2 className="text-xl font-medium text-white">
                   Mejores Carreras de <span className="font-editorial text-[#c8ceff]">NOT F.C</span>
                 </h2>
+                {rankingScope === 'week' && countdownLabel ? (
+                  <p className="text-[11px] font-mono text-zinc-400 flex items-center gap-1.5 tabular-nums">
+                    <Clock className="w-3 h-3 text-[#a5b0ff]" />
+                    Reinicia lunes 00:00 (Chile) · {countdownLabel}
+                  </p>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    Haz clic en cualquier DT para ver el resumen de su carrera y el desglose del índice.
+                  </p>
+                )}
               </div>
-              <span className="text-xs font-mono text-zinc-400 tabular-nums">
-                Semana {weekKey}
-              </span>
+
+              {onChangeRankingScope && (
+                <div className="inline-flex items-center gap-1 rounded-full bg-[#111117] border border-white/[0.08] p-1 self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onChangeRankingScope('week')}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                      rankingScope === 'week'
+                        ? 'bg-white text-[#050507]'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Esta semana
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeRankingScope('all')}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                      rankingScope === 'all'
+                        ? 'bg-white text-[#050507]'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Histórico
+                  </button>
+                </div>
+              )}
             </div>
 
             {leaderboardLoading ? (
@@ -527,10 +624,13 @@ export function DtSetupView({
                 <Award className="w-8 h-8 text-zinc-600 mx-auto" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-zinc-200">
-                    Aún no hay carreras registradas esta semana
+                    {rankingScope === 'week'
+                      ? 'Aún no hay carreras registradas esta semana'
+                      : 'Aún no hay carreras registradas'}
                   </p>
                   <p className="text-xs text-zinc-500 max-w-md mx-auto">
-                    Completa tu trayectoria universitaria como Director Técnico y guarda tu carrera al finalizar para liderar el ranking global semanal.
+                    Completa tu trayectoria universitaria como Director Técnico y guarda tu carrera al
+                    finalizar para liderar el ranking semanal. Se reinicia cada lunes a las 00:00 (Chile).
                   </p>
                 </div>
               </div>
@@ -548,62 +648,272 @@ export function DtSetupView({
                       <th className="py-3 px-2 font-medium text-right hidden sm:table-cell">
                         Récord
                       </th>
-                      <th className="py-3 pl-2 pr-5 font-medium text-right">Puntaje</th>
+                      <th className="py-3 pl-2 pr-5 font-medium text-right">Índice</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06] text-xs">
-                    {leaderboard.slice(0, 15).map((entry, idx) => (
-                      <tr
-                        key={entry.id}
-                        className="hover:bg-white/[0.025] transition-colors"
-                      >
-                        <td className="py-3 pl-5 pr-2 font-mono text-zinc-400 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="py-3 px-2">
-                          <p className="font-medium text-white truncate max-w-[170px]">
-                            {entry.managerName}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 truncate max-w-[170px]">
-                            {entry.career}
-                          </p>
-                        </td>
-                        <td className="py-3 px-2 hidden sm:table-cell">
-                          <div className="flex items-center gap-2">
-                            <TeamCrest
-                              escudo={entry.clubEscudo}
-                              sigla={entry.clubSigla}
-                              nombre={entry.clubName}
-                              size="xs"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-zinc-200 truncate max-w-[160px]">
-                                {entry.clubName}
+                    {leaderboard.slice(0, 20).map((entry, idx) => {
+                      const idxData = resolveDtDisplayIndex(entry);
+                      return (
+                        <tr
+                          key={entry.id}
+                          onClick={() => setInspectedEntry(entry)}
+                          className="hover:bg-white/[0.04] cursor-pointer transition-colors"
+                        >
+                          <td className="py-3 pl-5 pr-2 font-mono text-[#a5b0ff] font-semibold tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3 px-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="font-medium text-white truncate max-w-[155px]">
+                                {entry.managerName}
                               </p>
-                              <p className="text-[11px] text-zinc-500 truncate">
-                                {entry.disciplineLabel}
-                              </p>
+                              {weeklyChampionUids.includes(entry.uid) && (
+                                <span
+                                  title="Campeón de una semana anterior"
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-200 shrink-0"
+                                >
+                                  <Crown className="w-2.5 h-2.5" />
+                                  Camp.
+                                </span>
+                              )}
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-3 px-2 text-right font-mono text-amber-300 tabular-nums">
-                          {entry.titlesCount}
-                        </td>
-                        <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums hidden sm:table-cell">
-                          {entry.wins}G-{entry.draws}E-{entry.losses}P
-                        </td>
-                        <td className="py-3 pl-2 pr-5 text-right font-mono font-semibold text-[#c8ceff] tabular-nums">
-                          {entry.score.toLocaleString('es-CL')}
-                        </td>
-                      </tr>
-                    ))}
+                            <p className="text-[11px] text-zinc-500 truncate max-w-[170px]">
+                              {entry.career}
+                            </p>
+                          </td>
+                          <td className="py-3 px-2 hidden sm:table-cell">
+                            <div className="flex items-center gap-2">
+                              <TeamCrest
+                                escudo={entry.clubEscudo}
+                                sigla={entry.clubSigla}
+                                nombre={entry.clubName}
+                                size="xs"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-zinc-200 truncate max-w-[160px]">
+                                  {entry.clubName}
+                                </p>
+                                <p className="text-[11px] text-zinc-500 truncate">
+                                  {entry.disciplineLabel}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-2 text-right font-mono text-amber-300 tabular-nums">
+                            {entry.titlesCount}
+                          </td>
+                          <td className="py-3 px-2 text-right font-mono text-zinc-400 tabular-nums hidden sm:table-cell">
+                            {entry.wins}G-{entry.draws}E-{entry.losses}P
+                          </td>
+                          <td className="py-3 pl-2 pr-5 text-right">
+                            <div className="inline-flex flex-col items-end">
+                              <span className="font-mono font-semibold text-sm text-[#c8ceff] tabular-nums leading-tight">
+                                {idxData.careerIndex}
+                              </span>
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded-full border mt-0.5 leading-none ${getIndexTierBadgeClass(idxData.indexTier)}`}
+                              >
+                                {idxData.indexTier}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
+                <div className="px-5 py-2.5 border-t border-white/[0.06] text-[11px] text-zinc-500 bg-[#09090d]">
+                  Selecciona cualquier carrera para abrir su resumen, palmarés y desglose del Índice.
+                </div>
               </div>
             )}
+
+            <WeeklyPodiumsStrip
+              podiums={previousPodiums}
+              title="Podios semanales anteriores (NOT F.C)"
+              onSelectEntryId={(id) => {
+                const match = leaderboard.find((e) => e.id === id);
+                if (match) setInspectedEntry(match);
+              }}
+            />
           </div>
         </div>
       </div>
+
+      {inspectedEntry && (() => {
+        const idxData = resolveDtDisplayIndex(inspectedEntry);
+        const summaryText =
+          inspectedEntry.summaryText ||
+          buildDtCareerSummaryText({
+            managerName: inspectedEntry.managerName,
+            clubName: inspectedEntry.clubName,
+            disciplineLabel: inspectedEntry.disciplineLabel,
+            seasonsCompleted: inspectedEntry.seasonsCompleted,
+            titlesCount: inspectedEntry.titlesCount,
+            wins: inspectedEntry.wins,
+            draws: inspectedEntry.draws,
+            losses: inspectedEntry.losses,
+            winRate: inspectedEntry.winRate,
+            reputation: inspectedEntry.reputation,
+            clubsCount: inspectedEntry.clubsManaged?.length,
+          });
+        const clubsList =
+          inspectedEntry.clubsManaged && inspectedEntry.clubsManaged.length > 0
+            ? inspectedEntry.clubsManaged
+            : [inspectedEntry.clubName];
+
+        return (
+          <CareerRankingSummaryModal
+            open={true}
+            ariaLabel={`Resumen de carrera DT de ${inspectedEntry.managerName}`}
+            kicker={`Director Técnico · ${inspectedEntry.disciplineLabel}`}
+            title={inspectedEntry.managerName}
+            subtitle={`${inspectedEntry.clubName} · ${inspectedEntry.career}`}
+            headerBadge={
+              <TeamCrest
+                escudo={inspectedEntry.clubEscudo}
+                sigla={inspectedEntry.clubSigla}
+                nombre={inspectedEntry.clubName}
+                size="sm"
+              />
+            }
+            careerIndex={idxData.careerIndex}
+            indexTier={idxData.indexTier}
+            rawScore={inspectedEntry.score}
+            weekKey={inspectedEntry.weekKey}
+            summaryText={summaryText}
+            stats={[
+              {
+                label: 'Títulos',
+                value: String(inspectedEntry.titlesCount),
+                accent: 'amber',
+              },
+              {
+                label: 'Récord',
+                value: `${inspectedEntry.wins}G-${inspectedEntry.draws}E-${inspectedEntry.losses}P`,
+              },
+              {
+                label: 'Efectividad',
+                value: `${inspectedEntry.winRate}%`,
+                accent: 'emerald',
+              },
+              {
+                label: 'Reputación',
+                value: `${inspectedEntry.reputation} / 100`,
+                accent: 'primary',
+              },
+            ]}
+            breakdown={idxData.breakdown}
+            trophiesSection={
+              inspectedEntry.titles && inspectedEntry.titles.length > 0 ? (
+                <div className="space-y-2">
+                  {inspectedEntry.titles.map((t) => (
+                    <div
+                      key={`${t.id}-${t.year}`}
+                      className="flex items-start justify-between gap-2 text-xs text-white/80"
+                    >
+                      <span className="truncate">
+                        <strong className="text-white font-medium">{t.name}</strong>
+                        <span className="text-white/45"> · {t.clubName}</span>
+                      </span>
+                      <span className="font-mono text-white/45 tabular-nums shrink-0">
+                        {t.year}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : inspectedEntry.titlesCount > 0 ? (
+                <p className="text-xs text-white/65">
+                  Conquistó {inspectedEntry.titlesCount} título
+                  {inspectedEntry.titlesCount === 1 ? '' : 's'} oficial
+                  {inspectedEntry.titlesCount === 1 ? '' : 'es'} (carrera registrada antes del
+                  detalle histórico).
+                </p>
+              ) : (
+                <p className="text-xs text-white/45">Sin títulos oficiales registrados.</p>
+              )
+            }
+            awardsSection={
+              inspectedEntry.awardsWon && inspectedEntry.awardsWon.length > 0 ? (
+                <div className="space-y-2">
+                  {inspectedEntry.awardsWon.map((a, i) => (
+                    <div
+                      key={`${a.seasonYear}-${a.label}-${i}`}
+                      className="flex items-start justify-between gap-2 text-xs text-white/80"
+                    >
+                      <span className="truncate">
+                        <strong className="text-white font-medium">{a.label}</strong>
+                        {a.recipient && (
+                          <span className="text-white/45"> · {a.recipient}</span>
+                        )}
+                      </span>
+                      <span className="font-mono text-white/45 tabular-nums shrink-0">
+                        {a.seasonYear}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-white/45">
+                  Sin galardones individuales detallados.
+                </p>
+              )
+            }
+            trajectorySection={
+              inspectedEntry.seasonHistory && inspectedEntry.seasonHistory.length > 0 ? (
+                <div className="space-y-2 text-xs">
+                  {inspectedEntry.seasonHistory.map((s) => (
+                    <div
+                      key={`${s.seasonYear}-${s.clubName}`}
+                      className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-white/[0.05] last:border-b-0"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-[#a5b0ff] mr-2 tabular-nums">
+                          {s.seasonYear}
+                        </span>
+                        <span className="font-medium text-white/90">{s.clubName}</span>
+                        <span className="text-white/45 ml-1.5">
+                          ({s.divisionLevel}ª Div · {s.leaguePosition}º)
+                        </span>
+                        {s.promoted && (
+                          <span className="ml-2 text-[10px] text-emerald-300 font-medium">
+                            Ascenso
+                          </span>
+                        )}
+                        {s.relegated && (
+                          <span className="ml-2 text-[10px] text-rose-300 font-medium">
+                            Descenso
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-white/55 tabular-nums">
+                        {s.wins}G-{s.draws}E-{s.losses}P
+                        {s.titlesWon.length > 0 ? ` · ${s.titlesWon.length} 🏆` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {clubsList.map((clubName, idx) => (
+                    <span
+                      key={`${clubName}-${idx}`}
+                      className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-white/80"
+                    >
+                      {clubName}
+                    </span>
+                  ))}
+                  <span className="text-white/45 self-center ml-1">
+                    · {inspectedEntry.seasonsCompleted} temp.
+                  </span>
+                </div>
+              )
+            }
+            onClose={() => setInspectedEntry(null)}
+          />
+        );
+      })()}
     </motion.div>
   );
 }

@@ -16,7 +16,7 @@ import { EDITORIAL_EASE } from '../MotionPrimitives';
 import type { AppUserProfile, Player, TournamentState } from '../../types/tournament';
 import {
   fetchDtCareerValuationContext,
-  fetchWeeklyDtCareerLeaderboard,
+  fetchWeeklyDtCareerLeaderboardBundle,
   saveDtCareerLeaderboardEntry,
   type DtCareerAwardsSummary,
   type DtCareerLeaderboardRecord,
@@ -43,6 +43,7 @@ import {
   buildDefaultStaff,
   evaluateBoardObjectives,
   evaluateJobApplication,
+  migrateLoadedCareerState,
   promoteYouthProspect,
   startScoutAssignment,
   upgradeStaffMember,
@@ -67,9 +68,13 @@ import {
 } from '../../domain/dtCareer/seasonEngine';
 import {
   applyChatReplyToState,
-  calculateCareerLeaderboardScore,
-  getIsoWeekKey,
+  buildDtLeaderboardRecord,
 } from '../../domain/dtCareer/narrativeEngine';
+import {
+  formatWeeklyCountdown,
+  getChileWeekInfo,
+  type WeeklyPodiumWeek,
+} from '../../domain/weeklyRanking';
 import {
   CURRENT_OVR_CALIBRATION_VERSION,
   buildDisciplineUniverse,
@@ -567,28 +572,38 @@ export function DtCareerGame({
     awardsContext,
   ]);
 
-  // Weekly global leaderboard state
-  const weekKey = useMemo(() => getIsoWeekKey(new Date()), []);
+  // Weekly global leaderboard state (strictly anchored to Monday 00:00 America/Santiago)
+  const [weekInfo, setWeekInfo] = useState(() => getChileWeekInfo(new Date()));
+  const [rankingScope, setRankingScope] = useState<'week' | 'all'>('week');
   const [leaderboard, setLeaderboard] = useState<DtCareerLeaderboardRecord[]>([]);
+  const [previousPodiums, setPreviousPodiums] = useState<WeeklyPodiumWeek[]>([]);
+  const [weeklyChampionUids, setWeeklyChampionUids] = useState<string[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setWeekInfo(getChileWeekInfo(new Date()));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
     setLeaderboardLoading(true);
-    fetchWeeklyDtCareerLeaderboard(weekKey, 50)
-      .then((rows) => {
+    fetchWeeklyDtCareerLeaderboardBundle(
+      rankingScope === 'week' ? weekInfo.weekKey : undefined,
+      50,
+      rankingScope
+    )
+      .then((bundle) => {
         if (!active) return;
-        if (rows.length > 0) {
-          setLeaderboard(rows);
-        } else {
-          // Fallback to all-time top if current week has no entries yet
-          return fetchWeeklyDtCareerLeaderboard(undefined, 50).then((allRows) => {
-            if (active) setLeaderboard(allRows);
-          });
-        }
+        setLeaderboard(bundle.entries);
+        setPreviousPodiums(bundle.previousPodiums ?? []);
+        setWeeklyChampionUids(bundle.weeklyChampionUids ?? []);
       })
       .catch(() => {
-        if (active) setLeaderboard([]);
+        if (!active) return;
+        setLeaderboard([]);
       })
       .finally(() => {
         if (active) setLeaderboardLoading(false);
@@ -596,7 +611,7 @@ export function DtCareerGame({
     return () => {
       active = false;
     };
-  }, [weekKey]);
+  }, [weekInfo.weekKey, rankingScope]);
 
   // Snap viewport cleanly to top whenever moving between screens, phases, or tabs
   useEffect(() => {
@@ -745,12 +760,13 @@ export function DtCareerGame({
       try {
         const downloaded = await downloadCloudCareerSlot(slot, liveTeamsRef.current);
         if (downloaded) {
+          const migratedCloud = migrateLoadedCareerState(downloaded.career, snapToUfroMatchday);
           userPickedSlotRef.current = true;
           activeSlotRef.current = slot;
-          careerRef.current = downloaded.career;
+          careerRef.current = migratedCloud;
           setActiveSlot(slot);
-          setCareer(downloaded.career);
-          setSavedSlots((prev) => ({ ...prev, [slot]: downloaded.career }));
+          setCareer(migratedCloud);
+          setSavedSlots((prev) => ({ ...prev, [slot]: migratedCloud }));
           setSyncSummaries((prev) => ({ ...prev, [slot]: downloaded.meta.summary }));
           setLocalMeta((prev) => ({
             ...prev,
@@ -762,7 +778,7 @@ export function DtCareerGame({
           lastCloudChecksumRef.current[slot] = downloaded.meta.checksum;
           setCloudSyncStatus('synced');
           setLastCloudSyncAt(Date.now());
-          void persistCareerSlotLocal(slot, downloaded.career, downloaded.meta.updatedAt);
+          void persistCareerSlotLocal(slot, migratedCloud, downloaded.meta.updatedAt);
           setScreen('active');
           return;
         }
@@ -798,11 +814,15 @@ export function DtCareerGame({
     }
 
     if (!resolvedLocal) return;
+    const migratedLocal = migrateLoadedCareerState(resolvedLocal, snapToUfroMatchday);
     userPickedSlotRef.current = true;
     activeSlotRef.current = slot;
-    careerRef.current = resolvedLocal;
+    careerRef.current = migratedLocal;
     setActiveSlot(slot);
-    setCareer(resolvedLocal);
+    setCareer(migratedLocal);
+    if (migratedLocal !== resolvedLocal) {
+      setSavedSlots((prev) => ({ ...prev, [slot]: migratedLocal }));
+    }
     setScreen('active');
   };
 
@@ -1084,36 +1104,19 @@ export function DtCareerGame({
 
   const handleSaveToLeaderboard = async () => {
     if (!career || !currentUser) return;
-    const userClub = career.clubs.find((c) => c.id === career.userClubId);
-    const meta = DT_DISCIPLINE_GROUP_MAP[career.disciplineGroup];
-    const totalM =
-      career.manager.totalWins + career.manager.totalDraws + career.manager.totalLosses;
-    const record: DtCareerLeaderboardRecord = {
-      id: career.id,
-      uid: currentUser.uid,
-      managerName: career.manager.name,
-      gender: career.manager.gender,
-      career: career.manager.career,
-      disciplineKey: career.disciplineGroup,
-      disciplineLabel: meta.label,
-      clubName: userClub?.nombre ?? 'Club UFRO',
-      clubSigla: userClub?.sigla ?? 'UFRO',
-      clubEscudo: userClub?.escudo ?? '',
-      seasonsCompleted: Math.max(1, career.manager.seasonsCompleted),
-      titlesCount: career.manager.titles.length,
-      wins: career.manager.totalWins,
-      draws: career.manager.totalDraws,
-      losses: career.manager.totalLosses,
-      winRate: totalM > 0 ? Math.round((career.manager.totalWins / totalM) * 100) : 0,
-      reputation: career.manager.reputation,
-      score: calculateCareerLeaderboardScore(career),
-      weekKey,
-      createdAt: new Date().toISOString(),
-    };
+    const record = buildDtLeaderboardRecord(career, currentUser.uid, new Date());
     await saveDtCareerLeaderboardEntry(record);
     updateCareer((prev) => ({ ...prev, savedToLeaderboard: true }));
-    const refreshed = await fetchWeeklyDtCareerLeaderboard(weekKey, 50).catch(() => []);
-    if (refreshed.length > 0) setLeaderboard(refreshed);
+    const refreshed = await fetchWeeklyDtCareerLeaderboardBundle(
+      rankingScope === 'week' ? weekInfo.weekKey : undefined,
+      50,
+      rankingScope
+    ).catch(() => null);
+    if (refreshed) {
+      setLeaderboard(refreshed.entries);
+      setPreviousPodiums(refreshed.previousPodiums ?? []);
+      setWeeklyChampionUids(refreshed.weeklyChampionUids ?? []);
+    }
   };
 
   // SCREEN 1: SETUP
@@ -1146,8 +1149,15 @@ export function DtCareerGame({
         onRefreshCloud={() => void refreshCloudSlots()}
         onOpenAuth={onOpenAuth}
         leaderboard={leaderboard}
+        previousPodiums={previousPodiums}
+        weeklyChampionUids={weeklyChampionUids}
         leaderboardLoading={leaderboardLoading}
-        weekKey={weekKey}
+        weekKey={weekInfo.weekKey}
+        weekLabel={weekInfo.label}
+        dateRangeLabel={weekInfo.dateRangeLabel}
+        countdownLabel={formatWeeklyCountdown(weekInfo.msRemaining)}
+        rankingScope={rankingScope}
+        onChangeRankingScope={setRankingScope}
         onResumeSlot={(slot) => void handleResumeSlot(slot)}
         onDeleteSlot={handleDeleteSlot}
         onContinueToTeamSelect={handleContinueToTeamSelect}
@@ -1369,6 +1379,79 @@ export function DtCareerGame({
         )}
         {career.activeTab === 'central' && (
           <div className="space-y-5">
+            <DtCentralTab
+              state={career}
+              onContinue={() => updateCareer((prev) => advanceToNextEvent(prev))}
+              onPlayMatch={(matchId) =>
+                updateCareer((prev) => ({
+                  ...prev,
+                  phase: 'matchday',
+                  activeMatchId: matchId,
+                }))
+              }
+              onQuickSimMatch={handleQuickSimUserMatch}
+              onOpenSeasonSummary={() =>
+                updateCareer((prev) => ({ ...prev, activeTab: 'gestion' }))
+              }
+              onTeamMeeting={(tone) => {
+                let out: { captainReply?: string; summary?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = applyTeamMeeting(prev, tone);
+                  out = {
+                    captainReply: res.captainReply,
+                    summary: res.summary,
+                    error: res.error,
+                  };
+                  return res.state;
+                });
+                return out;
+              }}
+              onRecoverySession={() => {
+                let out: { summary?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = applyRecoverySession(prev);
+                  out = { summary: res.summary, error: res.error };
+                  return res.state;
+                });
+                return out;
+              }}
+              onPreMatchPress={(matchId, stance) => {
+                let out: { summary?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = applyPreMatchPress(prev, matchId, stance);
+                  out = { summary: res.summary, error: res.error };
+                  return res.state;
+                });
+                return out;
+              }}
+              onToggleLike={(postId) =>
+                updateCareer((prev) => toggleNewsPostLike(prev, postId))
+              }
+              onReplyNewsPost={(postId, stance) => {
+                let out: { effectLabel?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = replyToNewsPostAsDt(prev, postId, stance);
+                  out = { effectLabel: res.effectLabel, error: res.error };
+                  return res.state;
+                });
+                return out;
+              }}
+              onSetWeeklyLoad={(load) =>
+                updateCareer((prev) => setWeeklyTrainingLoad(prev, load))
+              }
+              onResolveDeadlineDeal={(dealId, accept) => {
+                let out: { message?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = resolveDeadlineDayDeal(prev, dealId, accept);
+                  out = { message: res.message, error: res.error };
+                  return res.state;
+                });
+                return out;
+              }}
+              onDismissDeadlineDay={() =>
+                updateCareer((prev) => dismissDeadlineDay(prev))
+              }
+            />
             <DtFc27CentralWidgets
               state={career}
               nextMatch={
@@ -1379,79 +1462,6 @@ export function DtCareerGame({
               onNavigateTab={(tab) => updateCareer((prev) => ({ ...prev, activeTab: tab }))}
               onPlayKeyMoments={(matchId) => setKeyMomentsMatchId(matchId)}
             />
-          <DtCentralTab
-            state={career}
-            onContinue={() => updateCareer((prev) => advanceToNextEvent(prev))}
-            onPlayMatch={(matchId) =>
-              updateCareer((prev) => ({
-                ...prev,
-                phase: 'matchday',
-                activeMatchId: matchId,
-              }))
-            }
-            onQuickSimMatch={handleQuickSimUserMatch}
-            onOpenSeasonSummary={() =>
-              updateCareer((prev) => ({ ...prev, activeTab: 'gestion' }))
-            }
-            onTeamMeeting={(tone) => {
-              let out: { captainReply?: string; summary?: string; error?: string } = {};
-              updateCareer((prev) => {
-                const res = applyTeamMeeting(prev, tone);
-                out = {
-                  captainReply: res.captainReply,
-                  summary: res.summary,
-                  error: res.error,
-                };
-                return res.state;
-              });
-              return out;
-            }}
-            onRecoverySession={() => {
-              let out: { summary?: string; error?: string } = {};
-              updateCareer((prev) => {
-                const res = applyRecoverySession(prev);
-                out = { summary: res.summary, error: res.error };
-                return res.state;
-              });
-              return out;
-            }}
-            onPreMatchPress={(matchId, stance) => {
-              let out: { summary?: string; error?: string } = {};
-              updateCareer((prev) => {
-                const res = applyPreMatchPress(prev, matchId, stance);
-                out = { summary: res.summary, error: res.error };
-                return res.state;
-              });
-              return out;
-            }}
-            onToggleLike={(postId) =>
-              updateCareer((prev) => toggleNewsPostLike(prev, postId))
-            }
-            onReplyNewsPost={(postId, stance) => {
-              let out: { effectLabel?: string; error?: string } = {};
-              updateCareer((prev) => {
-                const res = replyToNewsPostAsDt(prev, postId, stance);
-                out = { effectLabel: res.effectLabel, error: res.error };
-                return res.state;
-              });
-              return out;
-            }}
-            onSetWeeklyLoad={(load) =>
-              updateCareer((prev) => setWeeklyTrainingLoad(prev, load))
-            }
-            onResolveDeadlineDeal={(dealId, accept) => {
-              let out: { message?: string; error?: string } = {};
-              updateCareer((prev) => {
-                const res = resolveDeadlineDayDeal(prev, dealId, accept);
-                out = { message: res.message, error: res.error };
-                return res.state;
-              });
-              return out;
-            }}
-            onDismissDeadlineDay={() =>
-              updateCareer((prev) => dismissDeadlineDay(prev))
-            }
-          />
           </div>
         )}
 
@@ -1664,6 +1674,25 @@ export function DtCareerGame({
 
         {career.activeTab === 'tactica' && (
           <div className="space-y-5">
+            <DtTacticsTab
+              state={career}
+              onUpdateTactics={(nextTactics: DtTactics) =>
+                updateCareer((prev) => ({
+                  ...prev,
+                  clubs: prev.clubs.map((c) =>
+                    c.id === prev.userClubId ? { ...c, tactics: nextTactics } : c
+                  ),
+                }))
+              }
+              onAssignRole={(playerId, role) =>
+                updateCareer((prev) => ({
+                  ...prev,
+                  players: prev.players.map((p) =>
+                    p.id === playerId ? { ...p, assignedRole: role } : p
+                  ),
+                }))
+              }
+            />
             <DtFc27TacticsPanel
               state={career}
               onAssignRole={(playerId, role) =>
@@ -1674,16 +1703,16 @@ export function DtCareerGame({
                   ),
                 }))
               }
-            />
-            <DtTacticsTab
-              state={career}
-              onUpdateTactics={(nextTactics: DtTactics) =>
-                updateCareer((prev) => ({
-                  ...prev,
-                  clubs: prev.clubs.map((c) =>
-                    c.id === prev.userClubId ? { ...c, tactics: nextTactics } : c
-                  ),
-                }))
+              onBatchAssignRoles={(assignments) =>
+                updateCareer((prev) => {
+                  const map = new Map(assignments.map((a) => [a.playerId, a.role]));
+                  return {
+                    ...prev,
+                    players: prev.players.map((p) =>
+                      map.has(p.id) ? { ...p, assignedRole: map.get(p.id)! } : p
+                    ),
+                  };
+                })
               }
             />
           </div>

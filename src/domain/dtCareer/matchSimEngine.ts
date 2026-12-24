@@ -24,7 +24,7 @@ import {
   type SlotRoleGroup,
 } from './tacticsCatalog';
 import { computeLineupChemistry } from './careerExtras';
-import { computeRoleAffinity, getSharpnessOvrDelta } from './fc27Features';
+import { computeRoleAffinity, FC_IQ_ROLE_MAP, getSharpnessOvrDelta } from './fc27Features';
 
 export type HalftimeTalkType = 'MOTIVATE' | 'CALM' | 'PRESS' | 'ADJUST_MARKS';
 
@@ -296,6 +296,9 @@ export interface SimEntity {
   slotRoleGroup?: SlotRoleGroup;
   instructionId?: string;
   instructionLabel?: string;
+  roleLabel?: string;
+  roleAffinity?: '++' | '+' | 'NEUTRAL' | 'MISMATCH';
+  sharpness?: number;
   fitness: number; // 0..100
   rating: number; // 4.0..10.0
   goalsOrPoints: number;
@@ -557,7 +560,9 @@ export function createLiveMatchSim(params: {
       const affinity = getPositionAffinity(sportType, p.position, slot?.roleGroup, idx);
       const form = getPlayerFormInfo(p.recentRatings);
       const sharpDelta = sportType === 'futbol7' ? getSharpnessOvrDelta(p) : 0;
-      const roleDelta = sportType === 'futbol7' ? computeRoleAffinity(p).ovrDelta : 0;
+      const roleInfo = sportType === 'futbol7' ? computeRoleAffinity(p) : null;
+      const roleDelta = roleInfo?.ovrDelta ?? 0;
+      const roleMeta = p.assignedRole ? FC_IQ_ROLE_MAP[p.assignedRole] : undefined;
       return {
         playerId: p.id,
         name: p.name,
@@ -578,6 +583,9 @@ export function createLiveMatchSim(params: {
         slotRoleGroup: slot?.roleGroup,
         instructionId: resolved.id,
         instructionLabel: resolved.shortLabel,
+        roleLabel: roleMeta?.shortLabel,
+        roleAffinity: roleInfo?.affinity,
+        sharpness: typeof p.sharpness === 'number' ? p.sharpness : 65,
         fitness: Math.max(55, p.fitness),
         rating: 6.4,
         goalsOrPoints: 0,
@@ -603,7 +611,9 @@ export function createLiveMatchSim(params: {
       const affinity = getPositionAffinity(sportType, p.position, slot?.roleGroup, idx);
       const form = getPlayerFormInfo(p.recentRatings);
       const sharpDelta = sportType === 'futbol7' ? getSharpnessOvrDelta(p) : 0;
-      const roleDelta = sportType === 'futbol7' ? computeRoleAffinity(p).ovrDelta : 0;
+      const roleInfo = sportType === 'futbol7' ? computeRoleAffinity(p) : null;
+      const roleDelta = roleInfo?.ovrDelta ?? 0;
+      const roleMeta = p.assignedRole ? FC_IQ_ROLE_MAP[p.assignedRole] : undefined;
       return {
         playerId: p.id,
         name: p.name,
@@ -624,6 +634,9 @@ export function createLiveMatchSim(params: {
         slotRoleGroup: slot?.roleGroup,
         instructionId: resolved.id,
         instructionLabel: resolved.shortLabel,
+        roleLabel: roleMeta?.shortLabel,
+        roleAffinity: roleInfo?.affinity,
+        sharpness: typeof p.sharpness === 'number' ? p.sharpness : 65,
         fitness: Math.max(55, p.fitness),
         rating: 6.4,
         goalsOrPoints: 0,
@@ -1439,7 +1452,15 @@ export function stepLiveMatchSim(
             assister.assistsOrRebounds += 1;
             assister.rating = Math.min(10, Number((assister.rating + 0.4).toFixed(1)));
           }
-          lastBanner = `¡GOOOL de ${attackClub.sigla}! ${shooter.name} (#${shooter.dorsal}) define cruzado al rincón.`;
+          const hasRoleBoost = shooter.roleLabel && (shooter.roleAffinity === '++' || shooter.roleAffinity === '+');
+          const shooterRoleTag = hasRoleBoost ? ` (${shooter.roleLabel}${shooter.roleAffinity})` : '';
+          const attackChemScore =
+            possessionSide === 'home'
+              ? (sim.homeChemistry?.score ?? 50)
+              : (sim.awayChemistry?.score ?? 50);
+          const hasDuo = Boolean(assister && assister.playerId !== shooter.playerId && attackChemScore >= 68);
+          const sharpNote = (shooter.sharpness ?? 65) >= 75 ? ' en gran ritmo' : '';
+          lastBanner = `¡GOOOL de ${attackClub.sigla}! ${shooter.name}${shooterRoleTag} (#${shooter.dorsal}) define${sharpNote} cruzado al rincón.${hasDuo ? ' ¡Conexión de dupla!' : ''}`;
           highlights.unshift({
             minute: minuteMark,
             period: sim.period,
@@ -1448,7 +1469,7 @@ export function stepLiveMatchSim(
             playerName: shooter.name,
             type: 'SCORE',
             points: 1,
-            text: `Gol de ${shooter.name} (${attackClub.sigla})${assister && assister.playerId !== shooter.playerId ? ` tras pase de ${assister.name}` : ''}.`,
+            text: `Gol de ${shooter.name}${shooterRoleTag} (${attackClub.sigla})${assister && assister.playerId !== shooter.playerId ? ` tras pase de ${assister.name}${hasDuo ? ' [Dupla]' : ''}` : ''}${sharpNote}.`,
           });
           goalEvent = {
             side: possessionSide,
@@ -1598,10 +1619,14 @@ export function stepLiveMatchSim(
             phaseTicks = 2;
             ballTrail = [];
           } else {
+            const defRoleTag =
+              defender?.roleLabel && (defender.roleAffinity === '++' || defender.roleAffinity === '+')
+                ? ` (${defender.roleLabel}${defender.roleAffinity})`
+                : '';
             lastBanner = hitPost
               ? `¡EN EL PALO! Se salva ${defendClub.sigla} tras el remate de ${shooter?.name ?? attackClub.sigla}.`
               : isSaved
-                ? `¡ATAJADÓN de ${defName}! Despeja el peligro para ${defendClub.sigla}.`
+                ? `¡ATAJADÓN de ${defName}${defRoleTag}! Despeja el peligro para ${defendClub.sigla}.`
                 : `Remate desviado de ${shooter?.name ?? attackClub.sigla}. Saque de arco para ${defendClub.sigla}.`;
             saveFlash = {
               text: hitPost ? '¡PALO!' : isSaved ? '¡ATAJADA!' : 'AFUERA',
@@ -1620,7 +1645,7 @@ export function stepLiveMatchSim(
                 points: 0,
                 text: hitPost
                   ? `Remate al palo de ${shooter?.name ?? attackClub.sigla}.`
-                  : `Gran atajada de ${defName} (${defendClub.sigla}).`,
+                  : `Gran atajada de ${defName}${defRoleTag} (${defendClub.sigla}).`,
               });
             }
             possessionSide = defendSide;

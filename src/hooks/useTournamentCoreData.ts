@@ -642,7 +642,7 @@ export function useTournamentCoreData({
           continue;
         }
         lazyFetchedAtRef.current[ttlKey] = nowMs;
-        fetchWeeklyLeyendasBounded(50)
+        fetchWeeklyLeyendasBounded(100, { scope: 'all' })
           .then((leyendasLeaderboard) => {
             if (cancelled) return;
             setState((prev) => ({ ...prev, leyendasLeaderboard }));

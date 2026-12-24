@@ -32,6 +32,13 @@ import {
   type LeyendasTraitId,
 } from './leyendasTraits';
 import {
+  buildLeyendasCareerSummaryText,
+  buildLeyendasScoreBreakdown,
+  formatWeeklyCountdown,
+  getChileWeekInfo,
+} from './weeklyRanking';
+export { formatWeeklyCountdown, getChileWeekInfo };
+import {
   pickTemucoMatchCondition,
   type LeyendasMatchCondition,
 } from './leyendasWeather';
@@ -3657,87 +3664,30 @@ export function computeCreativeLegacyBanner(career: LeyendasCareerState): {
 export function calculateCareerLeaderboardScore(career: LeyendasCareerState): number {
   const uniqueClubs = new Set(career.stints.map((s) => s.team)).size;
   const totyCount = countTotyAwards(career.awards);
-  let score = 0;
-  score += career.maxOvr * 25;
-  score += career.trophies.length * 420;
-  score += career.awards.length * 260;
-  score += totyCount * 140;
-  score += career.caps * 65;
-  score += career.stats.g * 16 + career.stats.a * 11;
-  score += Math.round(career.stats.pts * 1.4 + career.stats.reb * 1.2 + career.stats.ast * 1.6 + career.stats.blk * 4 + career.stats.ace * 5);
-  if (career.climbedFromThirdToFirst) score += 600;
-  if (uniqueClubs === 1 && career.semestersPlayed >= 8) score += 350;
-  if (career.hasScholarship) score += 200;
-  if (career.postgradStage === 'MAGISTER') score += 150;
-  if (career.postgradStage === 'DOCTORADO') score += 350;
-  return Math.max(0, Math.min(100000, Math.round(score)));
-}
-
-/**
- * Returns the current Chile (America/Santiago) ISO week key ("YYYY-Www")
- * and milliseconds remaining until the next Monday 00:00 Chile time.
- */
-export function getChileWeekInfo(now: Date = new Date()): {
-  weekKey: string;
-  label: string;
-  msRemaining: number;
-} {
-  // Format date parts in America/Santiago safely
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Santiago',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  const parts = Object.fromEntries(fmt.formatToParts(now).map((p) => [p.type, p.value]));
-  const y = Number(parts.year) || now.getUTCFullYear();
-  const m = Number(parts.month) || now.getUTCMonth() + 1;
-  const d = Number(parts.day) || now.getUTCDate();
-  const hh = Number(parts.hour) || 0;
-  const mm = Number(parts.minute) || 0;
-  const ss = Number(parts.second) || 0;
-
-  // ISO week number calculation in UTC using Santiago wall date
-  const temp = new Date(Date.UTC(y, m - 1, d));
-  const dayNum = temp.getUTCDay() || 7; // Mon=1 .. Sun=7
-  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((temp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  const weekKey = `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
-
-  // Time remaining until next Monday 00:00 in Santiago
-  const daysLeft = 7 - dayNum;
-  const secondsPassedToday = hh * 3600 + mm * 60 + ss;
-  const secondsLeftToday = 86400 - secondsPassedToday;
-  const msRemaining = Math.max(0, (daysLeft * 86400 + secondsLeftToday) * 1000);
-
-  return {
-    weekKey,
-    label: `Semana ${String(weekNo).padStart(2, '0')} · ${temp.getUTCFullYear()}`,
-    msRemaining,
-  };
-}
-
-export function formatWeeklyCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  return `${days}d ${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  return buildLeyendasScoreBreakdown({
+    maxOvr: career.maxOvr,
+    titlesCount: career.trophies.length,
+    awardsCount: career.awards.length,
+    totyCount,
+    caps: career.caps,
+    semestersPlayed: career.semestersPlayed,
+    uniqueClubs,
+    stats: career.stats,
+    climbedFromThirdToFirst: career.climbedFromThirdToFirst,
+    hasScholarship: career.hasScholarship,
+    postgradStage: career.postgradStage,
+    sportKey: career.sportKey,
+  }).score;
 }
 
 export function buildWeeklyLeaderboardViews(
   entries: LeyendasLeaderboardEntry[],
   weekKey: string,
-  category: LeyendasRankingCategory
+  category: LeyendasRankingCategory,
+  scope: 'week' | 'all' = 'week'
 ): LeyendasLeaderboardEntry[] {
-  const weekly = entries.filter((e) => e.weekKey === weekKey);
-  const scoped = weekly.filter((e) => {
+  const base = scope === 'all' ? entries : entries.filter((e) => e.weekKey === weekKey);
+  const scoped = base.filter((e) => {
     if (category === 'general') return true;
     if (category === 'futbol-h') return e.sportKey === 'futbol' && e.branch === 'hombre';
     if (category === 'futbol-m') return e.sportKey === 'futbol' && e.branch === 'mujer';
@@ -3880,7 +3830,40 @@ export function buildLeaderboardEntryFromCareer(
   now: Date = new Date()
 ): LeyendasLeaderboardEntry {
   const legacy = computeCreativeLegacyBanner(career);
-  const score = calculateCareerLeaderboardScore(career);
+  const uniqueClubs = new Set(career.stints.map((s) => s.team)).size;
+  const totyCount = countTotyAwards(career.awards);
+  const indexResult = buildLeyendasScoreBreakdown({
+    maxOvr: career.maxOvr,
+    titlesCount: career.trophies.length,
+    awardsCount: career.awards.length,
+    totyCount,
+    caps: career.caps,
+    semestersPlayed: career.semestersPlayed,
+    uniqueClubs,
+    stats: career.stats,
+    climbedFromThirdToFirst: career.climbedFromThirdToFirst,
+    hasScholarship: career.hasScholarship,
+    postgradStage: career.postgradStage,
+    sportKey: career.sportKey,
+  });
+  const statsSummary =
+    career.sportKey === 'futbol'
+      ? `${career.stats.g}G · ${career.stats.a}A`
+      : career.sportKey === 'basquet'
+        ? `${career.stats.pts} PTS · ${career.stats.reb} REB · ${career.stats.ast} AST`
+        : `${career.stats.pts} PTS · ${career.stats.blk} BLQ · ${career.stats.ace} ACE`;
+  const summaryText = buildLeyendasCareerSummaryText({
+    playerName: career.playerName,
+    finalTeam: career.team.name,
+    career: career.career,
+    sportLabel: SPORT_CONFIG[career.sportKey].shortName,
+    semestersPlayed: career.semestersPlayed,
+    uniqueClubs,
+    titlesCount: career.trophies.length,
+    awardsCount: career.awards.length,
+    maxOvr: career.maxOvr,
+    statsSummary,
+  });
   const week = getChileWeekInfo(now);
   const cleanId = `ley_${uid.slice(0, 10)}_${now.getTime()}`;
 
@@ -3894,7 +3877,15 @@ export function buildLeaderboardEntryFromCareer(
     pos: career.pos.slice(0, 12),
     ovr: Math.round(career.ovr),
     maxOvr: Math.round(career.maxOvr),
-    score,
+    score: indexResult.score,
+    careerIndex: indexResult.careerIndex,
+    indexTier: indexResult.indexTier,
+    scoreBreakdown: indexResult.breakdown,
+    summaryText: summaryText.slice(0, 420),
+    hasScholarship: career.hasScholarship,
+    postgradStage: career.postgradStage,
+    climbedFromThirdToFirst: career.climbedFromThirdToFirst,
+    totyCount,
     legacyTitle: legacy.title.slice(0, 100),
     legacyDesc: legacy.subtitle.slice(0, 220),
     titlesCount: career.trophies.length,

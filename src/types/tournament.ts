@@ -560,6 +560,21 @@ export interface LeyendasLeaderboardEntry {
   awards: LeyendasAwardRecord[];
   weekKey: string;
   createdAt: string;
+  careerIndex?: number;
+  indexTier?: 'Leyenda UFRO' | 'Élite' | 'Referente' | 'Consolidado' | 'Promesa';
+  scoreBreakdown?: Array<{
+    key: string;
+    label: string;
+    valueLabel: string;
+    points: number;
+    weightPct: number;
+    category: 'titles' | 'performance' | 'awards' | 'progression' | 'milestones';
+  }>;
+  summaryText?: string;
+  hasScholarship?: boolean;
+  postgradStage?: 'PREGRADO' | 'MAGISTER' | 'DOCTORADO';
+  climbedFromThirdToFirst?: boolean;
+  totyCount?: number;
 }
 
 export type HomeFeaturedMode = 'champions' | 'auto' | 'match' | 'custom';

@@ -1,19 +1,27 @@
-import { useState } from 'react';
+import { useState, type DragEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   BookmarkCheck,
   Compass,
   Crown,
+  GripVertical,
   Link2,
   Save,
+  Scale,
+  ShieldAlert,
   Sparkles,
   Target,
+  X,
 } from 'lucide-react';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
+  type DtFcIqRole,
+  type DtPlayer,
+  type DtPlayerAttributes,
   type DtTacticalPreset,
   type DtTactics,
 } from '../../domain/dtCareer/types';
@@ -27,21 +35,49 @@ import {
 import { getTacticalPitchLayout } from '../../domain/dtCareer/matchSimEngine';
 import { computeLineupChemistry } from '../../domain/dtCareer/careerExtras';
 import {
-  getCategoryDisplayLabel,
-  getDefaultInstructionForPosition,
-  getInstructionCategoryForPosition,
-  getSuggestedInstructionsForPosition,
-  PLAYER_INSTRUCTIONS_BY_SPORT,
-  resolvePlayerInstruction,
-} from '../../domain/dtCareer/tacticsCatalog';
+  computeRoleAffinity,
+  FC_IQ_ROLE_MAP,
+  getDefaultRoleForPlayer,
+  getRolesForPosition,
+  isPlayerSuspended,
+  positionToGroup,
+} from '../../domain/dtCareer/fc27Features';
+import { resolvePlayerInstruction } from '../../domain/dtCareer/tacticsCatalog';
 
 interface DtTacticsTabProps {
   state: DtCareerState;
   onUpdateTactics: (nextTactics: DtTactics) => void;
+  onAssignRole?: (playerId: string, role: DtFcIqRole) => void;
 }
 
-export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
+const ATTR_LABELS: Array<{ key: keyof DtPlayerAttributes; label: string }> = [
+  { key: 'pace', label: 'RIT' },
+  { key: 'shooting', label: 'TIR' },
+  { key: 'passing', label: 'PAS' },
+  { key: 'dribbling', label: 'REG' },
+  { key: 'defending', label: 'DEF' },
+  { key: 'physical', label: 'FIS' },
+];
+
+function getFitnessRingColor(fitness: number): string {
+  if (fitness >= 75) return '#34d399';
+  if (fitness >= 50) return '#fbbf24';
+  return '#fb7185';
+}
+
+function getPositionGroupBadgeClass(pos: string): string {
+  const g = positionToGroup(pos);
+  if (g === 'ARQ') return 'bg-amber-500/15 text-amber-200 border-amber-400/30';
+  if (g === 'DEF') return 'bg-sky-500/15 text-sky-200 border-sky-400/30';
+  if (g === 'DEL') return 'bg-rose-500/15 text-rose-200 border-rose-400/30';
+  return 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30';
+}
+
+export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTacticsTabProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [compareBenchId, setCompareBenchId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [presetSavedNotice, setPresetSavedNotice] = useState<string | null>(null);
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -50,7 +86,6 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const squad = state.players.filter((p) => p.teamId === userClub.id);
   const playerMap = new Map(squad.map((p) => [p.id, p]));
 
-  // Always auto-fill any vacated starter slot (e.g. from a transfer/loan/release) with the best replacement
   const effectiveTactics = reconcileClubLineup(
     userClub.tactics,
     squad,
@@ -60,7 +95,9 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const starters = effectiveTactics.starterIds
     .map((id) => playerMap.get(id))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
-  const bench = squad.filter((p) => !effectiveTactics.starterIds.includes(p.id));
+  const bench = squad
+    .filter((p) => !effectiveTactics.starterIds.includes(p.id))
+    .sort((a, b) => b.ovr - a.ovr);
 
   const formations = getSportFormations(meta.sportType);
   const pitchCoords = getTacticalPitchLayout(
@@ -69,21 +106,13 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     starters.length
   );
   const chemistry = computeLineupChemistry(userClub, starters);
+  const avgStarterOvr =
+    starters.length > 0
+      ? Math.round((starters.reduce((s, p) => s + p.ovr, 0) / starters.length) * 10) / 10
+      : 0;
   const starterCoordById = new Map(
     starters.map((p, idx) => [p.id, pitchCoords[idx] ?? { x: 50, y: 50 }])
   );
-
-  const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[meta.sportType] ?? [];
-
-  const getInstructionFor = (playerId: string, position: string, idx: number) => {
-    const slotRoleGroup = pitchCoords[idx]?.roleGroup;
-    const saved = effectiveTactics.specialTasks.find((t) => t.playerId === playerId);
-    const raw =
-      saved?.instruction ??
-      saved?.task ??
-      getDefaultInstructionForPosition(meta.sportType, position, idx, slotRoleGroup);
-    return resolvePlayerInstruction(meta.sportType, raw, position, slotRoleGroup, idx);
-  };
 
   const reconcileSpecialTasks = (
     nextStarterIds: string[],
@@ -117,25 +146,8 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     return [...updatedStarters, ...preservedBench];
   };
 
-  const handleInstructionChange = (playerId: string, instructionId: string) => {
-    const idx = starters.findIndex((p) => p.id === playerId);
-    const p = idx >= 0 ? starters[idx] : playerMap.get(playerId);
-    const slotRoleGroup = idx >= 0 ? pitchCoords[idx]?.roleGroup : undefined;
-    const resolved = resolvePlayerInstruction(
-      meta.sportType,
-      instructionId,
-      p?.position,
-      slotRoleGroup,
-      idx
-    );
-    const filtered = effectiveTactics.specialTasks.filter((t) => t.playerId !== playerId);
-    onUpdateTactics({
-      ...effectiveTactics,
-      specialTasks: [...filtered, { playerId, instruction: resolved.id }],
-    });
-  };
-
   const injuredStarters = starters.filter((p) => p.injuredDaysRemaining > 0);
+  const suspendedStarters = starters.filter((p) => isPlayerSuspended(p));
 
   const handleAutoBestLineup = () => {
     const rebuilt = reconcileClubLineup(
@@ -145,29 +157,25 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
     );
     onUpdateTactics(rebuilt);
     setSelectedId(null);
+    setCompareBenchId(null);
   };
 
-  const handleSelectOrSwap = (clickedId: string) => {
-    if (!selectedId) {
-      setSelectedId(clickedId);
-      return;
-    }
-    if (selectedId === clickedId) {
+  const performSwap = (idA: string, idB: string) => {
+    if (idA === idB) {
       setSelectedId(null);
       return;
     }
-
     const sIds = [...effectiveTactics.starterIds];
     const bIds = bench.map((p) => p.id);
-    const idxAStart = sIds.indexOf(selectedId);
-    const idxBStart = sIds.indexOf(clickedId);
+    const idxAStart = sIds.indexOf(idA);
+    const idxBStart = sIds.indexOf(idB);
 
     if (idxAStart >= 0 && idxBStart >= 0) {
       [sIds[idxAStart], sIds[idxBStart]] = [sIds[idxBStart], sIds[idxAStart]];
-    } else if (idxAStart >= 0 && bIds.includes(clickedId)) {
-      sIds[idxAStart] = clickedId;
-    } else if (idxBStart >= 0 && bIds.includes(selectedId)) {
-      sIds[idxBStart] = selectedId;
+    } else if (idxAStart >= 0 && bIds.includes(idB)) {
+      sIds[idxAStart] = idB;
+    } else if (idxBStart >= 0 && bIds.includes(idA)) {
+      sIds[idxBStart] = idA;
     }
 
     const nextBench = squad.filter((p) => !sIds.includes(p.id)).map((p) => p.id);
@@ -184,37 +192,84 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
       specialTasks: reconciledTasks,
     });
     setSelectedId(null);
+    setCompareBenchId(null);
   };
 
+  const handleSelectOrSwap = (clickedId: string) => {
+    if (!selectedId) {
+      setSelectedId(clickedId);
+      setCompareBenchId(null);
+      return;
+    }
+    if (selectedId === clickedId) {
+      setSelectedId(null);
+      setCompareBenchId(null);
+      return;
+    }
+    performSwap(selectedId, clickedId);
+  };
+
+  // Drag & Drop handlers
+  const handleDragStart = (e: DragEvent, playerId: string) => {
+    setDraggingId(playerId);
+    try {
+      e.dataTransfer.setData('text/plain', playerId);
+      e.dataTransfer.effectAllowed = 'move';
+    } catch {
+      // ignore synthetic events
+    }
+  };
+
+  const handleDragOver = (e: DragEvent, targetId: string) => {
+    e.preventDefault();
+    if (draggingId && draggingId !== targetId) {
+      setDragOverId(targetId);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggingId(null);
+    setDragOverId(null);
+  };
+
+  const handleDropOn = (e: DragEvent, targetId: string) => {
+    e.preventDefault();
+    let sourceId = draggingId;
+    if (!sourceId) {
+      try {
+        sourceId = e.dataTransfer.getData('text/plain') || null;
+      } catch {
+        sourceId = null;
+      }
+    }
+    setDraggingId(null);
+    setDragOverId(null);
+    if (sourceId && sourceId !== targetId) {
+      performSwap(sourceId, targetId);
+    }
+  };
+
+  const selectedPlayer: DtPlayer | null = selectedId ? playerMap.get(selectedId) ?? null : null;
   const selectedStarterIdx = selectedId ? starters.findIndex((p) => p.id === selectedId) : -1;
   const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
+  const selectedIsBench = Boolean(selectedPlayer && !selectedStarter);
+  const selectedGroup = selectedPlayer ? positionToGroup(selectedPlayer.position) : null;
   const selectedSlot = selectedStarterIdx >= 0 ? pitchCoords[selectedStarterIdx] : undefined;
-  const selectedCategory = selectedStarter
-    ? getInstructionCategoryForPosition(
-        meta.sportType,
-        selectedStarter.position,
-        selectedSlot?.roleGroup,
-        selectedStarterIdx
-      )
-    : null;
-  const selectedSuggested = selectedStarter
-    ? getSuggestedInstructionsForPosition(
-        meta.sportType,
-        selectedStarter.position,
-        selectedSlot?.roleGroup,
-        selectedStarterIdx
-      )
-    : [];
-  const selectedCurrentInst = selectedStarter
-    ? getInstructionFor(selectedStarter.id, selectedStarter.position, selectedStarterIdx)
-    : null;
+  const comparePlayer: DtPlayer | null =
+    selectedStarter && compareBenchId ? bench.find((p) => p.id === compareBenchId) ?? null : null;
 
-  const pitchBg =
-    meta.sportType === 'futbol7'
-      ? '#0f3f2a'
-      : meta.sportType === 'voleibol'
-        ? '#1a2b44'
-        : '#3d2817';
+  // Sort bench so compatible replacements rise to the top when a starter is selected
+  const sortedBench = [...bench].sort((a, b) => {
+    if (selectedStarter && selectedGroup) {
+      const aMatch = positionToGroup(a.position) === selectedGroup ? 1 : 0;
+      const bMatch = positionToGroup(b.position) === selectedGroup ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+    }
+    const aAvail = a.injuredDaysRemaining === 0 && !isPlayerSuspended(a) ? 1 : 0;
+    const bAvail = b.injuredDaysRemaining === 0 && !isPlayerSuspended(b) ? 1 : 0;
+    if (aAvail !== bAvail) return bAvail - aAvail;
+    return b.ovr - a.ovr;
+  });
 
   const presets: DtTacticalPreset[] =
     effectiveTactics.presets && effectiveTactics.presets.length > 0
@@ -275,248 +330,259 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
   const activeCornerId =
     effectiveTactics.cornerTakerId ?? starters[Math.min(starters.length - 1, 2)]?.id ?? '';
 
+  const isSoccer = meta.sportType === 'futbol7';
+
   return (
-    <div className="space-y-5">
-      {/* Quick Tactical Plans (3 Presets) */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff] mr-1">
-            <BookmarkCheck className="w-3.5 h-3.5" />
-            <span>Planes Rápidos (1 clic en vivo)</span>
-          </span>
-          {presets.map((pr) => {
-            const isActive = pr.id === activePresetId;
-            return (
-              <button
-                key={pr.id}
-                type="button"
-                onClick={() => handleApplyPreset(pr)}
-                className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
-                }`}
-              >
-                {pr.name}{' '}
-                <span className="text-[10px] font-mono opacity-75">
-                  ({pr.formation} · {pr.mentality.slice(0, 3)})
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-2">
-          {presetSavedNotice && (
-            <span className="text-[11px] text-emerald-400 font-medium">{presetSavedNotice}</span>
-          )}
-          <button
-            type="button"
-            onClick={handleSaveToActivePreset}
-            className="min-h-[36px] px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5 text-[#a5b0ff]" />
-            <span>Guardar en Plan activo</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Controls Bar */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <label className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
-              Formación
-            </label>
-            <select
-              value={effectiveTactics.formation}
-              onChange={(e) => {
-                const nextFormation = e.target.value;
-                onUpdateTactics({
-                  ...effectiveTactics,
-                  formation: nextFormation,
-                  specialTasks: reconcileSpecialTasks(
-                    effectiveTactics.starterIds,
-                    nextFormation,
-                    effectiveTactics.specialTasks
-                  ),
-                });
-              }}
-              className="min-h-[40px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs font-medium text-white"
-            >
-              {formations.map((f) => (
-                <option key={f} value={f} className="bg-[#111117]">
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <span className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
-              Mentalidad
+    <div className="space-y-4">
+      {/* Compact Tactical Command Bar */}
+      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff] mr-1">
+              <BookmarkCheck className="w-3.5 h-3.5" />
+              <span>Planes</span>
             </span>
-            <div className="flex items-center gap-1.5">
-              {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
+            {presets.map((pr) => {
+              const isActive = pr.id === activePresetId;
+              return (
                 <button
-                  key={m}
+                  key={pr.id}
                   type="button"
-                  onClick={() => onUpdateTactics({ ...effectiveTactics, mentality: m })}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-medium border cursor-pointer ${
-                    effectiveTactics.mentality === m
+                  onClick={() => handleApplyPreset(pr)}
+                  className={`min-h-[34px] px-3 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
                       ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {m}
+                  {pr.name}{' '}
+                  <span className="text-[10px] font-mono opacity-75">({pr.formation})</span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
-          <div className="flex items-end">
+
+          <div className="flex items-center gap-2">
+            {presetSavedNotice && (
+              <span className="text-[11px] text-emerald-400 font-medium">{presetSavedNotice}</span>
+            )}
             <button
               type="button"
-              onClick={handleAutoBestLineup}
-              className="min-h-[40px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              onClick={handleSaveToActivePreset}
+              className="min-h-[34px] px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
-              <span>Mejor {meta.startersCount} titular</span>
+              <Save className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span>Guardar plan</span>
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" /> Natural
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-amber-400" /> Adaptable
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-rose-500" /> Fuera de puesto
-          </span>
-          <span className="hidden sm:inline text-zinc-600">|</span>
-          <span className="flex items-center gap-1.5">
-            <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff]" />
-            <span>
-              {selectedId
-                ? 'Toca otro jugador para permutar'
-                : 'Toca un titular para permutar o ajustar rol'}
-            </span>
-          </span>
+        <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
+                Formación
+              </label>
+              <select
+                value={effectiveTactics.formation}
+                onChange={(e) => {
+                  const nextFormation = e.target.value;
+                  onUpdateTactics({
+                    ...effectiveTactics,
+                    formation: nextFormation,
+                    specialTasks: reconcileSpecialTasks(
+                      effectiveTactics.starterIds,
+                      nextFormation,
+                      effectiveTactics.specialTasks
+                    ),
+                  });
+                }}
+                className="min-h-[38px] rounded-xl bg-[#111117] border border-white/[0.1] px-3 text-xs font-medium text-white focus:border-[#707ef9] focus:outline-none"
+              >
+                {formations.map((f) => (
+                  <option key={f} value={f} className="bg-[#111117]">
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <span className="block text-[10px] uppercase tracking-[0.1em] text-zinc-500 mb-1">
+                Mentalidad
+              </span>
+              <div className="inline-flex rounded-xl bg-[#111117] border border-white/[0.08] p-0.5">
+                {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onUpdateTactics({ ...effectiveTactics, mentality: m })}
+                    className={`min-h-[34px] px-3 rounded-[10px] text-xs font-medium transition-colors cursor-pointer ${
+                      effectiveTactics.mentality === m
+                        ? 'bg-[#707ef9] text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAutoBestLineup}
+              className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Mejor {meta.startersCount}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] uppercase tracking-[0.08em] text-zinc-500">OVR</span>
+              <span className="font-mono font-bold text-white text-base tabular-nums">
+                {avgStarterOvr}
+              </span>
+            </div>
+            <div className="h-5 w-px bg-white/[0.08]" />
+            <div className="flex items-center gap-2">
+              <Link2 className="w-3.5 h-3.5 text-[#a5b0ff]" />
+              <span className="font-mono font-bold text-[#c8ceff] text-base tabular-nums">
+                {chemistry.score}
+              </span>
+              <span className="text-[10px] font-mono text-emerald-400 hidden sm:inline tabular-nums">
+                +{chemistry.ovrBonus.toFixed(1)} OVR
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 
-      {injuredStarters.length > 0 && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
-          <span>
-            Tienes {injuredStarters.length} titular(es) con lesión activa (
-            {injuredStarters.map((p) => `${p.name} · ${p.injuredDaysRemaining}d`).join(', ')}).
-          </span>
+      {/* Urgent Alerts */}
+      {(injuredStarters.length > 0 || suspendedStarters.length > 0) && (
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-300" />
+            <span>
+              {suspendedStarters.length > 0 && (
+                <>
+                  <strong>{suspendedStarters.length} suspendido(s):</strong>{' '}
+                  {suspendedStarters.map((p) => p.name).join(', ')}.{' '}
+                </>
+              )}
+              {injuredStarters.length > 0 && (
+                <>
+                  <strong>{injuredStarters.length} lesionado(s):</strong>{' '}
+                  {injuredStarters.map((p) => `${p.name} (${p.injuredDaysRemaining}d)`).join(', ')}.
+                </>
+              )}
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleAutoBestLineup}
-            className="min-h-[34px] px-3 rounded-full bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-white text-xs font-medium cursor-pointer"
+            className="min-h-[32px] px-3 rounded-full bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/40 text-white text-xs font-medium cursor-pointer shrink-0"
           >
-            Reemplazar con sanos
+            Reemplazar con disponibles
           </button>
         </div>
       )}
 
-      {/* Lineup Chemistry & Duos Bar */}
-      <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-[#707ef9]/15 border border-[#707ef9]/40 flex flex-col items-center justify-center shrink-0">
-            <span className="text-sm font-mono font-bold text-white leading-none tabular-nums">
-              {chemistry.score}
-            </span>
-            <span className="text-[8px] font-mono uppercase text-[#a5b0ff] mt-0.5">QUÍM</span>
-          </div>
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-[#a5b0ff]" />
-                <span>Química Titular y Duplas</span>
-              </span>
-              <span className="text-[11px] font-mono text-emerald-400 tabular-nums">
-                +{chemistry.ovrBonus.toFixed(1)} OVR efectivo · +{(chemistry.passBonus * 100).toFixed(1)}% precisión pase
-              </span>
-            </div>
-            <div className="w-48 sm:w-64 h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-              <div
-                className={`h-full transition-all ${
-                  chemistry.score >= 78
-                    ? 'bg-emerald-400'
-                    : chemistry.score >= 58
-                      ? 'bg-[#707ef9]'
-                      : 'bg-amber-400'
-                }`}
-                style={{ width: `${chemistry.score}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {chemistry.topLinks.length === 0 ? (
-            <span className="text-[11px] text-zinc-500">
-              Alinea titulares repetidos o seleccionados UFRO para forjar duplas en cancha.
-            </span>
-          ) : (
-            chemistry.topLinks.map((lnk) => (
-              <span
-                key={`${lnk.playerAId}-${lnk.playerBId}`}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] border ${
-                  lnk.sameUfro
-                    ? 'bg-sky-500/12 border-sky-400/35 text-sky-200'
-                    : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
-                }`}
-              >
-                <span className="font-semibold">
-                  {lnk.playerAName.split(' ')[0]} + {lnk.playerBName.split(' ')[0]}
+      {/* MAIN TACTICAL WORKSPACE */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT: Visual Pitch with Drag & Drop */}
+        <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+          {selectedPlayer ? (
+            <div className="rounded-xl bg-[#707ef9]/15 border border-[#707ef9]/45 px-3.5 py-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-white min-w-0">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#c8ceff] shrink-0" />
+                <span className="truncate">
+                  Cambiando a <strong>#{selectedPlayer.dorsal} {selectedPlayer.name}</strong> (
+                  {selectedPlayer.position} · {selectedPlayer.ovr}) · Toca o arrastra sobre{' '}
+                  {selectedIsBench ? 'un titular en cancha' : 'un suplente u otro titular'}
                 </span>
-                <span className="font-mono opacity-80">({lnk.label})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId(null);
+                  setCompareBenchId(null);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Cancelar</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 px-0.5">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" /> Natural
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" /> Adaptable
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" /> Fuera
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                <GripVertical className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                Arrastra fichas o suplentes para cambiar
               </span>
-            ))
+            </div>
           )}
-        </div>
-      </div>
 
-      {/* Pitch + Bench + Custom Instructions Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT: Interactive 2D Pitch / Court */}
-        <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 sm:p-6">
           <div
-            className="relative w-full aspect-[4/5] sm:aspect-[5/4] rounded-xl overflow-hidden border border-white/[0.12]"
-            style={{ backgroundColor: pitchBg }}
+            className="relative w-full aspect-[4/5] sm:aspect-[5/4] rounded-2xl overflow-hidden border border-white/[0.14] shadow-inner"
+            style={
+              isSoccer
+                ? {
+                    backgroundColor: '#0c3b26',
+                    backgroundImage:
+                      'repeating-linear-gradient(180deg, rgba(255,255,255,0.035) 0%, rgba(255,255,255,0.035) 12.5%, transparent 12.5%, transparent 25%), radial-gradient(ellipse at 50% 45%, rgba(52,211,153,0.14) 0%, rgba(5,18,12,0.55) 100%)',
+                  }
+                : meta.sportType === 'voleibol'
+                  ? {
+                      backgroundColor: '#172944',
+                      backgroundImage:
+                        'radial-gradient(ellipse at 50% 50%, rgba(56,189,248,0.12) 0%, rgba(10,16,28,0.55) 100%)',
+                    }
+                  : {
+                      backgroundColor: '#3a2616',
+                      backgroundImage:
+                        'radial-gradient(ellipse at 50% 50%, rgba(251,191,36,0.12) 0%, rgba(20,12,7,0.55) 100%)',
+                    }
+            }
           >
-            {/* Sport Lines SVG */}
+            {/* Markings */}
             <svg
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
-              className="absolute inset-0 w-full h-full opacity-35 pointer-events-none"
+              className="absolute inset-0 w-full h-full opacity-40 pointer-events-none"
             >
-              <rect
-                x="4"
-                y="4"
-                width="92"
-                height="92"
-                fill="none"
-                stroke="#ffffff"
-                strokeWidth="0.7"
-              />
-              <line x1="4" y1="50" x2="96" y2="50" stroke="#ffffff" strokeWidth="0.6" />
-              {meta.sportType === 'futbol7' && (
+              <rect x="4" y="4" width="92" height="92" rx="1" fill="none" stroke="#ffffff" strokeWidth="0.65" />
+              <line x1="4" y1="50" x2="96" y2="50" stroke="#ffffff" strokeWidth="0.55" />
+              {isSoccer && (
                 <>
-                  <circle cx="50" cy="50" r="10" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                  <rect x="26" y="4" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                  <rect x="26" y="82" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <circle cx="50" cy="50" r="10.5" fill="none" stroke="#ffffff" strokeWidth="0.55" />
+                  <circle cx="50" cy="50" r="0.9" fill="#ffffff" />
+                  <rect x="24" y="4" width="52" height="15" fill="none" stroke="#ffffff" strokeWidth="0.55" />
+                  <rect x="37" y="4" width="26" height="6" fill="none" stroke="#ffffff" strokeWidth="0.45" />
+                  <circle cx="50" cy="14" r="0.7" fill="#ffffff" />
+                  <rect x="24" y="81" width="52" height="15" fill="none" stroke="#ffffff" strokeWidth="0.55" />
+                  <rect x="37" y="90" width="26" height="6" fill="none" stroke="#ffffff" strokeWidth="0.45" />
+                  <circle cx="50" cy="86" r="0.7" fill="#ffffff" />
                 </>
               )}
               {(meta.sportType === 'basquetbol' || meta.sportType === 'basquetbol3x3') && (
                 <>
-                  <circle cx="50" cy="50" r="9" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                  <rect x="34" y="4" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                  <rect x="34" y="78" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
+                  <circle cx="50" cy="50" r="9" fill="none" stroke="#ffffff" strokeWidth="0.55" />
+                  <rect x="34" y="4" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.55" />
+                  <rect x="34" y="78" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.55" />
                 </>
               )}
               {meta.sportType === 'voleibol' && (
@@ -527,7 +593,12 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               )}
             </svg>
 
-            {/* Chemistry Duo Links SVG Overlay */}
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-center">
+              <span className="font-mono text-2xl sm:text-3xl font-bold tracking-[0.22em] text-white/[0.08] select-none">
+                {effectiveTactics.formation}
+              </span>
+            </div>
+
             {chemistry.topLinks.length > 0 && (
               <svg
                 viewBox="0 0 100 100"
@@ -547,7 +618,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                       y2={b.y}
                       stroke={lnk.sameUfro ? '#38bdf8' : '#34d399'}
                       strokeOpacity="0.65"
-                      strokeWidth={lnk.sameUfro ? '0.9' : '0.75'}
+                      strokeWidth={lnk.sameUfro ? '0.95' : '0.8'}
                       strokeDasharray={lnk.sameUfro ? undefined : '2.2 1.6'}
                     />
                   );
@@ -555,7 +626,7 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               </svg>
             )}
 
-            {/* Starter Tokens */}
+            {/* Draggable Starter Tokens */}
             {starters.map((p, idx) => {
               const coord = pitchCoords[idx] ?? {
                 x: 50,
@@ -564,7 +635,15 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
                 roleGroup: 'MID' as const,
               };
               const isSelected = selectedId === p.id;
-              const inst = getInstructionFor(p.id, p.position, idx);
+              const isDragging = draggingId === p.id;
+              const isDropTarget = dragOverId === p.id && draggingId !== p.id;
+              const activeRefGroup =
+                draggingId && playerMap.get(draggingId)
+                  ? positionToGroup(playerMap.get(draggingId)!.position)
+                  : selectedGroup;
+              const isCompatibleTarget =
+                Boolean((selectedPlayer || draggingId) && !isSelected && !isDragging && activeRefGroup) &&
+                positionToGroup(p.position) === activeRefGroup;
               const affinity = getPositionAffinity(
                 meta.sportType,
                 p.position,
@@ -573,168 +652,155 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               );
               const form = getPlayerFormInfo(p);
               const isCaptain = activeCaptainId === p.id;
+              const suspended = isPlayerSuspended(p);
+              const injured = p.injuredDaysRemaining > 0;
+              const validRoles = getRolesForPosition(p.position);
+              const roleId =
+                p.assignedRole && validRoles.some((r) => r.id === p.assignedRole)
+                  ? p.assignedRole
+                  : getDefaultRoleForPlayer(p);
+              const roleMeta = FC_IQ_ROLE_MAP[roleId];
+              const roleAff = computeRoleAffinity(p, roleId);
+              const fitnessColor = getFitnessRingColor(p.fitness);
+              const ringDeg = Math.max(12, Math.min(360, Math.round((p.fitness / 100) * 360)));
               const affinityDotClass =
                 affinity.level === 'NATURAL'
                   ? 'bg-emerald-400 border-emerald-950'
                   : affinity.level === 'ADAPTABLE'
                     ? 'bg-amber-400 border-amber-950'
                     : 'bg-rose-500 border-rose-950';
+
               return (
                 <button
                   key={p.id}
                   type="button"
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, p.id)}
+                  onDragOver={(e) => handleDragOver(e, p.id)}
+                  onDragLeave={() => setDragOverId((curr) => (curr === p.id ? null : curr))}
+                  onDrop={(e) => handleDropOn(e, p.id)}
+                  onDragEnd={handleDragEnd}
                   onClick={() => handleSelectOrSwap(p.id)}
                   style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
-                  title={`${p.name} (${p.position}) · Afinidad: ${affinity.label} · ${form.label}`}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-pointer"
+                  title={`Arrastra o toca · ${p.name} (${p.position}) · ${affinity.label} · Físico ${p.fitness}%`}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-grab active:cursor-grabbing focus:outline-none transition-opacity ${
+                    isDragging ? 'opacity-40' : 'opacity-100'
+                  }`}
                 >
                   <div className="relative">
                     <div
-                      style={{
-                        backgroundColor: isSelected ? '#ffffff' : state.settings.primaryColor,
-                        color: isSelected ? '#050507' : '#ffffff',
-                      }}
-                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-md transition-transform ${
-                        isSelected
-                          ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
-                          : 'border-white/85 group-hover:scale-105'
+                      className={`p-[3px] rounded-full transition-transform duration-150 ${
+                        isDropTarget
+                          ? 'scale-125 ring-4 ring-emerald-400 shadow-emerald-400/50 shadow-xl'
+                          : isSelected
+                            ? 'scale-110 ring-2 ring-[#c8ceff]'
+                            : isCompatibleTarget
+                              ? 'scale-105 ring-2 ring-emerald-400/90 animate-pulse'
+                              : 'group-hover:scale-105'
                       }`}
+                      style={{
+                        background: `conic-gradient(${fitnessColor} ${ringDeg}deg, rgba(255,255,255,0.16) 0deg)`,
+                      }}
                     >
-                      <span className="text-xs font-mono font-bold leading-none tabular-nums">
-                        {p.dorsal}
-                      </span>
-                      <span className="text-[9px] font-mono opacity-95 leading-none mt-0.5 tabular-nums flex items-center gap-0.5">
-                        {p.ovr}
-                        {form.state === 'EN_RACHA' && (
-                          <ArrowUp className="w-2.5 h-2.5 text-emerald-300" />
-                        )}
-                        {form.state === 'BAJO' && (
-                          <ArrowDown className="w-2.5 h-2.5 text-rose-300" />
-                        )}
-                      </span>
+                      <div
+                        style={{
+                          backgroundColor: isSelected ? '#ffffff' : state.settings.primaryColor,
+                          color: isSelected ? '#050507' : '#ffffff',
+                        }}
+                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-black/40 flex flex-col items-center justify-center shadow-lg"
+                      >
+                        <span className="text-xs sm:text-[13px] font-mono font-bold leading-none tabular-nums">
+                          {p.dorsal}
+                        </span>
+                        <span className="text-[9px] font-mono opacity-95 leading-none mt-0.5 tabular-nums flex items-center gap-0.5">
+                          {p.ovr}
+                          {form.state === 'EN_RACHA' && (
+                            <ArrowUp className="w-2.5 h-2.5 text-emerald-300" />
+                          )}
+                          {form.state === 'BAJO' && (
+                            <ArrowDown className="w-2.5 h-2.5 text-rose-300" />
+                          )}
+                        </span>
+                      </div>
                     </div>
-                    {/* Position Affinity Dot */}
+
                     <span
                       className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border-2 ${affinityDotClass}`}
                       aria-label={`Afinidad ${affinity.label}`}
                     />
-                    {/* Captain Armband */}
                     {isCaptain && (
                       <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-400 text-[#050507] text-[9px] font-mono font-bold flex items-center justify-center shadow">
                         C
                       </span>
                     )}
+                    {(suspended || injured) && (
+                      <span
+                        title={suspended ? 'Suspendido' : `Lesión ${p.injuredDaysRemaining}d`}
+                        className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center shadow ring-1 ring-black"
+                      >
+                        !
+                      </span>
+                    )}
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-black/80 text-[10px] font-semibold text-white max-w-[114px] truncate">
-                    {p.name.split(' ')[0]} · {coord.label ?? p.position}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[9px] font-bold text-[#dbe0ff] max-w-[114px] truncate">
-                    {inst.shortLabel}
-                  </span>
+
+                  {isDropTarget ? (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-400 text-[#050507] text-[10px] font-bold shadow">
+                      Soltar aquí
+                    </span>
+                  ) : (
+                    <>
+                      <span className="px-2 py-0.5 rounded-md bg-black/85 backdrop-blur-sm text-[10px] font-semibold text-white max-w-[116px] truncate shadow">
+                        {p.name.split(' ')[0]} · {coord.label ?? p.position}
+                      </span>
+                      {roleMeta && (
+                        <span
+                          className={`px-1.5 py-[1px] rounded text-[9px] font-bold max-w-[116px] truncate border shadow ${
+                            roleAff.affinity === '++'
+                              ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-200'
+                              : roleAff.affinity === '+'
+                                ? 'bg-[#171b38]/90 border-[#707ef9]/60 text-[#dbe0ff]'
+                                : 'bg-black/75 border-white/20 text-zinc-200'
+                          }`}
+                        >
+                          {roleMeta.shortLabel}
+                          {roleAff.affinity === '++' ? '++' : roleAff.affinity === '+' ? '+' : ''}
+                        </span>
+                      )}
+                    </>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          {/* Captain & Set-Piece Takers Card */}
-          <div className="mt-4 rounded-xl bg-[#111117] border border-white/[0.08] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-white">
-                <Crown className="w-3.5 h-3.5 text-amber-400" />
-                <span>
-                  {meta.sportType === 'futbol7'
-                    ? 'Capitanía y Balón Parado'
-                    : 'Capitanía y Ejecutor Decisivo'}
-                </span>
-              </div>
-              <span className="text-[10px] text-zinc-500">
-                El capitán aporta +moral y liderazgo en cancha
+          {chemistry.topLinks.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] uppercase tracking-[0.08em] text-zinc-500 mr-1">
+                Duplas:
               </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
-                  Capitán del equipo
-                </label>
-                <select
-                  value={activeCaptainId}
-                  onChange={(e) =>
-                    onUpdateTactics({ ...effectiveTactics, captainId: e.target.value })
-                  }
-                  className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
+              {chemistry.topLinks.map((lnk) => (
+                <span
+                  key={`${lnk.playerAId}-${lnk.playerBId}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
+                    lnk.sameUfro
+                      ? 'bg-sky-500/12 border-sky-400/35 text-sky-200'
+                      : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                  }`}
                 >
-                  {squad.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-[#09090d]">
-                      #{p.dorsal} {p.name} ({p.position} · {p.ovr})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
-                  {meta.sportType === 'futbol7' ? 'Pateador de Penales' : 'Lanzador de Tiros Libres / Clutch'}
-                </label>
-                <select
-                  value={activePenaltyId}
-                  onChange={(e) =>
-                    onUpdateTactics({ ...effectiveTactics, penaltyTakerId: e.target.value })
-                  }
-                  className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
-                >
-                  {squad.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-[#09090d]">
-                      #{p.dorsal} {p.name} ({p.position} · {p.ovr})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {meta.sportType === 'futbol7' && (
-                <>
-                  <div>
-                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
-                      Ejecutor de Tiros Libres
-                    </label>
-                    <select
-                      value={activeFreeKickId}
-                      onChange={(e) =>
-                        onUpdateTactics({ ...effectiveTactics, freeKickTakerId: e.target.value })
-                      }
-                      className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
-                    >
-                      {squad.map((p) => (
-                        <option key={p.id} value={p.id} className="bg-[#09090d]">
-                          #{p.dorsal} {p.name} ({p.position} · {p.ovr})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
-                      Ejecutor de Córners
-                    </label>
-                    <select
-                      value={activeCornerId}
-                      onChange={(e) =>
-                        onUpdateTactics({ ...effectiveTactics, cornerTakerId: e.target.value })
-                      }
-                      className="w-full min-h-[36px] rounded-lg bg-[#09090d] border border-white/[0.1] px-2.5 text-xs text-white"
-                    >
-                      {squad.map((p) => (
-                        <option key={p.id} value={p.id} className="bg-[#09090d]">
-                          #{p.dorsal} {p.name} ({p.position} · {p.ovr})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              )}
+                  <span className="font-semibold">
+                    {lnk.playerAName.split(' ')[0]} + {lnk.playerBName.split(' ')[0]}
+                  </span>
+                  <span className="font-mono opacity-80">({lnk.label})</span>
+                </span>
+              ))}
             </div>
-          </div>
+          )}
         </div>
 
-        {/* RIGHT: Selected Starter Instruction Detail + Bench + All Starter Instructions */}
+        {/* RIGHT: Unified Role Inspector + Comparator + Draggable Bench */}
         <div className="lg:col-span-5 space-y-4">
-          {selectedStarter && selectedCurrentInst && (() => {
+          {/* Unified Selected Starter Role Inspector */}
+          {selectedStarter && (() => {
             const selAffinity = getPositionAffinity(
               meta.sportType,
               selectedStarter.position,
@@ -742,222 +808,437 @@ export function DtTacticsTab({ state, onUpdateTactics }: DtTacticsTabProps) {
               selectedStarterIdx
             );
             const selForm = getPlayerFormInfo(selectedStarter);
+            const roles = getRolesForPosition(selectedStarter.position);
+            const currentRole =
+              selectedStarter.assignedRole && roles.some((r) => r.id === selectedStarter.assignedRole)
+                ? selectedStarter.assignedRole
+                : getDefaultRoleForPlayer(selectedStarter);
+
             return (
-            <div className="rounded-2xl bg-[#111321] border border-[#707ef9]/45 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Compass className="w-4 h-4 text-[#a5b0ff] shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-white truncate">
-                      #{selectedStarter.dorsal} {selectedStarter.name}
-                    </p>
-                    <p className="text-[11px] text-zinc-400">
-                      Zona {selectedSlot?.label ?? selectedStarter.position} · OVR {selectedStarter.ovr} · Físico {selectedStarter.fitness}%
-                    </p>
+              <div className="rounded-2xl bg-[#111321] border border-[#707ef9]/50 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Compass className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        #{selectedStarter.dorsal} {selectedStarter.name}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 tabular-nums">
+                        {selectedSlot?.label ?? selectedStarter.position} · OVR {selectedStarter.ovr} · Físico {selectedStarter.fitness}% · Ritmo {selectedStarter.sharpness ?? 65}%
+                      </p>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(null);
+                      setCompareBenchId(null);
+                    }}
+                    className="text-[11px] text-zinc-300 hover:text-white px-2.5 py-1 rounded-full bg-white/10 cursor-pointer shrink-0"
+                  >
+                    Listo
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(null)}
-                  className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5 cursor-pointer"
-                >
-                  Listo
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
-                    selAffinity.level === 'NATURAL'
-                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                      : selAffinity.level === 'ADAPTABLE'
-                        ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                        : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
-                  }`}
-                >
-                  <Target className="w-3 h-3" />
-                  <span>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                      selAffinity.level === 'NATURAL'
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : selAffinity.level === 'ADAPTABLE'
+                          ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                          : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                    }`}
+                  >
+                    <Target className="w-3 h-3" />
                     {selAffinity.label} ({Math.round(selAffinity.multiplier * 100)}%)
                   </span>
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
-                    selForm.state === 'EN_RACHA'
-                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                      : selForm.state === 'BAJO'
-                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
-                        : 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
-                  }`}
-                >
-                  {selForm.label}
-                </span>
-                {selectedStarter.isSeleccionadoUfro && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200 font-mono text-[10px]">
-                    Sel. UFRO
-                  </span>
-                )}
-              </div>
-
-              {selectedCategory && (
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.1em] text-[#a5b0ff] px-0.5">
-                  <span>
-                    Roles de {getCategoryDisplayLabel(meta.sportType, selectedCategory)}
-                  </span>
-                  <span className="font-mono text-zinc-400 tabular-nums">
-                    {selectedSuggested.length} opciones
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-zinc-300">
+                    {selForm.label}
                   </span>
                 </div>
-              )}
 
-              <div className="grid grid-cols-1 gap-1.5 max-h-[300px] overflow-y-auto pr-1">
-                {selectedSuggested.map((opt) => {
-                  const active = selectedCurrentInst.id === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleInstructionChange(selectedStarter.id, opt.id)}
-                      className={`text-left rounded-xl px-3 py-2 border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                          : 'bg-[#0c0c12] border-white/[0.08] text-zinc-300 hover:border-white/25'
-                      }`}
-                    >
-                      <p className="text-xs font-semibold">{opt.label}</p>
-                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
-                        {opt.description}
-                      </p>
-                    </button>
-                  );
-                })}
+                {/* Unified Tactical Role Selector */}
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#a5b0ff]">
+                    Rol táctico en cancha
+                  </p>
+                  <div className={`grid gap-1.5 ${roles.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                    {roles.map((r) => {
+                      const active = currentRole === r.id;
+                      const aff = computeRoleAffinity(selectedStarter, r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => onAssignRole?.(selectedStarter.id, r.id)}
+                          className={`rounded-xl px-2.5 py-2 border text-left transition-colors cursor-pointer ${
+                            active
+                              ? aff.affinity === '++'
+                                ? 'bg-emerald-500/20 border-emerald-400/60 text-white'
+                                : 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                              : 'bg-[#0c0c12] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold truncate">{r.label}</span>
+                            <span
+                              className={`text-[9px] font-mono font-bold ${
+                                aff.affinity === '++'
+                                  ? 'text-emerald-300'
+                                  : aff.affinity === '+'
+                                    ? 'text-[#c8ceff]'
+                                    : 'text-zinc-500'
+                              }`}
+                            >
+                              {aff.affinity === '++' ? '++' : aff.affinity === '+' ? '+' : '—'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
             );
           })()}
 
-          {/* Bench */}
+          {/* Side-by-Side Titular vs Suplente Comparator */}
+          {selectedStarter && comparePlayer && (() => {
+            const subPosAff = getPositionAffinity(
+              meta.sportType,
+              comparePlayer.position,
+              selectedSlot?.roleGroup,
+              selectedStarterIdx
+            );
+            const stRoleAff = computeRoleAffinity(selectedStarter);
+            const subRoleAff = computeRoleAffinity(comparePlayer);
+            return (
+              <div className="rounded-2xl bg-[#0e1518] border border-emerald-400/35 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-200">
+                    <Scale className="w-3.5 h-3.5" />
+                    <span>Comparador Titular vs. Suplente</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCompareBenchId(null)}
+                    className="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center text-[11px] border-b border-white/[0.06] pb-2">
+                  <div className="text-left min-w-0">
+                    <p className="font-semibold text-white truncate">
+                      {selectedStarter.name.split(' ')[0]}
+                    </p>
+                    <p className="text-[10px] text-zinc-400">
+                      Titular · {stRoleAff.label}
+                    </p>
+                  </div>
+                  <div className="self-center text-[10px] font-mono text-zinc-500">VS</div>
+                  <div className="text-right min-w-0">
+                    <p className="font-semibold text-emerald-300 truncate">
+                      {comparePlayer.name.split(' ')[0]}
+                    </p>
+                    <p className="text-[10px] text-zinc-400">
+                      {subPosAff.label} · {subRoleAff.label}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-[11px] font-mono tabular-nums">
+                  {[
+                    { label: 'OVR', a: selectedStarter.ovr, b: comparePlayer.ovr },
+                    { label: 'FÍS', a: selectedStarter.fitness, b: comparePlayer.fitness },
+                    ...ATTR_LABELS.map((attr) => ({
+                      label: attr.label,
+                      a: selectedStarter.attributes?.[attr.key] ?? selectedStarter.ovr,
+                      b: comparePlayer.attributes?.[attr.key] ?? comparePlayer.ovr,
+                    })),
+                  ].map((row) => {
+                    const diff = row.b - row.a;
+                    return (
+                      <div key={row.label} className="grid grid-cols-3 items-center gap-2">
+                        <span className="text-left text-zinc-200 font-semibold">{row.a}</span>
+                        <span className="text-center text-[10px] text-zinc-500">{row.label}</span>
+                        <span
+                          className={`text-right font-semibold ${
+                            diff > 0
+                              ? 'text-emerald-300'
+                              : diff < 0
+                                ? 'text-rose-300'
+                                : 'text-zinc-300'
+                          }`}
+                        >
+                          {row.b}{' '}
+                          <span className="text-[9px] opacity-80">
+                            ({diff > 0 ? `+${diff}` : diff})
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => performSwap(selectedStarter.id, comparePlayer.id)}
+                  className="w-full min-h-[36px] rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#050507] text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Confirmar cambio ({comparePlayer.name.split(' ')[0]} entra por{' '}
+                  {selectedStarter.name.split(' ')[0]})
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Interactive Draggable Bench */}
           <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
-              <h3 className="text-sm font-medium text-white">Banca de Suplentes</h3>
-              <span className="text-xs font-mono text-zinc-500 tabular-nums">
-                {bench.length} jugadores
+            <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 bg-[#09090d]">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Banca de Suplentes</h3>
+                <p className="text-[10px] text-zinc-500">
+                  {selectedStarter
+                    ? `Ordenados por compatibilidad con ${selectedStarter.position}`
+                    : 'Arrastra hacia la cancha o toca para cambiar'}
+                </p>
+              </div>
+              <span className="text-xs font-mono text-zinc-400 tabular-nums px-2 py-0.5 rounded-full bg-white/[0.05]">
+                {bench.length}
               </span>
             </div>
-            <div className="divide-y divide-white/[0.06] max-h-[240px] overflow-y-auto">
-              {bench.length === 0 ? (
+
+            <div className="divide-y divide-white/[0.06] max-h-[390px] overflow-y-auto">
+              {sortedBench.length === 0 ? (
                 <p className="p-5 text-xs text-zinc-500">Sin suplentes disponibles.</p>
               ) : (
-                bench.map((p) => {
+                sortedBench.map((p) => {
                   const isSel = selectedId === p.id;
+                  const isDragging = draggingId === p.id;
+                  const isDropTarget = dragOverId === p.id && draggingId !== p.id;
+                  const sameGroup =
+                    Boolean(selectedStarter && selectedGroup) &&
+                    positionToGroup(p.position) === selectedGroup;
+                  const ovrDelta = selectedStarter ? p.ovr - selectedStarter.ovr : null;
+                  const suspended = isPlayerSuspended(p);
+                  const injured = p.injuredDaysRemaining > 0;
+                  const isComparing = compareBenchId === p.id;
+
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, p.id)}
+                      onDragOver={(e) => handleDragOver(e, p.id)}
+                      onDragLeave={() => setDragOverId((curr) => (curr === p.id ? null : curr))}
+                      onDrop={(e) => handleDropOn(e, p.id)}
+                      onDragEnd={handleDragEnd}
                       onClick={() => handleSelectOrSwap(p.id)}
-                      className={`w-full px-5 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                        isSel ? 'bg-[#707ef9]/25' : 'hover:bg-white/[0.03]'
+                      className={`px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-grab active:cursor-grabbing ${
+                        isDragging
+                          ? 'opacity-40'
+                          : isDropTarget
+                            ? 'bg-emerald-500/20 ring-1 ring-inset ring-emerald-400'
+                            : isSel
+                              ? 'bg-[#707ef9]/25'
+                              : sameGroup
+                                ? 'bg-emerald-500/[0.06] hover:bg-emerald-500/[0.12]'
+                                : 'hover:bg-white/[0.03]'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-7 text-xs font-mono text-zinc-400 tabular-nums">
-                          #{p.dorsal}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <GripVertical className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                        <span
+                          className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${getPositionGroupBadgeClass(p.position)}`}
+                        >
+                          {p.position.slice(0, 3).toUpperCase()}
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <p className="text-xs font-medium text-white truncate">{p.name}</p>
-                            {p.isSeleccionadoUfro && (
-                              <span className="text-[9px] font-mono text-sky-300 shrink-0">UFRO</span>
+                            <p className="text-xs font-medium text-white truncate">
+                              #{p.dorsal} {p.name}
+                            </p>
+                            {sameGroup && (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0">
+                                Ideal
+                              </span>
+                            )}
+                            {suspended && (
+                              <ShieldAlert className="w-3 h-3 text-rose-400 shrink-0" />
                             )}
                           </div>
-                          <p className="text-[11px] text-zinc-500">
-                            {p.position} · Físico {p.fitness}%
-                            {p.injuredDaysRemaining > 0 ? ` · Lesión ${p.injuredDaysRemaining}d` : ''}
-                          </p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <div className="w-14 h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className="h-full rounded-full"
+                                style={{
+                                  width: `${Math.max(5, Math.min(100, p.fitness))}%`,
+                                  backgroundColor: getFitnessRingColor(p.fitness),
+                                }}
+                              />
+                            </div>
+                            <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                              {p.fitness}%
+                            </span>
+                            {injured && (
+                              <span className="text-[10px] text-rose-300">
+                                Lesión {p.injuredDaysRemaining}d
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                      <span className="text-xs font-mono font-semibold text-[#c8ceff] tabular-nums">
-                        {p.ovr}
-                      </span>
-                    </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="text-right mr-0.5">
+                          <p className="text-xs font-mono font-bold text-[#c8ceff] tabular-nums leading-none">
+                            {p.ovr}
+                          </p>
+                          {ovrDelta !== null && (
+                            <p
+                              className={`text-[10px] font-mono font-semibold tabular-nums mt-0.5 ${
+                                ovrDelta > 0
+                                  ? 'text-emerald-400'
+                                  : ovrDelta < 0
+                                    ? 'text-rose-400'
+                                    : 'text-zinc-500'
+                              }`}
+                            >
+                              {ovrDelta > 0 ? `+${ovrDelta}` : ovrDelta === 0 ? '=' : ovrDelta}
+                            </p>
+                          )}
+                        </div>
+                        {selectedStarter && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompareBenchId((curr) => (curr === p.id ? null : p.id));
+                              }}
+                              title="Comparar titular vs suplente"
+                              aria-label={`Comparar con ${p.name}`}
+                              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                isComparing
+                                  ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                                  : 'bg-white/[0.05] border-white/[0.1] text-zinc-300 hover:text-white'
+                              }`}
+                            >
+                              <Scale className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                performSwap(selectedStarter.id, p.id);
+                              }}
+                              className={`px-2 py-1.5 rounded-lg text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                sameGroup
+                                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100 hover:bg-emerald-500/35'
+                                  : 'bg-white/[0.06] border-white/[0.12] text-zinc-200 hover:bg-white/[0.14]'
+                              }`}
+                            >
+                              Cambiar
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   );
                 })
               )}
             </div>
           </div>
 
-          {/* All Starters Custom Instructions Matrix */}
-          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-5 space-y-3">
+          {/* Captain & Set-Piece Takers */}
+          <div className="rounded-2xl bg-[#0c0c10] border border-white/[0.08] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-white">
-                <Sparkles className="w-3.5 h-3.5 text-[#a5b0ff]" />
-                <span>Instrucciones Personalizadas (Titulares)</span>
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <Crown className="w-3.5 h-3.5 text-amber-400" />
+                <span>{isSoccer ? 'Capitanía y Balón Parado' : 'Capitanía y Ejecutor'}</span>
               </div>
-              <span className="text-[10px] text-zinc-500">Impacto directo en cancha</span>
+              <span className="text-[10px] text-zinc-500">+moral en cancha</span>
             </div>
-            <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
-              {starters.map((p, idx) => {
-                const coord = pitchCoords[idx];
-                const slotRoleGroup = coord?.roleGroup;
-                const current = getInstructionFor(p.id, p.position, idx);
-                const category = getInstructionCategoryForPosition(
-                  meta.sportType,
-                  p.position,
-                  slotRoleGroup,
-                  idx
-                );
-                const suggested = getSuggestedInstructionsForPosition(
-                  meta.sportType,
-                  p.position,
-                  slotRoleGroup,
-                  idx
-                );
-                const others =
-                  meta.sportType === 'futbol7'
-                    ? []
-                    : allSportInstructions.filter(
-                        (opt) => !suggested.some((s) => s.id === opt.id)
-                      );
-                return (
-                  <div
-                    key={p.id}
-                    className="rounded-xl bg-[#111117] border border-white/[0.06] p-2.5 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-zinc-200 font-medium truncate max-w-[140px]">
-                        <span className="text-[#a5b0ff] font-mono mr-1">
-                          {coord?.label ?? p.position}
-                        </span>
-                        #{p.dorsal} {p.name.split(' ')[0]}
-                      </span>
-                      <select
-                        value={current.id}
-                        onChange={(e) => handleInstructionChange(p.id, e.target.value)}
-                        className="rounded-lg bg-[#09090d] border border-white/[0.12] px-2.5 py-1.5 text-[11px] text-white max-w-[195px]"
-                      >
-                        <optgroup
-                          label={`${getCategoryDisplayLabel(meta.sportType, category)} (${suggested.length})`}
-                          className="bg-[#09090d]"
-                        >
-                          {suggested.map((opt) => (
-                            <option key={opt.id} value={opt.id} className="bg-[#09090d]">
-                              {opt.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                        {others.length > 0 && (
-                          <optgroup label="Otras instrucciones" className="bg-[#09090d]">
-                            {others.map((opt) => (
-                              <option key={opt.id} value={opt.id} className="bg-[#09090d]">
-                                {opt.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </select>
-                    </div>
-                    <p className="text-[10px] text-zinc-400 leading-snug">{current.description}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                  Capitán
+                </label>
+                <select
+                  value={activeCaptainId}
+                  onChange={(e) =>
+                    onUpdateTactics({ ...effectiveTactics, captainId: e.target.value })
+                  }
+                  className="w-full min-h-[34px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-[11px] text-white"
+                >
+                  {squad.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[#111117]">
+                      #{p.dorsal} {p.name} ({p.ovr})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                  {isSoccer ? 'Penales' : 'Tiros Libres / Clutch'}
+                </label>
+                <select
+                  value={activePenaltyId}
+                  onChange={(e) =>
+                    onUpdateTactics({ ...effectiveTactics, penaltyTakerId: e.target.value })
+                  }
+                  className="w-full min-h-[34px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-[11px] text-white"
+                >
+                  {squad.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[#111117]">
+                      #{p.dorsal} {p.name} ({p.ovr})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {isSoccer && (
+                <>
+                  <div>
+                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                      Tiros Libres
+                    </label>
+                    <select
+                      value={activeFreeKickId}
+                      onChange={(e) =>
+                        onUpdateTactics({ ...effectiveTactics, freeKickTakerId: e.target.value })
+                      }
+                      className="w-full min-h-[34px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-[11px] text-white"
+                    >
+                      {squad.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-[#111117]">
+                          #{p.dorsal} {p.name} ({p.ovr})
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                );
-              })}
+                  <div>
+                    <label className="block text-[10px] uppercase tracking-[0.08em] text-zinc-500 mb-1">
+                      Córners
+                    </label>
+                    <select
+                      value={activeCornerId}
+                      onChange={(e) =>
+                        onUpdateTactics({ ...effectiveTactics, cornerTakerId: e.target.value })
+                      }
+                      className="w-full min-h-[34px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-[11px] text-white"
+                    >
+                      {squad.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-[#111117]">
+                          #{p.dorsal} {p.name} ({p.ovr})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

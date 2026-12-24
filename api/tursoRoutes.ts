@@ -70,6 +70,12 @@ import {
   appendRegulationRevision,
   validateRegulationPayload,
 } from '../src/domain/regulationsEngine.ts';
+import {
+  buildPreviousWeeklyPodiums,
+  DT_INDEX_MAX_REF,
+  getChileWeekInfo,
+  LEYENDAS_INDEX_MAX_REF,
+} from '../src/domain/weeklyRanking.ts';
 import type {
   AppUserProfile,
   ChampionshipMvpVoteRecord,
@@ -1245,15 +1251,54 @@ export function createTursoRouter({
     if (!client) return;
     const rawLimit = Number(req.query.limit ?? 50);
     const safeLimit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 50;
+    const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+    const rawWeek = typeof req.query.weekKey === 'string' ? req.query.weekKey.trim() : '';
+    const currentWeek = getChileWeekInfo(new Date());
+    const targetWeek = /^[0-9]{4}-W[0-9]{2}$/.test(rawWeek) ? rawWeek : currentWeek.weekKey;
     try {
-      const rs = await client.execute({
-        sql: 'SELECT data_json FROM leyendas_leaderboard ORDER BY score DESC LIMIT ?',
-        args: [safeLimit],
-      });
+      const [rs, prevRs] = await Promise.all([
+        scope === 'all'
+          ? client.execute({
+              sql: 'SELECT data_json FROM leyendas_leaderboard ORDER BY score DESC LIMIT ?',
+              args: [safeLimit],
+            })
+          : client.execute({
+              sql: 'SELECT data_json FROM leyendas_leaderboard WHERE week_key = ? ORDER BY score DESC LIMIT ?',
+              args: [targetWeek, safeLimit],
+            }),
+        client.execute({
+          sql: 'SELECT data_json FROM leyendas_leaderboard WHERE week_key < ? ORDER BY week_key DESC, score DESC LIMIT 120',
+          args: [currentWeek.weekKey],
+        }),
+      ]);
       const entries = rs.rows
         .map((r) => safeParseJson<LeyendasLeaderboardEntry | null>(r.data_json, null))
         .filter((e): e is LeyendasLeaderboardEntry => Boolean(e));
-      res.json({ entries });
+      const prevEntries = prevRs.rows
+        .map((r) => safeParseJson<LeyendasLeaderboardEntry | null>(r.data_json, null))
+        .filter((e): e is LeyendasLeaderboardEntry => Boolean(e));
+      const { podiums: previousPodiums, championUids: weeklyChampionUids } =
+        buildPreviousWeeklyPodiums(
+          prevEntries,
+          currentWeek.weekKey,
+          (e) => ({
+            name: e.playerName,
+            clubName: e.finalTeam,
+            subtitle: e.legacyTitle,
+          }),
+          LEYENDAS_INDEX_MAX_REF,
+          4
+        );
+      res.json({
+        entries,
+        weekKey: currentWeek.weekKey,
+        weekLabel: currentWeek.label,
+        dateRangeLabel: currentWeek.dateRangeLabel,
+        resetsAtISO: currentWeek.resetsAtISO,
+        msRemaining: currentWeek.msRemaining,
+        previousPodiums,
+        weeklyChampionUids,
+      });
     } catch (err) {
       console.error('[Turso] GET /leyendas failed:', err);
       res.status(500).json({ error: 'No se pudo cargar el ranking de Leyendas UFRO.' });
@@ -1265,22 +1310,67 @@ export function createTursoRouter({
     if (!client) return;
     const rawLimit = Number(req.query.limit ?? 50);
     const safeLimit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 50;
+    const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
     const rawWeek = typeof req.query.weekKey === 'string' ? req.query.weekKey.trim() : '';
-    const hasValidWeek = /^[0-9]{4}-W[0-9]{2}$/.test(rawWeek);
+    const currentWeek = getChileWeekInfo(new Date());
+    const targetWeek = /^[0-9]{4}-W[0-9]{2}$/.test(rawWeek) ? rawWeek : currentWeek.weekKey;
     try {
-      const rs = hasValidWeek
-        ? await client.execute({
-            sql: 'SELECT data_json FROM dt_career_leaderboard WHERE week_key = ? ORDER BY score DESC LIMIT ?',
-            args: [rawWeek, safeLimit],
-          })
-        : await client.execute({
-            sql: 'SELECT data_json FROM dt_career_leaderboard ORDER BY score DESC LIMIT ?',
-            args: [safeLimit],
-          });
+      const [rs, prevRs] = await Promise.all([
+        scope === 'all'
+          ? client.execute({
+              sql: 'SELECT data_json FROM dt_career_leaderboard ORDER BY score DESC LIMIT ?',
+              args: [safeLimit],
+            })
+          : client.execute({
+              sql: 'SELECT data_json FROM dt_career_leaderboard WHERE week_key = ? ORDER BY score DESC LIMIT ?',
+              args: [targetWeek, safeLimit],
+            }),
+        client.execute({
+          sql: 'SELECT data_json FROM dt_career_leaderboard WHERE week_key < ? ORDER BY week_key DESC, score DESC LIMIT 120',
+          args: [currentWeek.weekKey],
+        }),
+      ]);
       const entries = rs.rows
         .map((r) => safeParseJson<Record<string, unknown> | null>(r.data_json, null))
         .filter((e): e is Record<string, unknown> => Boolean(e));
-      res.json({ entries });
+      const prevEntries = prevRs.rows
+        .map((r) =>
+          safeParseJson<{
+            id: string;
+            uid: string;
+            managerName: string;
+            clubName: string;
+            disciplineLabel: string;
+            score: number;
+            careerIndex?: number;
+            indexTier?: 'Leyenda UFRO' | 'Élite' | 'Referente' | 'Consolidado' | 'Promesa';
+            titlesCount: number;
+            weekKey: string;
+          } | null>(r.data_json, null)
+        )
+        .filter((e): e is NonNullable<typeof e> => Boolean(e));
+      const { podiums: previousPodiums, championUids: weeklyChampionUids } =
+        buildPreviousWeeklyPodiums(
+          prevEntries,
+          currentWeek.weekKey,
+          (e) => ({
+            name: e.managerName,
+            clubName: e.clubName,
+            subtitle: e.disciplineLabel,
+          }),
+          DT_INDEX_MAX_REF,
+          4
+        );
+      res.json({
+        entries,
+        weekKey: currentWeek.weekKey,
+        weekLabel: currentWeek.label,
+        dateRangeLabel: currentWeek.dateRangeLabel,
+        resetsAtISO: currentWeek.resetsAtISO,
+        msRemaining: currentWeek.msRemaining,
+        previousPodiums,
+        weeklyChampionUids,
+      });
     } catch (err) {
       console.error('[Turso] GET /dt-career/leaderboard failed:', err);
       res.status(500).json({ error: 'No se pudo cargar el ranking global de Modo Carrera DT.' });
@@ -4088,29 +4178,56 @@ export function createTursoRouter({
         res.status(403).json({ error: 'No puedes sobrescribir el puntaje de otro usuario.' });
         return;
       }
-      const now = new Date().toISOString();
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const authoritativeWeek = getChileWeekInfo(nowDate).weekKey;
+      const safeNum = (v: unknown, min: number, max: number) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return min;
+        return Math.max(min, Math.min(max, Math.round(n)));
+      };
+      const safeBreakdown = Array.isArray(entry.scoreBreakdown)
+        ? entry.scoreBreakdown.slice(0, 12).map((b) => ({
+            key: String(b?.key ?? '').slice(0, 32),
+            label: String(b?.label ?? '').slice(0, 60),
+            valueLabel: String(b?.valueLabel ?? '').slice(0, 60),
+            points: safeNum(b?.points, 0, 100000),
+            weightPct: safeNum(b?.weightPct, 0, 100),
+            category: (['titles', 'performance', 'awards', 'progression', 'milestones'].includes(
+              String(b?.category)
+            )
+              ? b.category
+              : 'milestones') as 'titles' | 'performance' | 'awards' | 'progression' | 'milestones',
+          }))
+        : undefined;
       const record: LeyendasLeaderboardEntry = {
         ...entry,
         uid,
-        createdAt: entry.createdAt || now,
+        score: safeNum(entry.score, 0, 100000),
+        careerIndex: entry.careerIndex != null ? safeNum(entry.careerIndex, 0, 1000) : undefined,
+        scoreBreakdown: safeBreakdown,
+        summaryText: typeof entry.summaryText === 'string' ? entry.summaryText.slice(0, 420) : undefined,
+        weekKey: authoritativeWeek,
+        createdAt: now,
       };
       await client.execute({
         sql: `INSERT INTO leyendas_leaderboard (id, sport_key, week_key, score, uid, data_json, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
+                week_key = excluded.week_key,
                 score = excluded.score,
                 data_json = excluded.data_json`,
         args: [
           record.id,
           record.sportKey,
-          record.weekKey || '2026-W01',
-          Number(record.score) || 0,
+          authoritativeWeek,
+          record.score,
           uid,
           JSON.stringify(record),
           record.createdAt,
         ],
       });
-      res.json({ ok: true });
+      res.json({ ok: true, weekKey: authoritativeWeek });
     } catch (err) {
       console.error('[Turso] POST /leyendas failed:', err);
       res.status(500).json({ error: 'No se pudo registrar tu puntaje en Leyendas UFRO.' });
@@ -4136,7 +4253,9 @@ export function createTursoRouter({
         res.status(403).json({ error: 'No puedes sobrescribir el puntaje de otro usuario.' });
         return;
       }
-      const now = new Date().toISOString();
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const authoritativeWeek = getChileWeekInfo(nowDate).weekKey;
       const safeStr = (v: unknown, max: number, fallback = '') =>
         typeof v === 'string' ? v.trim().slice(0, max) : fallback;
       const safeNum = (v: unknown, min: number, max: number) => {
@@ -4144,10 +4263,79 @@ export function createTursoRouter({
         if (!Number.isFinite(n)) return min;
         return Math.max(min, Math.min(max, Math.round(n)));
       };
-      const weekRaw = safeStr(rawEntry.weekKey, 16, '2027-W01');
-      const weekKey = /^[0-9]{4}-W[0-9]{2}$/.test(weekRaw) ? weekRaw : '2027-W01';
       const score = safeNum(rawEntry.score, 0, 1_000_000);
       const disciplineKey = safeStr(rawEntry.disciplineKey, 32, 'f7-h');
+      const allowedTiers = ['Leyenda UFRO', 'Élite', 'Referente', 'Consolidado', 'Promesa'];
+      const allowedCats = ['titles', 'performance', 'awards', 'progression', 'milestones'];
+
+      const safeBreakdown = Array.isArray(rawEntry.scoreBreakdown)
+        ? rawEntry.scoreBreakdown.slice(0, 12).map((b) => {
+            const obj = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+            const catRaw = safeStr(obj.category, 24, 'milestones');
+            return {
+              key: safeStr(obj.key, 32, 'item'),
+              label: safeStr(obj.label, 60, 'Logro'),
+              valueLabel: safeStr(obj.valueLabel, 60, ''),
+              points: safeNum(obj.points, 0, 1_000_000),
+              weightPct: safeNum(obj.weightPct, 0, 100),
+              category: allowedCats.includes(catRaw) ? catRaw : 'milestones',
+            };
+          })
+        : undefined;
+
+      const safeTitles = Array.isArray(rawEntry.titles)
+        ? rawEntry.titles.slice(0, 40).map((t) => {
+            const obj = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+            return {
+              id: safeStr(obj.id, 60, ''),
+              name: safeStr(obj.name, 100, 'Título'),
+              year: safeNum(obj.year, 2000, 2100),
+              clubName: safeStr(obj.clubName, 80, 'Club UFRO'),
+              divisionLevel: obj.divisionLevel != null ? safeNum(obj.divisionLevel, 1, 3) : undefined,
+            };
+          })
+        : undefined;
+
+      const safeClubsManaged = Array.isArray(rawEntry.clubsManaged)
+        ? rawEntry.clubsManaged
+            .slice(0, 15)
+            .map((c) => safeStr(c, 80, ''))
+            .filter(Boolean)
+        : undefined;
+
+      const safeAwardsWon = Array.isArray(rawEntry.awardsWon)
+        ? rawEntry.awardsWon.slice(0, 24).map((a) => {
+            const obj = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
+            return {
+              seasonYear: safeNum(obj.seasonYear, 2000, 2100),
+              label: safeStr(obj.label, 80, 'Distinción'),
+              recipient: safeStr(obj.recipient, 80, ''),
+            };
+          })
+        : undefined;
+
+      const safeSeasonHistory = Array.isArray(rawEntry.seasonHistory)
+        ? rawEntry.seasonHistory.slice(-12).map((s) => {
+            const obj = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+            return {
+              seasonYear: safeNum(obj.seasonYear, 2000, 2100),
+              clubName: safeStr(obj.clubName, 80, 'Club UFRO'),
+              clubSigla: safeStr(obj.clubSigla, 8, 'UFRO'),
+              divisionLevel: safeNum(obj.divisionLevel, 1, 3),
+              leaguePosition: safeNum(obj.leaguePosition, 1, 32),
+              wins: safeNum(obj.wins, 0, 200),
+              draws: safeNum(obj.draws, 0, 200),
+              losses: safeNum(obj.losses, 0, 200),
+              titlesWon: Array.isArray(obj.titlesWon)
+                ? obj.titlesWon.slice(0, 5).map((t) => safeStr(t, 80, '')).filter(Boolean)
+                : [],
+              promoted: Boolean(obj.promoted),
+              relegated: Boolean(obj.relegated),
+            };
+          })
+        : undefined;
+
+      const tierRaw = safeStr(rawEntry.indexTier, 24, '');
       const record = {
         id: entryId,
         uid,
@@ -4167,26 +4355,43 @@ export function createTursoRouter({
         winRate: safeNum(rawEntry.winRate, 0, 100),
         reputation: safeNum(rawEntry.reputation, 0, 100),
         score,
-        weekKey,
-        createdAt: safeStr(rawEntry.createdAt, 40, now) || now,
+        careerIndex: rawEntry.careerIndex != null ? safeNum(rawEntry.careerIndex, 0, 1000) : undefined,
+        indexTier: allowedTiers.includes(tierRaw) ? tierRaw : undefined,
+        scoreBreakdown: safeBreakdown,
+        summaryText: safeStr(rawEntry.summaryText, 420, '') || undefined,
+        boardSatisfaction:
+          rawEntry.boardSatisfaction != null ? safeNum(rawEntry.boardSatisfaction, 0, 100) : undefined,
+        awardsBonusPoints:
+          rawEntry.awardsBonusPoints != null ? safeNum(rawEntry.awardsBonusPoints, 0, 100000) : undefined,
+        awardsCount: rawEntry.awardsCount != null ? safeNum(rawEntry.awardsCount, 0, 100) : undefined,
+        titles: safeTitles,
+        clubsManaged: safeClubsManaged,
+        awardsWon: safeAwardsWon,
+        goalsFor: rawEntry.goalsFor != null ? safeNum(rawEntry.goalsFor, 0, 5000) : undefined,
+        goalsAgainst: rawEntry.goalsAgainst != null ? safeNum(rawEntry.goalsAgainst, 0, 5000) : undefined,
+        scenarioId: safeStr(rawEntry.scenarioId, 40, '') || undefined,
+        seasonHistory: safeSeasonHistory,
+        weekKey: authoritativeWeek,
+        createdAt: now,
       };
       await client.execute({
         sql: `INSERT INTO dt_career_leaderboard (id, discipline_key, week_key, score, uid, data_json, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
+                week_key = excluded.week_key,
                 score = excluded.score,
                 data_json = excluded.data_json`,
         args: [
           record.id,
           record.disciplineKey,
-          record.weekKey,
+          authoritativeWeek,
           record.score,
           uid,
           JSON.stringify(record),
           record.createdAt,
         ],
       });
-      res.json({ ok: true, entry: record });
+      res.json({ ok: true, entry: record, weekKey: authoritativeWeek });
     } catch (err) {
       console.error('[Turso] POST /dt-career/leaderboard failed:', err);
       res.status(500).json({ error: 'No se pudo registrar tu carrera DT en el ranking global.' });
