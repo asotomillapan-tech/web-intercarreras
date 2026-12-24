@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Check, PenLine } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
@@ -21,15 +21,17 @@ export function DtSigningLetterView({
   onCompleteSigning,
 }: DtSigningLetterViewProps) {
   const [signing, setSigning] = useState(false);
+  const onCompleteRef = useRef(onCompleteSigning);
+  onCompleteRef.current = onCompleteSigning;
   const letter = buildSigningOfferLetter(managerName, club);
 
   useEffect(() => {
     if (!signing) return;
     const timer = window.setTimeout(() => {
-      onCompleteSigning();
+      onCompleteRef.current();
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [signing, onCompleteSigning]);
+  }, [signing]);
 
   return (
     <motion.div

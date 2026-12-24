@@ -581,11 +581,13 @@ export function DtCareerGame({
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
 
   useEffect(() => {
+    if (screen !== 'setup' && career) return;
+    setWeekInfo(getChileWeekInfo(new Date()));
     const timer = window.setInterval(() => {
       setWeekInfo(getChileWeekInfo(new Date()));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [screen, career]);
 
   useEffect(() => {
     let active = true;
@@ -1119,8 +1121,15 @@ export function DtCareerGame({
     }
   };
 
+  const handleCompleteSigning = useCallback(() => {
+    updateCareer(
+      (prev) => ({ ...prev, phase: 'hub', activeTab: 'central' }),
+      { immediateCloud: true }
+    );
+  }, [updateCareer]);
+
   // SCREEN 1: SETUP
-  if (screen === 'setup' || !career) {
+  if (screen === 'setup' || screen === 'team-select' || !career) {
     if (screen === 'team-select' && setupDraft) {
       return (
         <DtTeamSelectView
@@ -1175,9 +1184,7 @@ export function DtCareerGame({
         managerName={career.manager.name}
         club={userClub}
         onBack={() => setScreen('team-select')}
-        onCompleteSigning={() =>
-          updateCareer((prev) => ({ ...prev, phase: 'hub', activeTab: 'central' }))
-        }
+        onCompleteSigning={handleCompleteSigning}
       />
     );
   }
