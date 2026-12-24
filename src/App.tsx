@@ -378,6 +378,7 @@ function AppContent() {
     handleSaveHomeBlocks,
     handleSaveVotingSections,
     handleSaveSeasonLaunchSettings,
+    handleSaveOvrConfig,
   } = useTournamentMutations({
     state,
     setState,
@@ -886,6 +887,7 @@ function AppContent() {
                     onSaveHomeFeatured={handleSaveHomeFeatured}
                     onSaveHomeBlocks={handleSaveHomeBlocks}
                     onSaveSeasonLaunchSettings={handleSaveSeasonLaunchSettings}
+                    onSaveOvrConfig={handleSaveOvrConfig}
                     onPreviewHome={() => handleNavigate('inicio')}
                     onOpenKiosk={() => handleNavigate('kiosco')}
                     onRefreshUsers={handleRefreshUsers}

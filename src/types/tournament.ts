@@ -956,6 +956,40 @@ export interface UserNotificationItem {
   createdAt: string;
 }
 
+export interface OvrDivisionBounds {
+  minFloor: number;
+  nonTotyMax: number;
+  ufroMin: number;
+  ufroMax: number;
+  totyMin: number;
+  totyMax: number;
+}
+
+export interface OvrWeightsConfig {
+  goalsWeight: number;
+  stageWeight: number;
+  totyVotesWeight: number;
+  ufroSelectionWeight: number;
+  squadSpread: number;
+}
+
+export interface OvrManualOverride {
+  ovr: number;
+  potential?: number;
+}
+
+export interface OvrCalibrationConfig {
+  revision: number;
+  updatedAt?: string;
+  divisions: {
+    div1: OvrDivisionBounds;
+    div2: OvrDivisionBounds;
+    div3: OvrDivisionBounds;
+  };
+  weights: OvrWeightsConfig;
+  manualOverrides: Record<string, OvrManualOverride>;
+}
+
 export interface TournamentState {
   temporada: string;
   /** Optional ISO-8601 kickoff timestamp for the upcoming season countdown (e.g. Intercarreras 2027). */
@@ -987,6 +1021,8 @@ export interface TournamentState {
   totyRevealConfig?: TotyRevealConfig;
   /** Per-player custom TOTY card artwork URLs (playerId -> cached binary proxy URL). */
   totyPlayerCards?: Record<string, string>;
+  /** Admin-editable OVR auto-balance bounds, factor weights, and per-player manual overrides. */
+  ovrConfig?: OvrCalibrationConfig;
   photos: PhotoEntry[];
   news: NewsArticle[];
   leyendasLeaderboard: LeyendasLeaderboardEntry[];

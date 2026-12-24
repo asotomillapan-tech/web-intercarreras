@@ -404,6 +404,7 @@ export function useTournamentCoreData({
           votingSections: core.settings?.votingSections
             ? normalizeVotingSections(core.settings.votingSections)
             : prev.votingSections,
+          ovrConfig: core.settings?.ovrConfig ?? prev.ovrConfig,
           driveUploadRootFolderId:
             core.settings?.driveUploadRootFolderId ?? prev.driveUploadRootFolderId,
           driveUploadRootFolderName:
@@ -721,6 +722,7 @@ export function useTournamentCoreData({
     state.homeFeatured,
     state.homeBlocks,
     state.votingSections,
+    state.ovrConfig,
     state.totyVotingDeadline,
     state.totyRevealAt,
     state.totyRevealConfig,

@@ -6,6 +6,7 @@ import type {
   HomeFeaturedConfig,
   MasterSheetsConfig,
   Match,
+  OvrCalibrationConfig,
   Team,
   TotyRevealConfig,
   TournamentState,
@@ -66,12 +67,14 @@ export async function saveFirestoreSettings(settings: {
   totyVotingDeadline?: string | null;
   totyRevealAt?: string | null;
   totyRevealConfig?: TotyRevealConfig;
+  ovrConfig?: OvrCalibrationConfig;
 }): Promise<{
   ok: boolean;
   temporada?: string;
   seasonLaunchDateISO?: string | null;
   totyRevealConfig?: TotyRevealConfig;
   homeBlocks?: HomeBlocksConfig;
+  ovrConfig?: OvrCalibrationConfig;
 }> {
   return tursoRequest<{
     ok: boolean;
@@ -79,6 +82,7 @@ export async function saveFirestoreSettings(settings: {
     seasonLaunchDateISO?: string | null;
     totyRevealConfig?: TotyRevealConfig;
     homeBlocks?: HomeBlocksConfig;
+    ovrConfig?: OvrCalibrationConfig;
   }>('/settings', {
     method: 'PUT',
     requiresAuth: true,

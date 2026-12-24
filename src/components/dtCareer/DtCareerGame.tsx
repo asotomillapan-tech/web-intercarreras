@@ -272,6 +272,7 @@ export function DtCareerGame({
       positionAwardVotes: state.positionAwardVotes,
       totyPlayerCards: state.totyPlayerCards,
       awardsSummary: valuationAwardsSummary ?? undefined,
+      ovrConfig: state.ovrConfig,
     }),
     [
       state.totyBallots,
@@ -281,6 +282,7 @@ export function DtCareerGame({
       state.positionAwardVotes,
       state.totyPlayerCards,
       valuationAwardsSummary,
+      state.ovrConfig,
     ]
   );
 
@@ -496,11 +498,13 @@ export function DtCareerGame({
     if (!valuationLoaded || !localLoaded) return;
     const hasAuthoritativeValuation = valuationAwardsSummary !== null;
 
+    const targetOvrRevision = state.ovrConfig?.revision ?? 0;
     const upgradeAndSyncCareer = (target: DtCareerState): DtCareerState => {
       let next = target;
       if (
         hasAuthoritativeValuation &&
-        next.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION
+        (next.ovrCalibrationVersion !== CURRENT_OVR_CALIBRATION_VERSION ||
+          (next.ovrConfigRevision ?? 0) !== targetOvrRevision)
       ) {
         next = recalibrateCareerSaveOvrs(
           next,
@@ -570,6 +574,7 @@ export function DtCareerGame({
     effectivePlayers,
     state.matches,
     awardsContext,
+    state.ovrConfig?.revision,
   ]);
 
   // Weekly global leaderboard state (strictly anchored to Monday 00:00 America/Santiago)

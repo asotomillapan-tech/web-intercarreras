@@ -89,6 +89,7 @@ export function sanitizePublicStateForCache(state: Partial<TournamentState>): Pa
         )
       : undefined,
     votingSections: state.votingSections,
+    ovrConfig: state.ovrConfig,
     photos: state.photos?.slice(0, 80).map((ph) => ({
       ...ph,
       imageUrl: ph.imageUrl.startsWith('data:') ? '' : ph.imageUrl,

@@ -37,6 +37,7 @@ import {
 } from '../services/firestoreService';
 import { saveCachedPublicTournamentState } from '../services/localCache';
 import { normalizeHomeBlocksConfig } from '../domain/homeBlocksEngine';
+import { normalizeOvrCalibrationConfig } from '../domain/dtCareer/ovrCalibrationConfig';
 import { normalizeVotingSections } from '../domain/votingConfig';
 import type {
   AppUserProfile,
@@ -49,6 +50,7 @@ import type {
   Match,
   MvpVoteRecord,
   NewsArticle,
+  OvrCalibrationConfig,
   PhotoEntry,
   Player,
   PositionAwardVoteRecord,
@@ -825,6 +827,23 @@ export function useTournamentMutations({
     });
   };
 
+  const handleSaveOvrConfig = async (
+    config: OvrCalibrationConfig
+  ): Promise<OvrCalibrationConfig> => {
+    const normalized = normalizeOvrCalibrationConfig(config);
+    const res = await saveFirestoreSettings({
+      temporada: state.temporada,
+      ovrConfig: normalized,
+    });
+    const saved = res.ovrConfig ? normalizeOvrCalibrationConfig(res.ovrConfig) : normalized;
+    setState((prev) => {
+      const next = { ...prev, ovrConfig: saved };
+      saveCachedPublicTournamentState(next);
+      return next;
+    });
+    return saved;
+  };
+
   return {
     handleVoteMvp,
     handleSaveAwardNominees,
@@ -855,5 +874,6 @@ export function useTournamentMutations({
     handleSaveHomeBlocks,
     handleSaveVotingSections,
     handleSaveSeasonLaunchSettings,
+    handleSaveOvrConfig,
   };
 }

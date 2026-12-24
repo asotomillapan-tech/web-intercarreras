@@ -834,6 +834,8 @@ export interface DtCareerState {
   totyGalaCompletedYears?: number[];
   /** Calibration version so legacy localStorage saves auto-upgrade to dynamic v4 OVRs & attributes. */
   ovrCalibrationVersion?: number;
+  /** Last applied global admin OvrCalibrationConfig revision. */
+  ovrConfigRevision?: number;
   /** Active student sponsor deal with objective bonus for the current season. */
   activeSponsor?: DtSponsorDeal | null;
   /** Active performance clauses (playoffs / title bonuses) negotiated with players. */

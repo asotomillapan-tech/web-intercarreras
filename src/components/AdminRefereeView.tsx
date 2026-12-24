@@ -63,6 +63,7 @@ import type {
   Match,
   MatchPhase,
   NewsArticle,
+  OvrCalibrationConfig,
   PhotoEntry,
   Player,
   Team,
@@ -104,6 +105,11 @@ const AdminFormatConfigSection = lazy(() =>
 const AdminUsersRolesSection = lazy(() =>
   import('./admin/AdminUsersRolesSection').then((m) => ({
     default: m.AdminUsersRolesSection,
+  }))
+);
+const AdminOvrManager = lazy(() =>
+  import('./admin/AdminOvrManager').then((m) => ({
+    default: m.AdminOvrManager,
   }))
 );
 const LiveScoreboardPanel = lazy(() =>
@@ -154,6 +160,7 @@ export type PanelSubTab =
   | 'fixture'
   | 'equipos'
   | 'jugadores'
+  | 'ovr'
   | 'votaciones'
   | 'toty'
   | 'usuarios'
@@ -244,6 +251,7 @@ interface AdminRefereeViewProps {
     temporada: string;
     seasonLaunchDateISO: string | null;
   }) => Promise<void>;
+  onSaveOvrConfig?: (config: OvrCalibrationConfig) => Promise<OvrCalibrationConfig>;
   onPreviewHome?: () => void;
   onOpenKiosk?: () => void;
   onRefreshUsers?: () => Promise<void> | void;
@@ -258,6 +266,7 @@ const GENERAL_SUB_TABS: PanelSubTab[] = [
   'fixture',
   'equipos',
   'jugadores',
+  'ovr',
   'formato',
   'usuarios',
   'votaciones',
@@ -424,6 +433,7 @@ export function AdminRefereeView({
   onSaveHomeFeatured,
   onSaveHomeBlocks,
   onSaveSeasonLaunchSettings,
+  onSaveOvrConfig,
   onPreviewHome,
   onOpenKiosk,
   onRefreshUsers,
@@ -982,6 +992,13 @@ export function AdminRefereeView({
                   className={subTabClass(effectiveSubTab === 'jugadores')}
                 >
                   Jugadores ({state.players.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('ovr')}
+                  className={subTabClass(effectiveSubTab === 'ovr')}
+                >
+                  Balance OVR
                 </button>
                 {canManageAdminTabs && (
                   <button
@@ -1948,6 +1965,13 @@ export function AdminRefereeView({
                   >
                     Equipos ({state.teams.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('ovr')}
+                    className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+                  >
+                    Balance OVR
+                  </button>
                   {canEditRoles && (
                     <button
                       type="button"
@@ -2000,6 +2024,10 @@ export function AdminRefereeView({
             onUpdatePlayer={onUpdatePlayer}
             onDeletePlayer={onDeletePlayer}
           />
+        )}
+
+        {effectivePanel === 'general' && effectiveSubTab === 'ovr' && canGeneral && onSaveOvrConfig && (
+          <AdminOvrManager state={state} onSaveOvrConfig={onSaveOvrConfig} />
         )}
 
         {/* USERS & ROLES (ADMIN + MODERADOR with role escalation guard) */}

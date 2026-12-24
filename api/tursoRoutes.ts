@@ -42,6 +42,10 @@ import {
   type VotingSectionKey,
 } from '../src/domain/votingConfig.ts';
 import {
+  normalizeOvrCalibrationConfig,
+  validateOvrCalibrationConfig,
+} from '../src/domain/dtCareer/ovrCalibrationConfig.ts';
+import {
   validateUserDeletion,
   type UserActivitySummary,
 } from '../src/domain/multiAccountEngine.ts';
@@ -475,6 +479,7 @@ export function createTursoRouter({
         votingSections: normalizeVotingSections(rawSettings.votingSections),
         totyRevealConfig: toPublicTotyRevealConfig(rawSettings.totyRevealConfig),
         homeBlocks: normalizeHomeBlocksConfig(rawSettings.homeBlocks),
+        ovrConfig: normalizeOvrCalibrationConfig(rawSettings.ovrConfig),
       };
 
       const configs: Partial<Record<DisciplineId, DisciplineFormatConfig>> = {};
@@ -2456,6 +2461,21 @@ export function createTursoRouter({
         merged.homeBlocks = checkedBlocks.config;
       }
       const now = new Date().toISOString();
+      if ('ovrConfig' in incomingBody) {
+        const checkedOvr = validateOvrCalibrationConfig(incomingBody.ovrConfig);
+        if (!checkedOvr.ok) {
+          res.status(400).json({ error: checkedOvr.error });
+          return;
+        }
+        const prevOvr = normalizeOvrCalibrationConfig(
+          existing.ovrConfig as Partial<TournamentState['ovrConfig']> | undefined
+        );
+        merged.ovrConfig = {
+          ...checkedOvr.config,
+          revision: prevOvr.revision + 1,
+          updatedAt: now,
+        };
+      }
 
       await client.execute({
         sql: `INSERT INTO settings (id, data_json, updated_at) VALUES (?, ?, ?)
@@ -2477,6 +2497,13 @@ export function createTursoRouter({
         ...(merged.homeBlocks
           ? {
               homeBlocks: normalizeHomeBlocksConfig(merged.homeBlocks),
+            }
+          : {}),
+        ...(merged.ovrConfig
+          ? {
+              ovrConfig: normalizeOvrCalibrationConfig(
+                merged.ovrConfig as Partial<TournamentState['ovrConfig']>
+              ),
             }
           : {}),
         ...(merged.homeFeatured ? { homeFeatured: merged.homeFeatured } : {}),
