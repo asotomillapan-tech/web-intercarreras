@@ -2,14 +2,16 @@ import { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
-  ChevronUp,
-  GraduationCap,
+  Binoculars,
+  Bookmark,
+  CheckCircle2,
+  Clock,
   Handshake,
   Minus,
   Plus,
   Search,
-  Sparkles,
+  Shield,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +19,7 @@ import {
   type DtCareerState,
   type DtPlayer,
   type DtPlayerRole,
+  type DtScoutInstructions,
 } from '../../domain/dtCareer/types';
 import {
   formatClp,
@@ -28,6 +31,23 @@ import {
   evaluatePlayerContractOffer,
 } from '../../domain/dtCareer/narrativeEngine';
 import { isInTransferWindow } from '../../domain/dtCareer/seasonEngine';
+import {
+  getPlayerScoutDisplay,
+  getPlayerScoutLevel,
+  getShortlistAlerts,
+  getStaffStars,
+} from '../../domain/dtCareer/fc27Features';
+import {
+  computeAutoScoutRecommendations,
+  DEFAULT_SCOUT_INSTRUCTIONS,
+} from '../../domain/dtCareer/transfersAndAcademy';
+import {
+  computeExpectedPlayerRole,
+  computePlayerPlayStyleFit,
+  getPlayStyleMeta,
+} from '../../domain/dtCareer/playStyles';
+import { ClubStars } from './ClubStars';
+import { DtYouthAcademyPanel } from './DtYouthAcademyPanel';
 
 interface DtTransfersTabProps {
   state: DtCareerState;
@@ -45,25 +65,60 @@ interface DtTransfersTabProps {
     titleBonus?: number;
     isPreContract?: boolean;
   }) => { error?: string; immediate: boolean };
+  onStartScout?: (playerId: string) => { ok: boolean; reason?: string };
+  onToggleShortlist?: (playerId: string) => void;
+  onUpdateScoutInstructions?: (next: DtScoutInstructions) => void;
+  onPromoteYouth?: (prospectId: string) => { ok: boolean; reason?: string };
   onOpenMechones?: () => void;
 }
 
-type TransferSortKey = 'ovr' | 'potential' | 'marketValue' | 'salary' | 'age' | 'name';
+type TransfersSubTab = 'ojeadores' | 'buscador' | 'cantera';
+type TransferSortKey = 'ovr' | 'potential' | 'marketValue' | 'salary' | 'age' | 'name' | 'fit';
+
+function getEstimatedMidpoint(rangeLabel: string, fallback: number): number {
+  const parts = rangeLabel.split('–').map((n) => Number(n));
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+    return (parts[0] + parts[1]) / 2;
+  }
+  const single = Number(rangeLabel);
+  return Number.isFinite(single) ? single : fallback;
+}
 
 export function DtTransfersTab({
   state,
   onCompleteTransfer,
+  onStartScout,
+  onToggleShortlist,
+  onUpdateScoutInstructions,
+  onPromoteYouth,
   onOpenMechones,
 }: DtTransfersTabProps) {
-  const [expandSuggestions, setExpandSuggestions] = useState(false);
-  const [expandSearch, setExpandSearch] = useState(true);
+  const [subTab, setSubTab] = useState<TransfersSubTab>('ojeadores');
   const [query, setQuery] = useState('');
   const [posFilter, setPosFilter] = useState('ALL');
+  const [careerFilter, setCareerFilter] = useState('ALL');
+  const [teamFilter, setTeamFilter] = useState('ALL');
+  const [minAge, setMinAge] = useState(17);
+  const [maxAge, setMaxAge] = useState(26);
   const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
   const [onlyPreContract, setOnlyPreContract] = useState(false);
   const [onlyUfroSelected, setOnlyUfroSelected] = useState(false);
-  const [sortKey, setSortKey] = useState<TransferSortKey>('ovr');
+  const [sortKey, setSortKey] = useState<TransferSortKey>('fit');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // Local draft for Scout Instructions when parent handler isn't provided
+  const [localInstructions, setLocalInstructions] = useState<DtScoutInstructions>({
+    ...DEFAULT_SCOUT_INSTRUCTIONS,
+    ...(state.scoutInstructions ?? {}),
+  });
+  const activeInstructions = state.scoutInstructions ?? localInstructions;
+
+  const updateInstruction = (patch: Partial<DtScoutInstructions>) => {
+    const next: DtScoutInstructions = { ...activeInstructions, ...patch };
+    setLocalInstructions(next);
+    onUpdateScoutInstructions?.(next);
+  };
 
   // Negotiation modal state
   const [targetPlayer, setTargetPlayer] = useState<DtPlayer | null>(null);
@@ -100,6 +155,19 @@ export function DtTransfersTab({
     [state.players, state.userClubId]
   );
 
+  const activeStyle = getPlayStyleMeta(userClub?.tactics.playStyleId);
+  const scoutStars = getStaffStars(state, 'OJEADOR');
+  const maxActiveScouts = 2 + Math.floor(scoutStars / 2);
+  const activeAssignments = useMemo(
+    () => (state.scoutingAssignments ?? []).filter((a) => !a.completed),
+    [state.scoutingAssignments]
+  );
+  const shortlistIds = useMemo(
+    () => new Set(state.shortlistPlayerIds ?? []),
+    [state.shortlistPlayerIds]
+  );
+  const shortlistAlerts = useMemo(() => getShortlistAlerts(state), [state]);
+
   const pendingIds = useMemo(
     () =>
       new Set(
@@ -118,16 +186,44 @@ export function DtTransfersTab({
     [state.players, state.userClubId, pendingIds]
   );
 
+  const careerOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of marketPool) {
+      if (p.career) set.add(p.career);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [marketPool]);
+
+  const facultyOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of marketPool) {
+      if (p.facultad) set.add(p.facultad);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [marketPool]);
+
+  // Sorting uses estimated midpoint for un-scouted players so fog-of-war never leaks exact OVR
   const sortPlayers = (list: DtPlayer[]) => {
     const mult = sortDir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       let cmp = 0;
       switch (sortKey) {
-        case 'ovr':
-          cmp = a.ovr - b.ovr;
+        case 'ovr': {
+          const dA = getPlayerScoutDisplay(state, a);
+          const dB = getPlayerScoutDisplay(state, b);
+          cmp = getEstimatedMidpoint(dA.ovrLabel, 65) - getEstimatedMidpoint(dB.ovrLabel, 65);
           break;
-        case 'potential':
-          cmp = a.potential - b.potential;
+        }
+        case 'potential': {
+          const dA = getPlayerScoutDisplay(state, a);
+          const dB = getPlayerScoutDisplay(state, b);
+          cmp = getEstimatedMidpoint(dA.potLabel, 72) - getEstimatedMidpoint(dB.potLabel, 72);
+          break;
+        }
+        case 'fit':
+          cmp =
+            computePlayerPlayStyleFit(a, userClub?.tactics.playStyleId).score -
+            computePlayerPlayStyleFit(b, userClub?.tactics.playStyleId).score;
           break;
         case 'marketValue':
           cmp = a.marketValue - b.marketValue;
@@ -143,37 +239,35 @@ export function DtTransfersTab({
           break;
       }
       if (cmp !== 0) return cmp * mult;
-      return b.ovr - a.ovr;
+      return a.name.localeCompare(b.name);
     });
   };
 
-  // Curated smart suggestions: affordable + fits career or high value, then sorted by active variable
-  const suggestions = useMemo(() => {
-    if (!userClub) return [];
-    const base = [...marketPool]
-      .filter((p) => p.marketValue <= Math.max(userClub.budget * 1.4, 220_000))
-      .sort((a, b) => {
-        const aScore =
-          a.ovr +
-          (a.career === userClub.carrera ? 8 : 0) +
-          (a.teamId === 'FREE_AGENT' ? 5 : 0);
-        const bScore =
-          b.ovr +
-          (b.career === userClub.carrera ? 8 : 0) +
-          (b.teamId === 'FREE_AGENT' ? 5 : 0);
-        return bScore - aScore;
-      })
-      .slice(0, 14);
-    return sortPlayers(base);
-  }, [marketPool, userClub, sortKey, sortDir]);
+  // Automatic scout recommendations based on Scout Instructions + active Play Style
+  const autoScoutPlayers = useMemo(
+    () => computeAutoScoutRecommendations(state, activeInstructions),
+    [state, activeInstructions]
+  );
+
+  // Shortlisted players ("Lista de fichajes")
+  const shortlistPlayers = useMemo(
+    () =>
+      marketPool
+        .filter((p) => shortlistIds.has(p.id))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [marketPool, shortlistIds]
+  );
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = marketPool.filter((p) => {
+      if (p.age < minAge || p.age > maxAge) return false;
       if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
       if (onlyPreContract && (p.teamId === 'FREE_AGENT' || p.contractYearsLeft > 1)) return false;
       if (onlyUfroSelected && !p.isSeleccionadoUfro) return false;
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
+      if (careerFilter !== 'ALL' && p.career !== careerFilter) return false;
+      if (teamFilter !== 'ALL' && p.teamId !== teamFilter) return false;
       if (!q) return true;
       const clubName = clubMap.get(p.teamId)?.nombre ?? 'Agente Libre';
       return (
@@ -182,11 +276,15 @@ export function DtTransfersTab({
         p.career.toLowerCase().includes(q)
       );
     });
-    return sortPlayers(filtered).slice(0, 30);
+    return sortPlayers(filtered).slice(0, 45);
   }, [
     marketPool,
     query,
     posFilter,
+    careerFilter,
+    teamFilter,
+    minAge,
+    maxAge,
     onlyFreeAgents,
     onlyPreContract,
     onlyUfroSelected,
@@ -202,6 +300,20 @@ export function DtTransfersTab({
       ? state.transferWindowStartISO
       : `${state.seasonYear + 1}-03-08`;
 
+  const triggerNotice = (text: string, isError = false) => {
+    setNotice({ text, isError });
+  };
+
+  const handleStartScout = (p: DtPlayer) => {
+    if (!onStartScout) return;
+    const res = onStartScout(p.id);
+    if (!res.ok) {
+      triggerNotice(res.reason ?? 'No se pudo iniciar el ojeo.', true);
+    } else {
+      triggerNotice(`Ojeador enviado a evaluar a ${p.name}.`);
+    }
+  };
+
   const openNegotiation = (p: DtPlayer, asPreContract = false) => {
     if (!userClub) return;
     setErrorBanner(null);
@@ -212,6 +324,12 @@ export function DtTransfersTab({
     }
 
     const canPreContract = asPreContract && p.teamId !== 'FREE_AGENT' && p.contractYearsLeft <= 1;
+    const realisticDefaultRole = computeExpectedPlayerRole({
+      player: p,
+      targetClub: userClub,
+      clubSquadOvrs: userSquad.map((pl) => pl.ovr),
+    });
+
     setTargetPlayer(p);
     setIsPreContractMode(canPreContract);
     setNegStatus('active');
@@ -225,7 +343,7 @@ export function DtTransfersTab({
     setClubPatience(4);
     setAgreedSellOnPct(0);
     setOfferSalary(Math.max(20_000, p.salary));
-    setOfferRole(p.ovr >= 73 ? 'Estrella' : p.ovr >= 64 ? 'Titular' : 'Rotación');
+    setOfferRole(realisticDefaultRole);
     setContractYears(p.age <= 20 ? 3 : p.age >= 24 ? 1 : 2);
     setSigningBonus(0);
     setPlayoffsBonus(0);
@@ -239,7 +357,7 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `Hola profe, soy agente libre y escucho propuestas. Busco un salario cercano a ${formatClp(p.salary)} y proyecto deportivo claro para sumarme a ${userClub.nombre}.`,
+          text: `Hola profe, soy agente libre y escucho propuestas. Busco rol de ${realisticDefaultRole}, un salario cercano a ${formatClp(p.salary)} y proyecto deportivo claro para sumarme a ${userClub.nombre}.`,
         },
       ]);
     } else if (canPreContract) {
@@ -249,7 +367,7 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `${p.name}: Estoy en mi último año de contrato en ${sellingClub?.nombre ?? 'mi club'}, así que puedo negociar un pre-contrato libre ($0 de traspaso) para sumarme a ${userClub.nombre} el ${state.seasonYear + 1}-03-08. Conversemos salario, rol y bonos por objetivos.`,
+          text: `${p.name}: Estoy en mi último año de contrato en ${sellingClub?.nombre ?? 'mi club'}, así que puedo negociar un pre-contrato libre ($0 de traspaso) para sumarme a ${userClub.nombre} el ${state.seasonYear + 1}-03-08. Busco un rol acorde (${realisticDefaultRole}).`,
         },
       ]);
     } else {
@@ -260,7 +378,7 @@ export function DtTransfersTab({
       setChatLog([
         {
           from: 'THEM',
-          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Hemos recibido tu interés por ${p.name} (valorado en ${formatClp(p.marketValue)}). Puedes ofertar efectivo, incluir un jugador en trueque, % de futura venta o bonos por objetivos.`,
+          text: `Directiva de ${sellingClub?.nombre ?? 'Club'}: Recibimos tu interés por ${p.name} (valor estimado ${formatClp(p.marketValue)}). Puedes ofertar efectivo, incluir un jugador en trueque, % de futura venta o bonos.`,
         },
       ]);
     }
@@ -282,7 +400,6 @@ export function DtTransfersTab({
       return;
     }
     setErrorBanner(null);
-
     const swapPlayer = swapPlayerId
       ? swapCandidates.find((p) => p.id === swapPlayerId) ?? null
       : null;
@@ -315,9 +432,7 @@ export function DtTransfersTab({
       { from: 'THEM' as const, text: res.message },
     ];
 
-    if (typeof res.patienceLeft === 'number') {
-      setClubPatience(res.patienceLeft);
-    }
+    if (typeof res.patienceLeft === 'number') setClubPatience(res.patienceLeft);
 
     if (res.accepted) {
       setAgreedFee(feeToOffer);
@@ -336,9 +451,7 @@ export function DtTransfersTab({
       setNegStatus('rejected');
     } else {
       setChatLog(nextLog);
-      if (res.counterFee) {
-        setLastClubCounter(res.counterFee);
-      }
+      if (res.counterFee) setLastClubCounter(res.counterFee);
       setClubRound((r) => r + 1);
     }
   };
@@ -381,9 +494,7 @@ export function DtTransfersTab({
     ]
       .filter(Boolean)
       .join(' + ');
-    const clausePart = computedReleaseClause
-      ? `, cláusula ${formatClp(computedReleaseClause)}`
-      : '';
+    const clausePart = computedReleaseClause ? `, cláusula ${formatClp(computedReleaseClause)}` : '';
 
     const nextLog = [
       ...chatLog,
@@ -394,9 +505,7 @@ export function DtTransfersTab({
       { from: 'THEM' as const, text: res.message },
     ];
 
-    if (typeof res.patienceLeft === 'number') {
-      setPlayerPatience(res.patienceLeft);
-    }
+    if (typeof res.patienceLeft === 'number') setPlayerPatience(res.patienceLeft);
 
     if (res.accepted) {
       const result = onCompleteTransfer({
@@ -423,10 +532,10 @@ export function DtTransfersTab({
         {
           from: 'THEM',
           text: isPreContractMode
-            ? `¡Pre-contrato $0 firmado por ${contractYears} año(s)! ${targetPlayer.name} llegará libre el ${state.seasonYear + 1}-03-08 para la próxima temporada.`
+            ? `¡Pre-contrato $0 firmado por ${contractYears} año(s)! ${targetPlayer.name} llegará libre el ${state.seasonYear + 1}-03-08.`
             : result.immediate
               ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible en tu plantel.`
-              : `Preacuerdo firmado por ${contractYears} año(s). ${targetPlayer.name} se unirá automáticamente al abrir la próxima ventana (${nextWindowDateISO}).`,
+              : `Preacuerdo firmado. ${targetPlayer.name} se unirá automáticamente el ${nextWindowDateISO}.`,
         },
       ]);
       setNegStatus('accepted');
@@ -443,62 +552,142 @@ export function DtTransfersTab({
     }
   };
 
-  const renderPlayerCard = (p: DtPlayer) => {
+  const renderPlayerRow = (p: DtPlayer) => {
     const club = clubMap.get(p.teamId);
     const isFree = p.teamId === 'FREE_AGENT';
     const eligiblePreContract = !isFree && p.contractYearsLeft <= 1;
+    const scoutInfo = getPlayerScoutDisplay(state, p);
+    const isShortlisted = shortlistIds.has(p.id);
+    const fit = computePlayerPlayStyleFit(p, userClub?.tactics.playStyleId);
+
     return (
       <div
         key={p.id}
-        className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 flex items-center justify-between gap-3"
+        className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] last:border-b-0 hover:bg-white/[0.02] transition-colors"
       >
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-mono text-[#c8ceff]">{p.position}</span>
-            <p className="text-xs font-medium text-white truncate">{p.name}</p>
-            {p.toty2026Tag && (
-              <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300">
-                {p.toty2026Tag}
-              </span>
-            )}
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-mono text-[#c8ceff]">{p.position}</span>
+            <span className="font-medium text-white truncate">{p.name}</span>
             {p.isSeleccionadoUfro && (
-              <span className="text-[10px] font-mono text-sky-300">UFRO</span>
+              <span className="text-[11px] text-sky-300">Sel. UFRO</span>
+            )}
+            {p.toty2026Tag && scoutInfo.exact && (
+              <span className="text-[11px] text-amber-300">{p.toty2026Tag}</span>
             )}
             {eligiblePreContract && (
-              <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
-                Últ. año
-              </span>
+              <span className="text-[11px] text-emerald-300">Últ. año</span>
             )}
           </div>
-          <p className="text-[11px] text-zinc-500 truncate mt-0.5">
-            {isFree ? 'Agente Libre' : `${club?.nombre ?? 'Club'} (Div. ${club?.divisionLevel ?? 1})`} · {p.age} años
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
+            <span>{isFree ? 'Agente Libre' : club?.nombre ?? 'Club'}</span>
+            {club && (
+              <>
+                <span aria-hidden="true">·</span>
+                <ClubStars strengthOvr={club.strengthOvr} allClubs={state.clubs} size="xs" showNumeric={false} />
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{p.age}a</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate max-w-[115px]">{p.career}</span>
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                fit.tier === 'Ideal'
+                  ? 'text-emerald-300'
+                  : fit.tier === 'Compatible'
+                    ? 'text-[#c8ceff]'
+                    : fit.tier === 'Incomodo'
+                      ? 'text-rose-300'
+                      : 'text-zinc-400'
+              }
+            >
+              Estilo {fit.score}%
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="text-right">
-            <p className="text-xs font-mono font-semibold text-white tabular-nums">
-              OVR {p.ovr} <span className="text-[#a5b0ff] font-normal">· P{p.potential}</span>
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-right font-mono tabular-nums">
+            <p className="text-xs font-semibold text-white">
+              {scoutInfo.exact ? (
+                <>
+                  OVR {scoutInfo.ovrLabel}{' '}
+                  <span className="text-[#a5b0ff] font-normal">· P{scoutInfo.potLabel}</span>
+                </>
+              ) : (
+                <span className="text-amber-200" title="Rango estimado hasta completar ojeo">
+                  OVR {scoutInfo.ovrLabel}
+                  <span className="text-zinc-500 font-normal"> · P{scoutInfo.potLabel}</span>
+                </span>
+              )}
             </p>
-            <p className="text-[11px] font-mono text-emerald-400 tabular-nums">
-              {isFree ? 'Libre' : formatClp(p.marketValue)}
+            <p className="text-[11px] text-emerald-400">
+              {isFree ? 'Libre ($0)' : formatClp(p.marketValue)}
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5">
+
+          <div className="flex items-center gap-1.5">
+            {onToggleShortlist && (
+              <button
+                type="button"
+                onClick={() => onToggleShortlist(p.id)}
+                title={isShortlisted ? 'Quitar de Lista de fichajes' : 'Agregar a Lista de fichajes'}
+                aria-label={
+                  isShortlisted
+                    ? `Quitar a ${p.name} de la lista de fichajes`
+                    : `Agregar a ${p.name} a la lista de fichajes`
+                }
+                className={`min-h-[34px] w-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                  isShortlisted
+                    ? 'bg-amber-400/15 border-amber-400/40 text-amber-300'
+                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Bookmark className={`w-3.5 h-3.5 ${isShortlisted ? 'fill-amber-300' : ''}`} />
+              </button>
+            )}
+
+            {onStartScout && !scoutInfo.exact && (
+              scoutInfo.inProgress ? (
+                <span className="min-h-[34px] px-2.5 rounded-lg bg-[#707ef9]/15 border border-[#707ef9]/35 text-[11px] font-mono text-[#c8ceff] inline-flex items-center gap-1 whitespace-nowrap">
+                  <Clock className="w-3 h-3" /> {scoutInfo.daysRemaining}d
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleStartScout(p)}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-[#111117] hover:bg-[#1a1a24] border border-white/[0.1] text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <Binoculars className="w-3 h-3" /> Ojear
+                </button>
+              )
+            )}
+
+            {scoutInfo.exact && (
+              <span
+                className="text-[11px] text-emerald-400 inline-flex items-center gap-1 px-1"
+                title="Informe de ojeo completado"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              </span>
+            )}
+
             {eligiblePreContract && (
               <button
                 type="button"
                 onClick={() => openNegotiation(p, true)}
-                title={`Firmar pre-contrato libre ($0) para la temporada ${state.seasonYear + 1}`}
-                className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                className="min-h-[34px] px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors"
               >
-                Pre-contrato $0
+                Pre-cont. $0
               </button>
             )}
+
             <button
               type="button"
               onClick={() => openNegotiation(p, false)}
-              className="min-h-[32px] sm:min-h-[36px] px-3.5 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+              className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
             >
               Negociar
             </button>
@@ -510,98 +699,89 @@ export function DtTransfersTab({
 
   return (
     <div className="space-y-5">
-      {/* Budget, Window Status & Interactive Market Sort Bar */}
-      <div className="obsidian-card rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
-            Caja de Traspasos
-          </p>
-          <p className="text-xl font-mono font-semibold text-emerald-400 tabular-nums">
-            {formatClp(userClub?.budget ?? 0)}
-          </p>
+      {/* Unified Header: Budget, Window & 3-section Segmented Switcher */}
+      <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <p className="text-[11px] text-zinc-500">Caja de traspasos</p>
+            <p className="text-lg font-mono font-semibold text-emerald-400 tabular-nums">
+              {formatClp(userClub?.budget ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500">Red de ojeo</p>
+            <p className="text-sm font-mono text-white tabular-nums">
+              {activeAssignments.length}/{maxActiveScouts} activos · {activeStyle.shortLabel}
+            </p>
+          </div>
+          <div className="hidden md:block text-xs text-zinc-400">
+            {inWindow ? (
+              <span className="text-emerald-400">Ventana abierta · Llegada inmediata</span>
+            ) : (
+              <span>Próxima ventana: {nextWindowDateISO} · Libres al instante</span>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] text-zinc-400">Ordenar mercado:</span>
+        {/* 3 Clear Sub-Tabs: Ojeadores | Buscador General | Cantera */}
+        <div
+          role="tablist"
+          aria-label="Secciones de transferencias"
+          className="flex items-center gap-1 p-1 rounded-lg bg-[#111117] border border-white/[0.08]"
+        >
           {(
             [
-              ['ovr', 'OVR'],
-              ['potential', 'Potencial'],
-              ['marketValue', 'Valor'],
-              ['salary', 'Salario'],
-              ['age', 'Edad'],
-              ['name', 'Nombre'],
-            ] as Array<[TransferSortKey, string]>
-          ).map(([key, label]) => {
-            const active = sortKey === key;
+              ['ojeadores', 'Ojeadores', Binoculars],
+              ['buscador', 'Buscador General', Search],
+              ['cantera', 'Cantera', Shield],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const active = subTab === id;
             return (
               <button
-                key={key}
+                key={id}
+                role="tab"
                 type="button"
-                id={`dt-transfers-sort-${key}`}
-                onClick={() => {
-                  if (sortKey === key) {
-                    setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                  } else {
-                    setSortKey(key);
-                    setSortDir(key === 'name' || key === 'age' ? 'asc' : 'desc');
-                  }
-                }}
-                className={`min-h-[32px] px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                aria-selected={active}
+                onClick={() => setSubTab(id)}
+                className={`min-h-[34px] px-3.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   active
-                    ? 'bg-white text-[#050507] border-white'
-                    : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                    ? 'bg-white text-[#050507]'
+                    : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <span>{label}</span>
-                {active &&
-                  (sortDir === 'asc' ? (
-                    <ArrowUp className="w-3 h-3" />
-                  ) : (
-                    <ArrowDown className="w-3 h-3" />
-                  ))}
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+                {id === 'ojeadores' && shortlistPlayers.length > 0 && (
+                  <span className={`font-mono text-[10px] tabular-nums ${active ? 'text-zinc-600' : 'text-amber-300'}`}>
+                    {shortlistPlayers.length}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
-
-        <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs text-zinc-400">
-          {inWindow ? (
-            <span className="text-emerald-400 font-medium">
-              Ventana abierta: los fichajes llegan de inmediato
-            </span>
-          ) : (
-            <span>
-              Negociaciones abiertas · Los fichajes de clubes se incorporan el{' '}
-              <span className="font-mono text-zinc-200">{nextWindowDateISO}</span> (Agentes Libres al instante)
-            </span>
-          )}
-          {onOpenMechones &&
-            state.mechonesTrial &&
-            state.mechonesTrial.signedCount < state.mechonesTrial.maxSignings && (
-              <button
-                type="button"
-                onClick={onOpenMechones}
-                className="text-[#c8ceff] hover:text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
-              >
-                <GraduationCap className="w-3.5 h-3.5" />
-                <span>
-                  Ver Pruebas de Mechones ($0 ·{' '}
-                  {state.mechonesTrial.maxSignings - state.mechonesTrial.signedCount} cupos)
-                </span>
-              </button>
-            )}
-        </div>
       </div>
 
+      {notice && (
+        <div
+          className={`rounded-lg px-4 py-2.5 text-xs flex items-center justify-between border ${
+            notice.isError
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} className="cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {errorBanner && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200 flex items-center justify-between">
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between">
           <span>{errorBanner}</span>
-          <button
-            type="button"
-            onClick={() => setErrorBanner(null)}
-            className="text-rose-300 hover:text-white cursor-pointer"
-          >
+          <button type="button" onClick={() => setErrorBanner(null)} className="cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -609,7 +789,7 @@ export function DtTransfersTab({
 
       {/* Pending Transfers Queue */}
       {state.pendingTransfers.some((t) => !t.completed) && (
-        <div className="rounded-2xl bg-[#0c0c10] border border-[#707ef9]/35 p-4 space-y-2">
+        <div className="rounded-xl bg-[#0c0c10] border border-[#707ef9]/35 p-4 space-y-2">
           <p className="text-xs font-medium text-[#c8ceff]">
             Traspasos acordados pendientes de ventana
           </p>
@@ -617,34 +797,24 @@ export function DtTransfersTab({
             {state.pendingTransfers
               .filter((t) => !t.completed)
               .map((tr) => {
-                const isOutgoingSale = tr.fromClubId === state.userClubId;
+                const isOutgoing = tr.fromClubId === state.userClubId;
                 return (
                   <div
                     key={tr.id}
-                    className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs border ${
-                      isOutgoingSale
-                        ? 'bg-amber-500/8 border-amber-400/25'
-                        : 'bg-[#111117] border-white/[0.06]'
-                    }`}
+                    className="rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs bg-[#111117] border border-white/[0.06]"
                   >
                     <div className="min-w-0">
-                      <span className="text-white font-medium truncate block">
-                        {tr.playerName}
-                      </span>
-                      <span className="text-[10px] text-zinc-400 truncate block">
-                        {isOutgoingSale
+                      <span className="text-white font-medium truncate block">{tr.playerName}</span>
+                      <span className="text-[11px] text-zinc-400 truncate block">
+                        {isOutgoing
                           ? `Venta acordada a ${tr.toClubName}`
                           : tr.isPreContract
                             ? `Pre-contrato $0 desde ${tr.fromClubName}`
-                            : `Fichaje desde ${tr.fromClubName}${tr.swapPlayerName ? ` (trueque: ${tr.swapPlayerName})` : ''}`}
+                            : `Fichaje desde ${tr.fromClubName}`}
                       </span>
                     </div>
-                    <span
-                      className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                        isOutgoingSale ? 'text-amber-300' : 'text-[#c8ceff]'
-                      }`}
-                    >
-                      {isOutgoingSale ? 'Parte' : 'Llega'} {tr.joinsOnDateISO}
+                    <span className="font-mono text-[11px] tabular-nums text-zinc-300 shrink-0">
+                      {tr.joinsOnDateISO}
                     </span>
                   </div>
                 );
@@ -653,120 +823,316 @@ export function DtTransfersTab({
         </div>
       )}
 
-      {/* Main Split: Left Sugerencias (3 -> Expand) | Right Busca a un jugador */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT: Sugerencias */}
-        <div className="lg:col-span-5 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setExpandSuggestions((v) => !v)}
-            className="w-full px-5 py-4 border-b border-white/[0.08] flex items-center justify-between text-left cursor-pointer hover:bg-white/[0.02]"
-          >
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#a5b0ff]" />
-              <div>
-                <h3 className="text-sm font-medium text-white">Sugerencias</h3>
-                <p className="text-[11px] text-zinc-500">
-                  Ojeo recomendado para tu presupuesto y carrera
-                </p>
+      {/* ────────── SUB-TAB 1: OJEADORES (Auto Reports + Instructions + Lista de Fichajes) ────────── */}
+      {subTab === 'ojeadores' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Left: Scout Instructions & Active Assignments */}
+          <div className="xl:col-span-4 space-y-4">
+            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-medium text-white inline-flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#a5b0ff]" />
+                  Instrucciones de Ojeo
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => updateInstruction(DEFAULT_SCOUT_INSTRUCTIONS)}
+                  className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Restablecer
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Tus ojeadores filtran automáticamente jugadores que complementen tu estilo ({activeStyle.shortLabel}).
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-zinc-400">Posición</span>
+                  <select
+                    value={activeInstructions.position}
+                    onChange={(e) => updateInstruction({ position: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+                  >
+                    <option value="ALL">Todas</option>
+                    {positions.map((pos) => (
+                      <option key={pos} value={pos}>{pos}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-zinc-400">Club</span>
+                  <select
+                    value={activeInstructions.clubId}
+                    onChange={(e) => updateInstruction({ clubId: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+                  >
+                    <option value="ALL">Todos</option>
+                    <option value="FREE_AGENT">Agentes Libres</option>
+                    {state.clubs
+                      .filter((c) => c.id !== state.userClubId)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>{c.nombre}</option>
+                      ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 col-span-2">
+                  <span className="text-[11px] text-zinc-400">Carrera</span>
+                  <select
+                    value={activeInstructions.career}
+                    onChange={(e) => updateInstruction({ career: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+                  >
+                    <option value="ALL">Todas las carreras</option>
+                    {careerOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 col-span-2">
+                  <span className="text-[11px] text-zinc-400">Facultad</span>
+                  <select
+                    value={activeInstructions.facultad}
+                    onChange={(e) => updateInstruction({ facultad: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+                  >
+                    <option value="ALL">Todas las facultades</option>
+                    {facultyOptions.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-zinc-400">Edad mín.</span>
+                  <input
+                    type="number"
+                    min={16}
+                    max={activeInstructions.maxAge}
+                    value={activeInstructions.minAge}
+                    onChange={(e) => updateInstruction({ minAge: Math.max(16, Number(e.target.value) || 17) })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 font-mono text-xs text-white tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-zinc-400">Edad máx.</span>
+                  <input
+                    type="number"
+                    min={activeInstructions.minAge}
+                    max={35}
+                    value={activeInstructions.maxAge}
+                    onChange={(e) => updateInstruction({ maxAge: Math.min(35, Number(e.target.value) || 26) })}
+                    className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 font-mono text-xs text-white tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2 pt-1 text-xs">
+                <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeInstructions.matchPlayStyle)}
+                    onChange={(e) => updateInstruction({ matchPlayStyle: e.target.checked })}
+                  />
+                  Priorizar afines a {activeStyle.shortLabel}
+                </label>
+                <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeInstructions.onlyFreeAgents)}
+                    onChange={(e) => updateInstruction({ onlyFreeAgents: e.target.checked })}
+                  />
+                  Solo agentes libres ($0)
+                </label>
+                <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeInstructions.onlyExpiring)}
+                    onChange={(e) => updateInstruction({ onlyExpiring: e.target.checked })}
+                  />
+                  Solo último año de contrato
+                </label>
               </div>
             </div>
-            {expandSuggestions ? (
-              <ChevronUp className="w-4 h-4 text-zinc-400" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-400" />
-            )}
-          </button>
 
-          <div className="p-4 space-y-2.5">
-            {(expandSuggestions ? suggestions : suggestions.slice(0, 3)).map(
-              renderPlayerCard
-            )}
-            {suggestions.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setExpandSuggestions((v) => !v)}
-                className="w-full min-h-[38px] rounded-xl border border-white/[0.08] text-xs text-zinc-300 hover:text-white cursor-pointer"
-              >
-                {expandSuggestions
-                  ? 'Ver solo 3 destacadas'
-                  : `Ver todas las sugerencias (${suggestions.length})`}
-              </button>
-            )}
+            {/* Active Scouting Reports Progress */}
+            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold text-white">Informes en curso</h4>
+                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                  {activeAssignments.length}/{maxActiveScouts}
+                </span>
+              </div>
+              {activeAssignments.length === 0 ? (
+                <p className="text-[11px] text-zinc-500">
+                  No hay ojeos activos. Pulsa &ldquo;Ojear&rdquo; en cualquier jugador para revelar su OVR exacto.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {activeAssignments.map((a) => {
+                    const pct = Math.max(8, Math.round(((a.totalDays - a.daysRemaining) / Math.max(1, a.totalDays)) * 100));
+                    return (
+                      <div key={a.id} className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-zinc-200 truncate">{a.playerName}</span>
+                          <span className="font-mono text-[11px] text-[#c8ceff] tabular-nums shrink-0">
+                            {a.daysRemaining}d
+                          </span>
+                        </div>
+                        <div className="h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                          <div className="h-full bg-[#707ef9] rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Lista de Fichajes + Auto Scouted Recommendations */}
+          <div className="xl:col-span-8 space-y-5">
+            {/* Shortlist (Lista de Fichajes) */}
+            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-medium text-white inline-flex items-center gap-2">
+                    <Bookmark className="w-4 h-4 text-amber-400" />
+                    Lista de fichajes ({shortlistPlayers.length})
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Seguimiento personalizado: puedes ojear o negociar directamente desde aquí
+                  </p>
+                </div>
+                {shortlistAlerts.length > 0 && (
+                  <span className="text-[11px] text-emerald-300">
+                    {shortlistAlerts.length} alerta(s) activa(s)
+                  </span>
+                )}
+              </div>
+              {shortlistPlayers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-500">
+                  Aún no agregas jugadores a tu Lista de fichajes. Marca el ícono de marcador en los reportes o en el Buscador General.
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">{shortlistPlayers.map(renderPlayerRow)}</div>
+              )}
+            </div>
+
+            {/* Automatic Scout Recommendations */}
+            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-medium text-white">
+                    Recomendados por tus ojeadores ({autoScoutPlayers.length})
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Filtrados según tus instrucciones y afinidad con {activeStyle.label}. El OVR exacto se revela al ojear.
+                  </p>
+                </div>
+              </div>
+              {autoScoutPlayers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-500">
+                  Ningún jugador coincide con estas instrucciones de ojeo. Amplía los filtros para recibir más informes.
+                </div>
+              ) : (
+                <div>{autoScoutPlayers.map(renderPlayerRow)}</div>
+              )}
+            </div>
           </div>
         </div>
+      )}
 
-        {/* RIGHT: Busca a un jugador */}
-        <div className="lg:col-span-7 rounded-2xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setExpandSearch((v) => !v)}
-            className="w-full px-5 py-4 border-b border-white/[0.08] flex items-center justify-between text-left cursor-pointer hover:bg-white/[0.02]"
-          >
-            <div className="flex items-center gap-2">
-              <Search className="w-4 h-4 text-[#a5b0ff]" />
-              <div>
-                <h3 className="text-sm font-medium text-white">Busca a un jugador</h3>
-                <p className="text-[11px] text-zinc-500">
-                  Filtra por nombre, club, posición o Agentes Libres
-                </p>
+      {/* ────────── SUB-TAB 2: BUSCADOR GENERAL (Strict Fog of War) ────────── */}
+      {subTab === 'buscador' && (
+        <div className="rounded-xl bg-[#0c0c10] border border-white/[0.08] overflow-hidden">
+          <div className="p-4 border-b border-white/[0.08] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar nombre, club o carrera..."
+                className="lg:col-span-2 min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-3 text-xs text-white placeholder:text-zinc-500"
+              />
+              <select
+                value={posFilter}
+                onChange={(e) => setPosFilter(e.target.value)}
+                aria-label="Filtrar por posición"
+                className="min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+              >
+                <option value="ALL">Todas las pos.</option>
+                {positions.map((pos) => (
+                  <option key={pos} value={pos}>{pos}</option>
+                ))}
+              </select>
+              <select
+                value={careerFilter}
+                onChange={(e) => setCareerFilter(e.target.value)}
+                aria-label="Filtrar por carrera"
+                className="min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+              >
+                <option value="ALL">Todas las carreras</option>
+                {careerOptions.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                aria-label="Filtrar por equipo"
+                className="min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 text-xs text-white"
+              >
+                <option value="ALL">Todos los equipos</option>
+                <option value="FREE_AGENT">Agentes Libres</option>
+                {state.clubs
+                  .filter((c) => c.id !== state.userClubId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.nombre}</option>
+                  ))}
+              </select>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={16}
+                  max={maxAge}
+                  value={minAge}
+                  onChange={(e) => setMinAge(Math.max(16, Number(e.target.value) || 17))}
+                  aria-label="Edad mínima"
+                  className="w-full min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2 font-mono text-xs text-white tabular-nums"
+                />
+                <span className="text-zinc-500 text-xs">–</span>
+                <input
+                  type="number"
+                  min={minAge}
+                  max={35}
+                  value={maxAge}
+                  onChange={(e) => setMaxAge(Math.min(35, Number(e.target.value) || 26))}
+                  aria-label="Edad máxima"
+                  className="w-full min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2 font-mono text-xs text-white tabular-nums"
+                />
               </div>
             </div>
-            {expandSearch ? (
-              <ChevronUp className="w-4 h-4 text-zinc-400" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-400" />
-            )}
-          </button>
 
-          {expandSearch && (
-            <div className="p-4 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Nombre, club o carrera..."
-                  className="sm:col-span-5 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3.5 text-xs text-white placeholder:text-zinc-500"
-                />
-                <select
-                  value={posFilter}
-                  onChange={(e) => setPosFilter(e.target.value)}
-                  className="sm:col-span-3 min-h-[42px] rounded-xl bg-[#111117] border border-white/[0.1] px-3 text-xs text-white"
-                >
-                  <option value="ALL" className="bg-[#111117]">
-                    Todas las pos.
-                  </option>
-                  {positions.map((pos) => (
-                    <option key={pos} value={pos} className="bg-[#111117]">
-                      {pos}
-                    </option>
-                  ))}
-                </select>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setOnlyFreeAgents((v) => !v);
                     setOnlyPreContract(false);
                   }}
-                  className={`sm:col-span-2 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
+                  className={`min-h-[30px] px-3 rounded-md border cursor-pointer ${
                     onlyFreeAgents
-                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                      : 'bg-[#111117] border-white/[0.08] text-zinc-300'
+                      ? 'bg-[#707ef9]/20 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
                 >
                   Libres
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOnlyUfroSelected((v) => !v)}
-                  className={`sm:col-span-2 min-h-[42px] rounded-xl text-xs font-medium border cursor-pointer ${
-                    onlyUfroSelected
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                      : 'bg-[#111117] border-white/[0.08] text-zinc-300'
-                  }`}
-                >
-                  Sel. UFRO
                 </button>
                 <button
                   type="button"
@@ -774,345 +1140,383 @@ export function DtTransfersTab({
                     setOnlyPreContract((v) => !v);
                     setOnlyFreeAgents(false);
                   }}
-                  className={`sm:col-span-12 min-h-[36px] px-3 rounded-xl text-xs font-medium border flex items-center justify-between cursor-pointer ${
+                  className={`min-h-[30px] px-3 rounded-md border cursor-pointer ${
                     onlyPreContract
                       ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                      : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
                 >
-                  <span>Solo elegibles para Pre-contrato libre ($0 · último año de contrato)</span>
-                  <span className="font-mono text-[10px] uppercase">
-                    {onlyPreContract ? 'ACTIVO' : 'FILTRAR'}
-                  </span>
+                  Pre-contrato $0
                 </button>
-              </div>
-
-              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                {searchResults.length === 0 ? (
-                  <p className="text-center py-8 text-xs text-zinc-500">
-                    No se encontraron jugadores con esos filtros.
-                  </p>
-                ) : (
-                  searchResults.map(renderPlayerCard)
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Interactive Multi-Factor 2-Step Negotiation Modal */}
-      {targetPlayer && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden my-auto">
-            <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Handshake className="w-4 h-4 text-[#a5b0ff] shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-white">
-                    {negStep === 'club'
-                      ? 'Paso 1: Negociar pase con el club'
-                      : negStep === 'player'
-                        ? isPreContractMode
-                          ? `Pre-contrato libre ($0) · Llega en ${state.seasonYear + 1}`
-                          : 'Paso 2: Negociar contrato con el jugador'
-                        : 'Negociación finalizada'}
-                  </p>
-                  <p className="text-[11px] text-zinc-400 truncate">
-                    {targetPlayer.name} ({targetPlayer.position} · OVR {targetPlayer.ovr} · {targetPlayer.age} años)
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                {negStatus === 'active' && (
-                  <div className="text-right">
-                    <p className="text-[9px] font-mono uppercase text-zinc-500">Paciencia</p>
-                    <div className="flex items-center gap-1 mt-0.5">
-                      {[1, 2, 3, 4].map((slot) => {
-                        const rem = negStep === 'club' ? clubPatience : playerPatience;
-                        return (
-                          <span
-                            key={slot}
-                            className={`w-2.5 h-1.5 rounded-full ${
-                              slot <= rem
-                                ? rem >= 3
-                                  ? 'bg-emerald-400'
-                                  : rem === 2
-                                    ? 'bg-amber-400'
-                                    : 'bg-rose-400'
-                                : 'bg-white/[0.1]'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
                 <button
                   type="button"
-                  onClick={() => setTargetPlayer(null)}
-                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                  onClick={() => setOnlyUfroSelected((v) => !v)}
+                  className={`min-h-[30px] px-3 rounded-md border cursor-pointer ${
+                    onlyUfroSelected
+                      ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
                 >
-                  <X className="w-4 h-4" />
+                  Sel. UFRO
                 </button>
               </div>
-            </div>
 
-            <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
-              <div className="max-h-44 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
-                {chatLog.map((entry, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex ${entry.from === 'DT' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div
-                      className={`max-w-[85%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
-                        entry.from === 'DT'
-                          ? 'bg-[#707ef9] text-white'
-                          : 'bg-[#14141c] text-zinc-200 border border-white/[0.08]'
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-zinc-500">Ordenar:</span>
+                {(
+                  [
+                    ['fit', 'Estilo'],
+                    ['ovr', 'OVR est.'],
+                    ['potential', 'Pot. est.'],
+                    ['marketValue', 'Valor'],
+                    ['age', 'Edad'],
+                    ['name', 'Nombre'],
+                  ] as Array<[TransferSortKey, string]>
+                ).map(([key, label]) => {
+                  const active = sortKey === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else {
+                          setSortKey(key);
+                          setSortDir(key === 'name' || key === 'age' ? 'asc' : 'desc');
+                        }
+                      }}
+                      className={`min-h-[28px] px-2.5 rounded-md text-[11px] border inline-flex items-center gap-1 cursor-pointer ${
+                        active
+                          ? 'bg-white text-[#050507] border-white'
+                          : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                       }`}
                     >
-                      {entry.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {negStep === 'club' && negStatus === 'active' && (
-                <div className="space-y-3.5">
-                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] text-zinc-400">Monto fijo de traspaso</p>
-                        <p className="text-lg font-mono font-semibold text-white tabular-nums">
-                          {formatClp(offerFee)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={10_000}
-                          step={5_000}
-                          value={offerFee}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (!Number.isNaN(val)) setOfferFee(Math.max(10_000, val));
-                          }}
-                          aria-label="Monto fijo de traspaso"
-                          className="w-32 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setOfferFee((f) => Math.max(10_000, f - 10_000))}
-                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                          aria-label="Restar 10 mil"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOfferFee((f) => f + 10_000)}
-                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                          aria-label="Sumar 10 mil"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[-25_000, -10_000, 10_000, 25_000, 50_000].map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          onClick={() => setOfferFee((f) => Math.max(10_000, f + delta))}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
-                        >
-                          {delta > 0 ? `+${delta / 1000}k` : `${delta / 1000}k`}
-                        </button>
-                      ))}
-                      {lastClubCounter && (
-                        <button
-                          type="button"
-                          onClick={() => setOfferFee(lastClubCounter)}
-                          className="ml-auto min-h-[32px] px-3 rounded-lg bg-[#707ef9]/20 border border-[#707ef9]/45 text-[11px] font-medium text-[#c8ceff] cursor-pointer"
-                        >
-                          Igualar contraoferta ({formatClp(lastClubCounter)})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Deal Sweeteners: Sell-on % & Performance Bonus */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
-                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
-                        % Futura venta al club
-                      </p>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[0, 10, 15, 20].map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => setSellOnPct(pct)}
-                            className={`min-h-[34px] rounded-lg text-xs font-mono border cursor-pointer ${
-                              sellOnPct === pct
-                                ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
-                            }`}
-                          >
-                            {pct}%
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
-                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
-                        Bono por objetivos
-                      </p>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {[0, 15_000, 30_000].map((b) => (
-                          <button
-                            key={b}
-                            type="button"
-                            onClick={() => setBonusFee(b)}
-                            className={`min-h-[34px] rounded-lg text-[11px] font-mono border cursor-pointer ${
-                              bonusFee === b
-                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
-                            }`}
-                          >
-                            {b === 0 ? '$0' : `+${b / 1000}k`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Player Swap (Trueque) Selector */}
-                  {swapCandidates.length > 0 && (
-                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.08em]">
-                        <span className="text-[#a5b0ff]">
-                          Incluir jugador en trueque (opcional)
-                        </span>
-                        {swapPlayerId && (() => {
-                          const sp = swapCandidates.find((c) => c.id === swapPlayerId);
-                          return sp ? (
-                            <span className="text-emerald-400 tabular-nums">
-                              Aporta ~{formatClp(Math.round(sp.marketValue * 0.92))}
-                            </span>
-                          ) : null;
-                        })()}
-                      </div>
-                      <select
-                        value={swapPlayerId}
-                        onChange={(e) => setSwapPlayerId(e.target.value)}
-                        className="w-full min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-3 text-xs text-white"
-                      >
-                        <option value="" className="bg-[#08080c]">
-                          Sin trueque (solo efectivo)
-                        </option>
-                        {swapCandidates.map((cand) => (
-                          <option key={cand.id} value={cand.id} className="bg-[#08080c]">
-                            {cand.position} · {cand.name} (OVR {cand.ovr} · ~
-                            {formatClp(Math.round(cand.marketValue * 0.92))})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    {targetPlayer.releaseClause && (
-                      <button
-                        type="button"
-                        onClick={() => handleClubOffer(targetPlayer.releaseClause!)}
-                        className="min-h-[40px] px-3.5 rounded-xl border border-amber-400/40 bg-amber-500/10 text-amber-200 text-xs font-medium cursor-pointer"
-                      >
-                        Pagar cláusula ({formatClp(targetPlayer.releaseClause)})
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleClubOffer(offerFee)}
-                      className="ml-auto min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
-                    >
-                      Enviar propuesta al club
+                      {label}
+                      {active && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Los jugadores aún no ojeados muestran un rango estimado de OVR y potencial. Envíalos a tus ojeadores o agrégalos a tu Lista de fichajes para conocer su media real.
+            </p>
+          </div>
+
+          <div className="max-h-[540px] overflow-y-auto">
+            {searchResults.length === 0 ? (
+              <p className="text-center py-10 text-xs text-zinc-500">
+                No se encontraron jugadores con esos filtros.
+              </p>
+            ) : (
+              searchResults.map(renderPlayerRow)
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ────────── SUB-TAB 3: CANTERA & FILIAL B (3ª DIVISIÓN) ────────── */}
+      {subTab === 'cantera' && (
+        <DtYouthAcademyPanel
+          state={state}
+          onPromoteYouth={onPromoteYouth}
+          onOpenMechones={onOpenMechones}
+          onNotice={triggerNotice}
+        />
+      )}
+
+      {/* Interactive Multi-Factor 2-Step Negotiation Modal */}
+      {targetPlayer && (() => {
+        const modalScout = getPlayerScoutDisplay(state, targetPlayer);
+        const modalExact = getPlayerScoutLevel(state, targetPlayer) === 2;
+        const modalFit = computePlayerPlayStyleFit(targetPlayer, userClub?.tactics.playStyleId);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
+            <div className="w-full max-w-xl rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden my-auto">
+              <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Handshake className="w-4 h-4 text-[#a5b0ff] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white">
+                      {negStep === 'club'
+                        ? 'Paso 1: Negociar pase con el club'
+                        : negStep === 'player'
+                          ? isPreContractMode
+                            ? `Pre-contrato libre ($0) · Llega en ${state.seasonYear + 1}`
+                            : 'Paso 2: Negociar contrato con el jugador'
+                          : 'Negociación finalizada'}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate font-mono tabular-nums">
+                      {targetPlayer.name} · {targetPlayer.position} ·{' '}
+                      {modalExact ? `OVR ${modalScout.ovrLabel}` : `OVR est. ${modalScout.ovrLabel}`} ·{' '}
+                      {targetPlayer.age} años · Estilo {modalFit.score}%
+                    </p>
                   </div>
                 </div>
-              )}
-
-              {negStep === 'player' && negStatus === 'active' && (
-                <div className="space-y-3.5">
-                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] text-zinc-400">Salario semestral</p>
-                        <p className="text-lg font-mono font-semibold text-emerald-400 tabular-nums">
-                          {formatClp(offerSalary)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={15_000}
-                          step={2_500}
-                          value={offerSalary}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (!Number.isNaN(val)) setOfferSalary(Math.max(15_000, val));
-                          }}
-                          aria-label="Salario semestral"
-                          className="w-28 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
-                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                          aria-label="Restar 5 mil"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOfferSalary((s) => s + 5_000)}
-                          className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
-                          aria-label="Sumar 5 mil"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                <div className="flex items-center gap-3 shrink-0">
+                  {negStatus === 'active' && (
+                    <div className="text-right">
+                      <p className="text-[9px] font-mono uppercase text-zinc-500">Paciencia</p>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        {[1, 2, 3, 4].map((slot) => {
+                          const rem = negStep === 'club' ? clubPatience : playerPatience;
+                          return (
+                            <span
+                              key={slot}
+                              className={`w-2.5 h-1.5 rounded-full ${
+                                slot <= rem
+                                  ? rem >= 3
+                                    ? 'bg-emerald-400'
+                                    : rem === 2
+                                      ? 'bg-amber-400'
+                                      : 'bg-rose-400'
+                                  : 'bg-white/[0.1]'
+                              }`}
+                            />
+                          );
+                        })}
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[-10_000, -5_000, 5_000, 10_000, 20_000].map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          onClick={() => setOfferSalary((s) => Math.max(15_000, s + delta))}
-                          className="min-h-[30px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTargetPlayer(null)}
+                    aria-label="Cerrar negociación"
+                    className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+                <div className="max-h-44 overflow-y-auto space-y-2 rounded-xl bg-[#08080c] border border-white/[0.06] p-3">
+                  {chatLog.map((entry, idx) => (
+                    <div key={idx} className={`flex ${entry.from === 'DT' ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[85%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
+                          entry.from === 'DT'
+                            ? 'bg-[#707ef9] text-white'
+                            : 'bg-[#14141c] text-zinc-200 border border-white/[0.08]'
+                        }`}
+                      >
+                        {entry.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {negStep === 'club' && negStatus === 'active' && (
+                  <div className="space-y-3.5">
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] text-zinc-400">Monto fijo de traspaso</p>
+                          <p className="text-lg font-mono font-semibold text-white tabular-nums">
+                            {formatClp(offerFee)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={10_000}
+                            step={5_000}
+                            value={offerFee}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (!Number.isNaN(val)) setOfferFee(Math.max(10_000, val));
+                            }}
+                            aria-label="Monto fijo de traspaso"
+                            className="w-32 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setOfferFee((f) => Math.max(10_000, f - 10_000))}
+                            aria-label="Restar 10 mil"
+                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOfferFee((f) => f + 10_000)}
+                            aria-label="Sumar 10 mil"
+                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[-25_000, -10_000, 10_000, 25_000, 50_000].map((delta) => (
+                          <button
+                            key={delta}
+                            type="button"
+                            onClick={() => setOfferFee((f) => Math.max(10_000, f + delta))}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-zinc-300 cursor-pointer"
+                          >
+                            {delta > 0 ? `+${delta / 1000}k` : `${delta / 1000}k`}
+                          </button>
+                        ))}
+                        {lastClubCounter && (
+                          <button
+                            type="button"
+                            onClick={() => setOfferFee(lastClubCounter)}
+                            className="ml-auto min-h-[32px] px-3 rounded-lg bg-[#707ef9]/20 border border-[#707ef9]/45 text-[11px] font-medium text-[#c8ceff] cursor-pointer"
+                          >
+                            Igualar ({formatClp(lastClubCounter)})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                        <p className="text-[11px] text-zinc-400">% Futura venta al club</p>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[0, 10, 15, 20].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setSellOnPct(pct)}
+                              className={`min-h-[32px] rounded-lg text-xs font-mono border cursor-pointer ${
+                                sellOnPct === pct
+                                  ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {pct}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                        <p className="text-[11px] text-zinc-400">Bono por objetivos</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[0, 15_000, 30_000].map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setBonusFee(b)}
+                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                bonusFee === b
+                                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {b === 0 ? '$0' : `+${b / 1000}k`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {swapCandidates.length > 0 && (
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5">
+                        <span className="text-[11px] text-[#a5b0ff]">Incluir jugador en trueque (opcional)</span>
+                        <select
+                          value={swapPlayerId}
+                          onChange={(e) => setSwapPlayerId(e.target.value)}
+                          className="w-full min-h-[36px] rounded-lg bg-[#08080c] border border-white/[0.12] px-3 text-xs text-white"
                         >
-                          {delta > 0 ? `+${delta / 1000}k` : `${delta / 1000}k`}
+                          <option value="">Sin trueque (solo efectivo)</option>
+                          {swapCandidates.map((cand) => (
+                            <option key={cand.id} value={cand.id}>
+                              {cand.position} · {cand.name} (OVR {cand.ovr} · ~{formatClp(Math.round(cand.marketValue * 0.92))})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      {targetPlayer.releaseClause && (
+                        <button
+                          type="button"
+                          onClick={() => handleClubOffer(targetPlayer.releaseClause!)}
+                          className="min-h-[38px] px-3.5 rounded-lg border border-amber-400/40 bg-amber-500/10 text-amber-200 text-xs font-medium cursor-pointer"
+                        >
+                          Pagar cláusula ({formatClp(targetPlayer.releaseClause)})
                         </button>
-                      ))}
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleClubOffer(offerFee)}
+                        className="ml-auto min-h-[40px] px-5 rounded-lg bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+                      >
+                        Enviar propuesta al club
+                      </button>
                     </div>
                   </div>
+                )}
 
-                  {/* Role selector */}
-                  <div className="space-y-1.5">
-                    <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
-                      Rol prometido en el plantel
-                    </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map(
-                        (r) => (
+                {negStep === 'player' && negStatus === 'active' && (
+                  <div className="space-y-3.5">
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] text-zinc-400">Salario semestral</p>
+                          <p className="text-lg font-mono font-semibold text-emerald-400 tabular-nums">
+                            {formatClp(offerSalary)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={15_000}
+                            step={2_500}
+                            value={offerSalary}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (!Number.isNaN(val)) setOfferSalary(Math.max(15_000, val));
+                            }}
+                            aria-label="Salario semestral"
+                            className="w-28 min-h-[36px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setOfferSalary((s) => Math.max(15_000, s - 5_000))}
+                            aria-label="Restar 5 mil"
+                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOfferSalary((s) => s + 5_000)}
+                            aria-label="Sumar 5 mil"
+                            className="w-9 h-9 rounded-lg bg-[#0c0c10] border border-white/[0.1] flex items-center justify-center text-white cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] text-zinc-400">Rol prometido en el plantel</p>
+                        {userClub && (
+                          <span className="text-[11px] text-[#c8ceff]">
+                            Rol esperado:{' '}
+                            <strong className="font-medium text-white">
+                              {computeExpectedPlayerRole({
+                                player: targetPlayer,
+                                targetClub: userClub,
+                                clubSquadOvrs: userSquad.map((pl) => pl.ovr),
+                              })}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(['Estrella', 'Titular', 'Rotación', 'Promesa'] as DtPlayerRole[]).map((r) => (
                           <button
                             key={r}
                             type="button"
                             onClick={() => setOfferRole(r)}
-                            className={`min-h-[38px] rounded-lg text-xs border cursor-pointer ${
+                            className={`min-h-[36px] rounded-lg text-xs border cursor-pointer ${
                               offerRole === r
                                 ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                                 : 'bg-[#111117] border-white/[0.08] text-zinc-400'
@@ -1120,73 +1524,61 @@ export function DtTransfersTab({
                           >
                             {r}
                           </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Contract Years & Signing Bonus */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
-                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
-                        Duración del contrato
-                      </p>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[1, 2, 3, 4].map((yr) => (
-                          <button
-                            key={yr}
-                            type="button"
-                            onClick={() => setContractYears(yr)}
-                            className={`min-h-[34px] rounded-lg text-xs font-mono border cursor-pointer ${
-                              contractYears === yr
-                                ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
-                            }`}
-                          >
-                            {yr}a
-                          </button>
                         ))}
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
-                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-400">
-                        Bono de firma (contado)
-                      </p>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[0, 10_000, 20_000, 35_000].map((b) => (
-                          <button
-                            key={b}
-                            type="button"
-                            onClick={() => setSigningBonus(b)}
-                            className={`min-h-[34px] rounded-lg text-[11px] font-mono border cursor-pointer ${
-                              signingBonus === b
-                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                                : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
-                            }`}
-                          >
-                            {b === 0 ? '$0' : `${b / 1000}k`}
-                          </button>
-                        ))}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                        <p className="text-[11px] text-zinc-400">Duración del contrato</p>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[1, 2, 3, 4].map((yr) => (
+                            <button
+                              key={yr}
+                              type="button"
+                              onClick={() => setContractYears(yr)}
+                              className={`min-h-[32px] rounded-lg text-xs font-mono border cursor-pointer ${
+                                contractYears === yr
+                                  ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {yr}a
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                        <p className="text-[11px] text-zinc-400">Bono de firma</p>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[0, 10_000, 20_000, 35_000].map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => setSigningBonus(b)}
+                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                                signingBonus === b
+                                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                  : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                              }`}
+                            >
+                              {b === 0 ? '$0' : `${b / 1000}k`}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Performance Clauses: Playoffs & Title Bonuses */}
-                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.08em]">
-                      <span className="text-[#a5b0ff]">Cláusulas por rendimiento (reducen salario exigido)</span>
-                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <p className="text-[10px] text-zinc-400">Bono por clasificar a Playoffs</p>
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5">
+                        <p className="text-[11px] text-zinc-400">Bono Playoffs</p>
                         <div className="grid grid-cols-3 gap-1.5">
                           {[0, 15_000, 30_000].map((b) => (
                             <button
                               key={b}
                               type="button"
                               onClick={() => setPlayoffsBonus(b)}
-                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                              className={`min-h-[30px] rounded-lg text-[11px] font-mono border cursor-pointer ${
                                 playoffsBonus === b
                                   ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
                                   : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
@@ -1197,15 +1589,15 @@ export function DtTransfersTab({
                           ))}
                         </div>
                       </div>
-                      <div className="space-y-1">
-                        <p className="text-[10px] text-zinc-400">Bono por ganar el Título</p>
+                      <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-1.5">
+                        <p className="text-[11px] text-zinc-400">Bono Título</p>
                         <div className="grid grid-cols-3 gap-1.5">
                           {[0, 25_000, 50_000].map((b) => (
                             <button
                               key={b}
                               type="button"
                               onClick={() => setTitleBonus(b)}
-                              className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
+                              className={`min-h-[30px] rounded-lg text-[11px] font-mono border cursor-pointer ${
                                 titleBonus === b
                                   ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
                                   : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
@@ -1217,64 +1609,41 @@ export function DtTransfersTab({
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Release Clause Option */}
-                  <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
-                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.08em]">
-                      <span className="text-zinc-400">Cláusula de rescisión (opcional)</span>
-                      <span className="text-zinc-300 tabular-nums">
-                        {computedReleaseClause ? formatClp(computedReleaseClause) : 'Sin cláusula'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {([0, 1.5, 2, 2.5] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setClauseMult(m)}
-                          className={`min-h-[32px] rounded-lg text-[11px] font-mono border cursor-pointer ${
-                            clauseMult === m
-                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                              : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
-                          }`}
-                        >
-                          {m === 0 ? 'Ninguna' : `${m}x val.`}
-                        </button>
-                      ))}
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                        Desembolso hoy:{' '}
+                        <strong className="text-white">
+                          {formatClp((isPreContractMode ? 0 : agreedFee) + signingBonus)}
+                        </strong>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handlePlayerOffer}
+                        className="min-h-[40px] px-5 rounded-lg bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+                      >
+                        {isPreContractMode ? 'Firmar pre-contrato $0' : 'Proponer contrato'}
+                      </button>
                     </div>
                   </div>
+                )}
 
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
-                      Desembolso hoy: <strong className="text-white">{formatClp((isPreContractMode ? 0 : agreedFee) + signingBonus)}</strong>
-                    </p>
+                {(negStatus === 'accepted' || negStatus === 'rejected') && (
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={handlePlayerOffer}
-                      className="min-h-[42px] px-5 rounded-xl bg-white hover:bg-zinc-200 text-[#050507] text-xs font-medium cursor-pointer"
+                      onClick={() => setTargetPlayer(null)}
+                      className="min-h-[38px] px-5 rounded-lg bg-white text-[#050507] text-xs font-medium cursor-pointer"
                     >
-                      {isPreContractMode ? 'Firmar pre-contrato $0' : 'Proponer contrato'}
+                      Cerrar
                     </button>
                   </div>
-                </div>
-              )}
-
-              {(negStatus === 'accepted' || negStatus === 'rejected') && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setTargetPlayer(null)}
-                    className="min-h-[40px] px-5 rounded-xl bg-white text-[#050507] text-xs font-medium cursor-pointer"
-                  >
-                    Cerrar
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

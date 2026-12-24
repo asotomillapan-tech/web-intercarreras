@@ -53,7 +53,6 @@ import { DtFc27CentralWidgets } from './fc27/DtFc27CentralWidgets';
 import { DtFc27ManagementPanel } from './fc27/DtFc27ManagementPanel';
 import { DtFc27SquadPanel } from './fc27/DtFc27SquadPanel';
 import { DtFc27TacticsPanel } from './fc27/DtFc27TacticsPanel';
-import { DtFc27ScoutingBar } from './fc27/DtFc27ScoutingBar';
 import { DtFc27KeyMomentsModal } from './fc27/DtFc27KeyMomentsModal';
 import { snapToUfroMatchday } from '../../domain/dtCareer/ufroCalendar';
 import {
@@ -1735,58 +1734,68 @@ export function DtCareerGame({
         )}
 
         {career.activeTab === 'traspasos' && (
-          <div className="space-y-5">
-            <DtFc27ScoutingBar
-              state={career}
-              onStartScout={(playerId) => {
-                let out: { ok: boolean; reason?: string } = { ok: false };
-                updateCareer((prev) => {
-                  const res = startScoutAssignment(prev, playerId);
-                  out = { ok: res.ok, reason: res.reason };
-                  return res.state;
+          <DtTransfersTab
+            state={career}
+            onStartScout={(playerId) => {
+              let out: { ok: boolean; reason?: string } = { ok: false };
+              updateCareer((prev) => {
+                const res = startScoutAssignment(prev, playerId);
+                out = { ok: res.ok, reason: res.reason };
+                return res.state;
+              });
+              return out;
+            }}
+            onToggleShortlist={(playerId) =>
+              updateCareer((prev) => {
+                const cur = prev.shortlistPlayerIds ?? [];
+                const next = cur.includes(playerId)
+                  ? cur.filter((id) => id !== playerId)
+                  : [...cur, playerId];
+                return { ...prev, shortlistPlayerIds: next };
+              })
+            }
+            onUpdateScoutInstructions={(nextInstructions) =>
+              updateCareer((prev) => ({
+                ...prev,
+                scoutInstructions: nextInstructions,
+              }))
+            }
+            onPromoteYouth={(prospectId) => {
+              let out: { ok: boolean; reason?: string } = { ok: false };
+              updateCareer((prev) => {
+                const res = promoteYouthProspect(prev, prospectId);
+                out = { ok: res.ok, reason: res.reason };
+                return res.state;
+              });
+              return out;
+            }}
+            onCompleteTransfer={(payload) => {
+              let out: { error?: string; immediate: boolean } = { immediate: false };
+              updateCareer((prev) => {
+                const res = registerTransferDeal({
+                  state: prev,
+                  playerId: payload.playerId,
+                  fee: payload.fee,
+                  salary: payload.salary,
+                  role: payload.role,
+                  contractYears: payload.contractYears,
+                  signingBonus: payload.signingBonus,
+                  releaseClause: payload.releaseClause,
+                  sellOnPct: payload.sellOnPct,
+                  swapPlayerId: payload.swapPlayerId,
+                  playoffsBonus: payload.playoffsBonus,
+                  titleBonus: payload.titleBonus,
+                  isPreContract: payload.isPreContract,
                 });
-                return out;
-              }}
-              onToggleShortlist={(playerId) =>
-                updateCareer((prev) => {
-                  const cur = prev.shortlistPlayerIds ?? [];
-                  const next = cur.includes(playerId)
-                    ? cur.filter((id) => id !== playerId)
-                    : [...cur, playerId];
-                  return { ...prev, shortlistPlayerIds: next };
-                })
-              }
-            />
-            <DtTransfersTab
-              state={career}
-              onCompleteTransfer={(payload) => {
-                let out: { error?: string; immediate: boolean } = { immediate: false };
-                updateCareer((prev) => {
-                  const res = registerTransferDeal({
-                    state: prev,
-                    playerId: payload.playerId,
-                    fee: payload.fee,
-                    salary: payload.salary,
-                    role: payload.role,
-                    contractYears: payload.contractYears,
-                    signingBonus: payload.signingBonus,
-                    releaseClause: payload.releaseClause,
-                    sellOnPct: payload.sellOnPct,
-                    swapPlayerId: payload.swapPlayerId,
-                    playoffsBonus: payload.playoffsBonus,
-                    titleBonus: payload.titleBonus,
-                    isPreContract: payload.isPreContract,
-                  });
-                  out = { error: res.error, immediate: res.immediate };
-                  return res.state;
-                });
-                return out;
-              }}
-              onOpenMechones={() =>
-                updateCareer((prev) => ({ ...prev, activeTab: 'plantilla' }))
-              }
-            />
-          </div>
+                out = { error: res.error, immediate: res.immediate };
+                return res.state;
+              });
+              return out;
+            }}
+            onOpenMechones={() =>
+              updateCareer((prev) => ({ ...prev, activeTab: 'plantilla' }))
+            }
+          />
         )}
 
         {career.activeTab === 'gestion' && (

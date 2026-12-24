@@ -19,6 +19,7 @@ import {
   getDivisionLabel,
   reconcileClubLineup,
 } from './clubValuation';
+import { computeExpectedPlayerRole } from './playStyles';
 import {
   buildDtCareerSummaryText,
   buildDtScoreBreakdown,
@@ -1111,6 +1112,96 @@ export function applyChatReplyToState(
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = nextClubs.find((c) => c.id === state.userClubId);
 
+  // Incoming player loan request handling (Approve loan for minutes / Deny with promise / Deny firmly)
+  if (thread.loanRequestClubId && thread.relatedPlayerId && userClub) {
+    const loanPlayerIdx = nextPlayers.findIndex(
+      (p) => p.id === thread.relatedPlayerId && p.teamId === userClub.id
+    );
+    const destClub = nextClubs.find((c) => c.id === thread.loanRequestClubId);
+    if (loanPlayerIdx >= 0 && destClub) {
+      const loanPlayer = nextPlayers[loanPlayerIdx];
+      if (optionId === 'approve-loan') {
+        const seasons = thread.loanRequestSeasons ?? 1;
+        nextPlayers[loanPlayerIdx] = {
+          ...loanPlayer,
+          teamId: destClub.id,
+          loanOriginClubId: userClub.id,
+          loanedToClubId: destClub.id,
+          loanSeasonsLeft: seasons,
+          morale: Math.min(100, loanPlayer.morale + 10),
+        };
+        nextClubs = nextClubs.map((c) => {
+          if (c.id === userClub.id) {
+            const sq = nextPlayers.filter((p) => p.teamId === c.id);
+            return {
+              ...c,
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
+              tactics: reconcileClubLineup(c.tactics, sq, state.disciplineGroup),
+            };
+          }
+          if (c.id === destClub.id) {
+            const sq = nextPlayers.filter((p) => p.teamId === c.id);
+            return {
+              ...c,
+              strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
+              tactics: reconcileClubLineup(c.tactics, sq, state.disciplineGroup),
+            };
+          }
+          return c;
+        });
+        responseText = `¡Muchas gracias, profe! Voy a aprovechar cada minuto en ${destClub.nombre} para volver listo a pelear un puesto.`;
+      } else if (optionId === 'deny-loan-minutes') {
+        nextPlayers[loanPlayerIdx] = {
+          ...loanPlayer,
+          morale: Math.min(100, loanPlayer.morale + 3),
+        };
+        const deadlineDate = new Date(`${state.currentDateISO}T12:00:00Z`);
+        deadlineDate.setUTCDate(deadlineDate.getUTCDate() + 35);
+        nextPromises.push({
+          id: `prom-loan-${loanPlayer.id}-${state.currentDateISO}`,
+          playerId: loanPlayer.id,
+          playerName: loanPlayer.name,
+          type: 'KEY_MINUTES',
+          label: 'Sumar minutos tras rechazar cesión',
+          createdAtISO: state.currentDateISO,
+          deadlineISO: deadlineDate.toISOString().slice(0, 10),
+          targetStarts: 1,
+          deliveredStarts: 0,
+          targetAppearances: 2,
+          deliveredAppearances: 0,
+          status: 'ACTIVE',
+        });
+        responseText = 'Perfecto, profe. Confío en su palabra y voy a estar preparado cuando me toque entrar.';
+      } else {
+        nextPlayers[loanPlayerIdx] = {
+          ...loanPlayer,
+          morale: Math.max(15, loanPlayer.morale - 10),
+        };
+        responseText = 'Entiendo su decisión, aunque sigo pensando que salir a jugar me habría ayudado mucho.';
+      }
+      return {
+        ...state,
+        players: nextPlayers,
+        clubs: nextClubs,
+        promises: nextPromises,
+        threads: state.threads.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                unread: false,
+                resolved: true,
+                messages: [
+                  ...t.messages,
+                  { id: `m-dt-${Date.now()}`, sender: 'DT', text: dtMessageText, dateISO: state.currentDateISO },
+                  { id: `m-th-${Date.now() + 1}`, sender: 'THEM', text: responseText, dateISO: state.currentDateISO },
+                ],
+              }
+            : t
+        ),
+      };
+    }
+  }
+
   // Incoming transfer offer handling (Accept / Dynamic Multi-Round Counter-Offer / Reject)
   if (
     thread.transferOfferClubId &&
@@ -1846,14 +1937,10 @@ export function evaluatePlayerContractOffer(params: {
     Titular: 3,
     Estrella: 4,
   };
-  const expectedRole: DtPlayerRole =
-    player.ovr >= 73
-      ? 'Estrella'
-      : player.ovr >= 64
-        ? 'Titular'
-        : player.age <= 19
-          ? 'Promesa'
-          : 'Rotación';
+  const expectedRole: DtPlayerRole = computeExpectedPlayerRole({
+    player,
+    targetClub,
+  });
 
   // Signing bonus & performance clauses (Playoffs / Title) offset semester salary demands directly
   const bonusSalaryCredit =
@@ -1862,7 +1949,12 @@ export function evaluatePlayerContractOffer(params: {
     Math.round(Math.max(0, titleBonus) * 0.18);
   const effectiveSalary = offeredSalary + bonusSalaryCredit;
 
-  if (!isRenewal && divisionDrop && player.ovr >= 74 && effectiveSalary < player.salary * 1.42) {
+  if (
+    !isRenewal &&
+    divisionDrop &&
+    player.ovr >= targetClub.strengthOvr + 4 &&
+    effectiveSalary < player.salary * 1.42
+  ) {
     if (round >= 3) {
       return {
         accepted: false,
@@ -1872,14 +1964,15 @@ export function evaluatePlayerContractOffer(params: {
       };
     }
     const demanded = Math.round((player.salary * 1.5) / 2_500) * 2_500;
+    const dropRole: DtPlayerRole = player.age <= 20 && player.ovr < 70 ? 'Titular' : 'Estrella';
     return {
       accepted: false,
       rejectedForever: false,
       counterSalary: demanded,
-      desiredRole: 'Estrella',
+      desiredRole: dropRole,
       desiredYears,
       patienceLeft,
-      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de Estrella, ${desiredYears} año(s) y ${formatClp(demanded)} (o un buen bono de firma / cláusulas por objetivos).`,
+      message: `Bajar de división es un riesgo para mí. Solo lo pensaría con rol de ${dropRole}, ${desiredYears} año(s) y ${formatClp(demanded)} (o un buen bono de firma / cláusulas por objetivos).`,
     };
   }
 

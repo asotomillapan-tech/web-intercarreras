@@ -78,7 +78,7 @@ function configFingerprint(cfg: OvrCalibrationConfig): string {
     .sort()
     .map((k) => {
       const o = cfg.manualOverrides[k];
-      return `${k}:${o.ovr}:${o.potential ?? ''}`;
+      return `${k}:${o.ovr}:${o.potential ?? ''}:${o.age ?? ''}`;
     })
     .join('|');
   return JSON.stringify({
@@ -365,6 +365,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
             ...(existing?.potential !== undefined
               ? { potential: Math.max(clampedOvr, existing.potential) }
               : {}),
+            ...(existing?.age !== undefined ? { age: existing.age } : {}),
           },
         },
       };
@@ -382,7 +383,10 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
           ...prev,
           manualOverrides: {
             ...prev.manualOverrides,
-            [playerId]: { ovr: existing.ovr },
+            [playerId]: {
+              ovr: existing.ovr,
+              ...(existing.age !== undefined ? { age: existing.age } : {}),
+            },
           },
         };
       }
@@ -396,6 +400,43 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
           [playerId]: {
             ovr: existing?.ovr ?? currentOvr,
             potential: pot,
+            ...(existing?.age !== undefined ? { age: existing.age } : {}),
+          },
+        },
+      };
+    });
+    setBanner(null);
+  };
+
+  const handleSetManualAge = (playerId: string, rawVal: string, currentOvr: number) => {
+    const trimmed = rawVal.trim();
+    setDraft((prev) => {
+      const existing = prev.manualOverrides[playerId];
+      if (!trimmed) {
+        if (!existing) return prev;
+        const nextEntry = {
+          ovr: existing.ovr,
+          ...(existing.potential !== undefined ? { potential: existing.potential } : {}),
+        };
+        return {
+          ...prev,
+          manualOverrides: {
+            ...prev.manualOverrides,
+            [playerId]: nextEntry,
+          },
+        };
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed)) return prev;
+      const clampedAge = Math.max(15, Math.min(45, Math.round(parsed)));
+      return {
+        ...prev,
+        manualOverrides: {
+          ...prev.manualOverrides,
+          [playerId]: {
+            ovr: existing?.ovr ?? currentOvr,
+            ...(existing?.potential !== undefined ? { potential: existing.potential } : {}),
+            age: clampedAge,
           },
         },
       };
@@ -822,13 +863,14 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                 <th className="py-2.5 px-3 font-semibold text-center">Auto</th>
                 <th className="py-2.5 px-3 font-semibold text-center">OVR final</th>
                 <th className="py-2.5 px-3 font-semibold text-center">Potencial</th>
+                <th className="py-2.5 px-3 font-semibold text-center">Edad</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Acción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05] text-xs">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-zinc-500">
+                  <td colSpan={8} className="py-8 text-center text-zinc-500">
                     No se encontraron jugadores con los filtros actuales.
                   </td>
                 </tr>
@@ -944,6 +986,26 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                               handleSetManualPotential(player.id, e.target.value, player.ovr)
                             }
                             className="w-14 rounded-lg bg-[#101016] border border-white/[0.1] py-1 text-center text-xs text-zinc-200 placeholder:text-zinc-500 tabular-nums focus:outline-none focus:border-[#707ef9]"
+                          />
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center justify-center">
+                          <input
+                            type="number"
+                            min={15}
+                            max={45}
+                            aria-label={`Edad manual de ${player.name}`}
+                            placeholder={String(autoP?.age ?? player.age)}
+                            value={manual?.age ?? ''}
+                            onChange={(e) =>
+                              handleSetManualAge(player.id, e.target.value, player.ovr)
+                            }
+                            className={`w-12 rounded-lg border py-1 text-center text-xs tabular-nums focus:outline-none focus:border-[#707ef9] ${
+                              manual?.age !== undefined
+                                ? 'bg-[#707ef9]/15 border-[#707ef9]/50 text-[#e0e4ff] font-semibold'
+                                : 'bg-[#101016] border-white/[0.1] text-zinc-200 placeholder:text-zinc-500'
+                            }`}
                           />
                         </div>
                       </td>

@@ -43,6 +43,13 @@ import {
   positionToGroup,
 } from '../../domain/dtCareer/fc27Features';
 import { resolvePlayerInstruction } from '../../domain/dtCareer/tacticsCatalog';
+import {
+  computePlayerPlayStyleFit,
+  computeTeamPlayStyleFit,
+  getPlayStyleMeta,
+  PLAY_STYLES,
+} from '../../domain/dtCareer/playStyles';
+import { ClubStars } from './ClubStars';
 
 interface DtTacticsTabProps {
   state: DtCareerState;
@@ -110,6 +117,8 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
     starters.length > 0
       ? Math.round((starters.reduce((s, p) => s + p.ovr, 0) / starters.length) * 10) / 10
       : 0;
+  const activeStyle = getPlayStyleMeta(effectiveTactics.playStyleId);
+  const teamStyleFit = computeTeamPlayStyleFit(starters, activeStyle.id);
   const starterCoordById = new Map(
     starters.map((p, idx) => [p.id, pitchCoords[idx] ?? { x: 50, y: 50 }])
   );
@@ -441,10 +450,13 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
 
           <div className="flex items-center gap-4 text-xs">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] uppercase tracking-[0.08em] text-zinc-500">OVR</span>
-              <span className="font-mono font-bold text-white text-base tabular-nums">
-                {avgStarterOvr}
-              </span>
+              <span className="text-[10px] uppercase tracking-[0.08em] text-zinc-500">Nivel</span>
+              <ClubStars
+                strengthOvr={avgStarterOvr}
+                allClubs={state.clubs}
+                size="sm"
+                showNumeric
+              />
             </div>
             <div className="h-5 w-px bg-white/[0.08]" />
             <div className="flex items-center gap-2">
@@ -453,10 +465,103 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
                 {chemistry.score}
               </span>
               <span className="text-[10px] font-mono text-emerald-400 hidden sm:inline tabular-nums">
-                +{chemistry.ovrBonus.toFixed(1)} OVR
+                +{chemistry.ovrBonus.toFixed(1)} quim.
+              </span>
+            </div>
+            <div className="h-5 w-px bg-white/[0.08] hidden sm:block" />
+            <div className="hidden sm:flex items-center gap-1.5">
+              <span className="text-[10px] uppercase tracking-[0.08em] text-zinc-500">Estilo</span>
+              <span
+                className={`font-mono font-bold text-base tabular-nums ${
+                  teamStyleFit >= 75
+                    ? 'text-emerald-400'
+                    : teamStyleFit >= 60
+                      ? 'text-[#c8ceff]'
+                      : 'text-amber-300'
+                }`}
+              >
+                {teamStyleFit}%
               </span>
             </div>
           </div>
+        </div>
+
+        {/* 8 Estilos de Juego: Tiki-Taka -> Contraataque */}
+        <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                Estilo de juego
+              </span>
+              <span className="text-zinc-300 font-medium">{activeStyle.label}</span>
+              <span className="text-zinc-500 hidden md:inline">· {activeStyle.tagline}</span>
+            </div>
+            {effectiveTactics.mentality !== activeStyle.recommendedMentality && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTactics({
+                    ...effectiveTactics,
+                    mentality: activeStyle.recommendedMentality,
+                  })
+                }
+                className="text-[11px] text-[#c8ceff] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                Ajustar mentalidad a {activeStyle.recommendedMentality}
+              </button>
+            )}
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Seleccionar estilo de juego"
+            className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5"
+          >
+            {PLAY_STYLES.map((style) => {
+              const isActive = style.id === activeStyle.id;
+              const fitPct = computeTeamPlayStyleFit(starters, style.id);
+              return (
+                <button
+                  key={style.id}
+                  role="radio"
+                  aria-checked={isActive}
+                  type="button"
+                  onClick={() =>
+                    onUpdateTactics({
+                      ...effectiveTactics,
+                      playStyleId: style.id,
+                    })
+                  }
+                  className={`rounded-xl border px-2.5 py-2 text-left transition-transform duration-150 active:scale-[0.97] cursor-pointer ${
+                    isActive
+                      ? 'bg-[#707ef9]/22 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-200'
+                  }`}
+                >
+                  <span className="block text-[11px] font-medium truncate">
+                    {style.shortLabel}
+                  </span>
+                  <div className="flex items-center justify-between gap-1 mt-0.5 text-[10px] font-mono tabular-nums">
+                    <span className="text-zinc-500 truncate">{style.category}</span>
+                    <span
+                      className={
+                        fitPct >= 75
+                          ? 'text-emerald-400 font-semibold'
+                          : fitPct >= 60
+                            ? 'text-[#c8ceff]'
+                            : 'text-amber-300'
+                      }
+                    >
+                      {fitPct}%
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-zinc-500">
+            <span className="text-zinc-300">{activeStyle.boardNote}</span> · {activeStyle.description}
+          </p>
         </div>
       </div>
 
@@ -593,9 +698,38 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
               )}
             </svg>
 
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-center">
+            {/* Subtle Play Style Directional Zone Indicator */}
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              className="absolute inset-0 w-full h-full pointer-events-none transition-opacity duration-200"
+            >
+              {activeStyle.sim.pressHeightShift >= 5 && (
+                <rect x="6" y="6" width="88" height="30" rx="3" fill="#707ef9" fillOpacity="0.09" />
+              )}
+              {activeStyle.sim.defensiveLineShift <= -4 && (
+                <rect x="6" y="62" width="88" height="32" rx="3" fill="#38bdf8" fillOpacity="0.09" />
+              )}
+              {activeStyle.sim.widthBias >= 6 && (
+                <>
+                  <rect x="5" y="18" width="16" height="64" rx="2" fill="#34d399" fillOpacity="0.09" />
+                  <rect x="79" y="18" width="16" height="64" rx="2" fill="#34d399" fillOpacity="0.09" />
+                </>
+              )}
+              {activeStyle.sim.longBallBias >= 0.25 && (
+                <line x1="50" y1="78" x2="50" y2="16" stroke="#c8ceff" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="3 3" />
+              )}
+              {activeStyle.sim.widthBias <= -5 && (
+                <ellipse cx="50" cy="48" rx="24" ry="26" fill="#34d399" fillOpacity="0.08" />
+              )}
+            </svg>
+
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1">
               <span className="font-mono text-2xl sm:text-3xl font-bold tracking-[0.22em] text-white/[0.08] select-none">
                 {effectiveTactics.formation}
+              </span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/[0.22] select-none">
+                {activeStyle.shortLabel}
               </span>
             </div>
 
@@ -670,6 +804,17 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
                     ? 'bg-amber-400 border-amber-950'
                     : 'bg-rose-500 border-rose-950';
 
+              const styleFit = computePlayerPlayStyleFit(p, activeStyle.id);
+              const styleShiftY =
+                coord.roleGroup === 'GK' ? 0 : Math.round(-activeStyle.sim.defensiveLineShift * 0.45);
+              const adjustedY = Math.max(11, Math.min(89, coord.y + styleShiftY));
+              const centerDist = coord.x - 50;
+              const widthFactor = 1 + activeStyle.sim.widthBias * 0.009;
+              const adjustedX =
+                coord.roleGroup === 'GK'
+                  ? coord.x
+                  : Math.max(12, Math.min(88, 50 + centerDist * widthFactor));
+
               return (
                 <button
                   key={p.id}
@@ -681,10 +826,10 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
                   onDrop={(e) => handleDropOn(e, p.id)}
                   onDragEnd={handleDragEnd}
                   onClick={() => handleSelectOrSwap(p.id)}
-                  style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
-                  title={`Arrastra o toca · ${p.name} (${p.position}) · ${affinity.label} · Físico ${p.fitness}%`}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-grab active:cursor-grabbing focus:outline-none transition-opacity ${
-                    isDragging ? 'opacity-40' : 'opacity-100'
+                  style={{ left: `${adjustedX}%`, top: `${adjustedY}%` }}
+                  title={`Arrastra o toca · ${p.name} (${p.position}) · ${affinity.label} · ${activeStyle.shortLabel}: ${styleFit.score}% · Físico ${p.fitness}%`}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-grab active:cursor-grabbing focus:outline-none transition-[left,top,opacity,transform] duration-200 ease-out ${
+                    isDragging ? 'opacity-40 scale-95' : 'opacity-100'
                   }`}
                 >
                   <div className="relative">
@@ -856,6 +1001,24 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-zinc-300">
                     {selForm.label}
                   </span>
+                  {(() => {
+                    const selStyleFit = computePlayerPlayStyleFit(selectedStarter, activeStyle.id);
+                    return (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border ${
+                          selStyleFit.tier === 'Ideal'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                            : selStyleFit.tier === 'Compatible'
+                              ? 'bg-[#707ef9]/15 border-[#707ef9]/35 text-[#c8ceff]'
+                              : selStyleFit.tier === 'Incomodo'
+                                ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                                : 'bg-white/[0.06] border-white/[0.1] text-zinc-300'
+                        }`}
+                      >
+                        {activeStyle.shortLabel}: {selStyleFit.score}% ({selStyleFit.tier})
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {/* Unified Tactical Role Selector */}
@@ -1083,6 +1246,24 @@ export function DtTacticsTab({ state, onUpdateTactics, onAssignRole }: DtTactics
                             <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
                               {p.fitness}%
                             </span>
+                            {(() => {
+                              const bf = computePlayerPlayStyleFit(p, activeStyle.id);
+                              return (
+                                <span
+                                  className={`text-[10px] font-mono tabular-nums ${
+                                    bf.tier === 'Ideal'
+                                      ? 'text-emerald-400'
+                                      : bf.tier === 'Compatible'
+                                        ? 'text-[#c8ceff]'
+                                        : bf.tier === 'Incomodo'
+                                          ? 'text-rose-300'
+                                          : 'text-zinc-500'
+                                  }`}
+                                >
+                                  Estilo {bf.score}%
+                                </span>
+                              );
+                            })()}
                             {injured && (
                               <span className="text-[10px] text-rose-300">
                                 Lesión {p.injuredDaysRemaining}d

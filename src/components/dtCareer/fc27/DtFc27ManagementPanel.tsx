@@ -11,6 +11,7 @@ import {
   evaluateBoardObjectives,
   STAFF_ROLE_LABELS,
 } from '../../../domain/dtCareer/fc27Features';
+import { ClubStars } from '../ClubStars';
 
 interface DtFc27ManagementPanelProps {
   state: DtCareerState;
@@ -224,9 +225,16 @@ export function DtFc27ManagementPanel({
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-white truncate">{club.nombre}</p>
-                  <p className="text-[11px] text-zinc-400">
-                    {label} · OVR {club.strengthOvr}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400 mt-0.5">
+                    <span>{label}</span>
+                    <span aria-hidden="true">·</span>
+                    <ClubStars
+                      strengthOvr={club.strengthOvr}
+                      allClubs={allF7Candidates.length > 0 ? allF7Candidates : state.clubs}
+                      size="xs"
+                      showNumeric
+                    />
+                  </div>
                 </div>
                 <button
                   type="button"

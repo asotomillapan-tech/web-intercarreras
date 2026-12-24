@@ -155,15 +155,39 @@ const SPANISH_AND_EN_MONTHS: Record<string, number> = {
  */
 export function calculateExactAgeFromDob(
   dob: string | undefined | null,
-  referenceDate: Date = new Date()
+  referenceDate?: Date,
+  timeZone?: string
 ): number | null {
   if (typeof dob !== 'string') return null;
   const trimmed = dob.trim();
   if (!trimmed) return null;
 
-  const refYear = referenceDate.getFullYear();
-  const refMonth = referenceDate.getMonth() + 1;
-  const refDay = referenceDate.getDate();
+  let refYear: number;
+  let refMonth: number;
+  let refDay: number;
+  if (referenceDate && !timeZone) {
+    refYear = referenceDate.getFullYear();
+    refMonth = referenceDate.getMonth() + 1;
+    refDay = referenceDate.getDate();
+  } else {
+    const ref = referenceDate ?? new Date();
+    const tz = timeZone ?? 'America/Santiago';
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(ref);
+      refYear = Number(parts.find((p) => p.type === 'year')?.value ?? ref.getFullYear());
+      refMonth = Number(parts.find((p) => p.type === 'month')?.value ?? ref.getMonth() + 1);
+      refDay = Number(parts.find((p) => p.type === 'day')?.value ?? ref.getDate());
+    } catch {
+      refYear = ref.getFullYear();
+      refMonth = ref.getMonth() + 1;
+      refDay = ref.getDate();
+    }
+  }
 
   let year = 0;
   let month = 1;

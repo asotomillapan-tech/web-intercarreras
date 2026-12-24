@@ -36,6 +36,8 @@ import {
   type DtValuationAwardsContext,
 } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
+import { ClubStars } from './ClubStars';
+import { computeClubStarRating, formatStarRatingLabel } from '../../domain/dtCareer/playStyles';
 import {
   EDITORIAL_EASE,
   ModalBackdrop,
@@ -399,12 +401,17 @@ export function DtTeamSelectView({
                         size="xl"
                         className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl border border-white/[0.12] bg-[#111117] p-2.5 shadow-2xl"
                       />
-                      <div className="text-center space-y-0.5">
-                        <span className="text-xs font-mono text-white font-semibold tabular-nums block">
-                          OVR {activeClub.strengthOvr}{' '}
-                          <span className="text-zinc-500 font-normal">
-                            · Club {safeIdx + 1} de {visibleClubs.length}
-                          </span>
+                      <div className="text-center space-y-1">
+                        <div className="flex items-center justify-center">
+                          <ClubStars
+                            strengthOvr={activeClub.strengthOvr}
+                            allClubs={currentUniverse.clubs}
+                            size="sm"
+                            showNumeric
+                          />
+                        </div>
+                        <span className="text-[11px] font-mono text-zinc-400 tabular-nums block">
+                          Club {safeIdx + 1} de {visibleClubs.length}
                         </span>
                         {activeClub.stage2026Label && (
                           <span className="text-[11px] font-mono text-[#c8ceff] block">
@@ -723,7 +730,7 @@ export function DtTeamSelectView({
                 >
                   {swapCandidates.map((c) => (
                     <option key={c.id} value={c.id} className="bg-[#111117]">
-                      {c.nombre} (OVR {c.strengthOvr})
+                      {c.nombre} ({formatStarRatingLabel(computeClubStarRating(c.strengthOvr, currentUniverse.clubs))})
                     </option>
                   ))}
                 </select>

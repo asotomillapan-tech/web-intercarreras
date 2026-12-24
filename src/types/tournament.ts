@@ -976,6 +976,7 @@ export interface OvrWeightsConfig {
 export interface OvrManualOverride {
   ovr: number;
   potential?: number;
+  age?: number;
 }
 
 export interface OvrCalibrationConfig {

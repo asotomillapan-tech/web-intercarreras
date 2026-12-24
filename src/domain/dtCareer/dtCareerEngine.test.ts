@@ -713,7 +713,7 @@ describe('DT Career Domain Engine', () => {
       periodDurationSeconds: 10,
     });
 
-    for (let i = 0; i < 12 && sim.status === 'PLAYING'; i += 1) {
+    for (let i = 0; i < 25 && sim.status === 'PLAYING'; i += 1) {
       sim = stepLiveMatchSim(sim, 1, home, away);
     }
     assert.equal(sim.status, 'PERIOD_BREAK');

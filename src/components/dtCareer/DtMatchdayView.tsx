@@ -27,6 +27,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
+import { ClubStars } from './ClubStars';
 import {
   DT_DISCIPLINE_GROUP_MAP,
   type DtCareerState,
@@ -1026,9 +1027,11 @@ export function DtMatchdayView({
                 <p className="text-sm sm:text-base font-medium text-white">
                   {homeClub.nombre}
                 </p>
-                <span className="text-[11px] font-mono text-zinc-500">
-                  Local · OVR {homeClub.strengthOvr}
-                </span>
+                <div className="flex items-center justify-center gap-1.5 text-[11px] font-mono text-zinc-400">
+                  <span>Local</span>
+                  <span aria-hidden="true">·</span>
+                  <ClubStars strengthOvr={homeClub.strengthOvr} allClubs={state.clubs} size="xs" showNumeric />
+                </div>
               </div>
               <div className="col-span-1 text-center font-editorial text-lg text-[#c8ceff]">
                 vs
@@ -1044,9 +1047,11 @@ export function DtMatchdayView({
                 <p className="text-sm sm:text-base font-medium text-white">
                   {awayClub.nombre}
                 </p>
-                <span className="text-[11px] font-mono text-zinc-500">
-                  Visita · OVR {awayClub.strengthOvr}
-                </span>
+                <div className="flex items-center justify-center gap-1.5 text-[11px] font-mono text-zinc-400">
+                  <span>Visita</span>
+                  <span aria-hidden="true">·</span>
+                  <ClubStars strengthOvr={awayClub.strengthOvr} allClubs={state.clubs} size="xs" showNumeric />
+                </div>
               </div>
             </div>
 

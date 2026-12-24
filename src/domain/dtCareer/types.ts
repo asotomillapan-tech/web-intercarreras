@@ -184,6 +184,44 @@ export interface DtScoutAssignment {
   completed: boolean;
 }
 
+export interface DtScoutInstructions {
+  position: string; // 'ALL' or position code
+  minAge: number;
+  maxAge: number;
+  career: string; // 'ALL' or career substring
+  facultad: string; // 'ALL' or faculty name
+  clubId: string; // 'ALL' | 'FREE_AGENT' | clubId
+  onlyFreeAgents?: boolean;
+  onlyExpiring?: boolean;
+  onlyUfroSelected?: boolean;
+  matchPlayStyle?: boolean;
+}
+
+export interface DtReserveLeagueRow {
+  clubId: string;
+  clubName: string;
+  sigla: string;
+  parentDivision: 1 | 2;
+  pj: number;
+  pg: number;
+  pe: number;
+  pp: number;
+  gf: number;
+  gc: number;
+  pts: number;
+}
+
+export interface DtReserveMatchRecord {
+  id: string;
+  dateISO: string;
+  roundLabel: string;
+  homeClubId: string;
+  awayClubId: string;
+  homeScore: number;
+  awayScore: number;
+  userScorerNames?: string[];
+}
+
 export interface DtYouthProspect {
   id: string;
   name: string;
@@ -201,6 +239,17 @@ export interface DtYouthProspect {
   discoveredAtISO: string;
   assignedRole: DtFcIqRole;
   attributes: DtPlayerAttributes;
+  /** True when parent club is in 1st or 2nd Division (competes in parallel Filial B 3rd Div). */
+  competingInReserve?: boolean;
+  /** Reserve league accumulated stats for youth players in 1st/2nd Division clubs. */
+  reserveStats?: {
+    pj: number;
+    goals: number;
+    assists: number;
+    avgRating: number;
+  };
+  /** Training progress counter (0..100) toward next +1 OVR bump. */
+  trainingProgress?: number;
 }
 
 export interface DtKeyMomentOption {
@@ -269,9 +318,20 @@ export interface DtTacticalPreset {
   specialTasks: DtSpecialTask[];
 }
 
+export type DtPlayStyleId =
+  | 'TIKI_TAKA'
+  | 'POSSESSION_CONTROL'
+  | 'GEGENPRESS'
+  | 'BALANCED_CONTROL'
+  | 'DIRECT_VERTICAL'
+  | 'WING_PLAY'
+  | 'LOW_BLOCK'
+  | 'COUNTER_ATTACK';
+
 export interface DtTactics {
   formation: string;
   mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
+  playStyleId?: DtPlayStyleId;
   starterIds: string[];
   benchIds: string[];
   specialTasks: DtSpecialTask[];
@@ -519,6 +579,9 @@ export interface DtChatThread {
   transferOfferFee?: number;
   /** Tracks counter-offer rounds on incoming offers so users can negotiate dynamically. */
   transferOfferRound?: number;
+  /** Incoming loan request club ID (when a player requests to go out on loan for minutes). */
+  loanRequestClubId?: string;
+  loanRequestSeasons?: number;
   unread: boolean;
   resolved: boolean;
   messages: DtChatMessage[];
@@ -866,12 +929,20 @@ export interface DtCareerState {
   boardObjectives?: DtBoardObjective[];
   /** Active/completed external player scouting assignments. */
   scoutingAssignments?: DtScoutAssignment[];
+  /** Scout instructions controlling automatic recommendations. */
+  scoutInstructions?: DtScoutInstructions;
+  /** Player IDs automatically discovered by contracted scouts matching team needs & instructions. */
+  autoScoutPlayerIds?: string[];
   /** Players fully scouted (level 2 exact attributes). */
   scoutedPlayerIds?: string[];
   /** Shortlisted external player IDs for quick tracking & alerts. */
   shortlistPlayerIds?: string[];
   /** Continuous monthly youth academy prospects (Cantera de Mechones). */
   youthAcademy?: DtYouthProspect[];
+  /** Parallel Filial B (3rd Division) simulated standings for 1st/2nd Division clubs. */
+  reserveLeagueRows?: DtReserveLeagueRow[];
+  /** Recent simulated Filial B match results. */
+  reserveLeagueMatches?: DtReserveMatchRecord[];
   /** Last year-month string ('YYYY-MM') when youth academy generated a report. */
   youthLastReportMonth?: string;
   /** Mid-season incoming job offers from other F7 clubs. */

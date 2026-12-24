@@ -49,6 +49,7 @@ import {
   SPONSOR_CATALOG,
 } from '../../domain/dtCareer/careerExtras';
 import { TeamCrest } from '../TeamCrest';
+import { ClubStars } from './ClubStars';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
 
 interface DtManagementTabProps {
@@ -2129,9 +2130,11 @@ export function DtManagementTab({
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-white truncate">{c.nombre}</p>
-                      <p className="text-[10px] font-mono text-zinc-500 tabular-nums">
-                        {getDivisionLabel(c.divisionLevel, meta.hasDivisions)} · OVR {c.strengthOvr}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-500 tabular-nums mt-0.5">
+                        <span>{getDivisionLabel(c.divisionLevel, meta.hasDivisions)}</span>
+                        <span aria-hidden="true">·</span>
+                        <ClubStars strengthOvr={c.strengthOvr} allClubs={state.clubs} size="xs" showNumeric />
+                      </div>
                     </div>
                   </div>
                   <motion.button

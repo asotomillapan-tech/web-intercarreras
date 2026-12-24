@@ -43,6 +43,7 @@ import {
   type PlayerTalkTopic,
 } from '../../domain/dtCareer/interactionsEngine';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
+import { ClubStars } from './ClubStars';
 
 interface DtSquadTabProps {
   state: DtCareerState;
@@ -435,13 +436,15 @@ export function DtSquadTab({
         <div className="flex flex-wrap items-center gap-6">
           <div>
             <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-zinc-500">
-              Media del Plantel
+              Nivel del Plantel
             </p>
-            <div className="flex items-baseline gap-2.5 mt-0.5">
-              <span className="text-3xl font-mono font-semibold text-white tabular-nums">
-                {avgOvr}
-              </span>
-              <span className="text-xs text-[#a5b0ff] font-medium">OVR PROMEDIO</span>
+            <div className="flex items-center gap-2.5 mt-1">
+              <ClubStars
+                strengthOvr={avgOvr}
+                allClubs={state.clubs}
+                size="md"
+                showNumeric
+              />
             </div>
           </div>
 

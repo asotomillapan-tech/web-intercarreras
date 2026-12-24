@@ -179,12 +179,15 @@ export function normalizeOvrCalibrationConfig(
       if (!Number.isFinite(rawOvr) || rawOvr < 40 || rawOvr > 99) continue;
       const ovr = Math.round(rawOvr);
       const rawPot = (entry as OvrManualOverride).potential;
+      const rawAge = (entry as OvrManualOverride).age;
+      const overrideObj: OvrManualOverride = { ovr };
       if (rawPot !== undefined && rawPot !== null && Number.isFinite(Number(rawPot))) {
-        const potential = Math.max(ovr, clampInt(rawPot, ovr, 40, 99));
-        manualOverrides[playerId] = { ovr, potential };
-      } else {
-        manualOverrides[playerId] = { ovr };
+        overrideObj.potential = Math.max(ovr, clampInt(rawPot, ovr, 40, 99));
       }
+      if (rawAge !== undefined && rawAge !== null && Number.isFinite(Number(rawAge))) {
+        overrideObj.age = clampInt(rawAge, 21, 15, 45);
+      }
+      manualOverrides[playerId] = overrideObj;
       count += 1;
     }
   }

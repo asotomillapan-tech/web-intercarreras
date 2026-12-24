@@ -2177,9 +2177,12 @@ export function buildDisciplineUniverse(
       const ovr = calibrated.ovr;
       const totyTag = calibrated.totyTag;
 
-      const age = computeAgeFromDob(raw.fechaNacimiento, seed, voteIndex.playerAgesById.get(raw.id));
-      const voteSignal = voteIndex.byPlayer.get(raw.id);
       const manualOverride = normOvrCfg.manualOverrides[raw.id];
+      const age =
+        manualOverride?.age !== undefined && manualOverride.age >= 15 && manualOverride.age <= 45
+          ? Math.round(manualOverride.age)
+          : computeAgeFromDob(raw.fechaNacimiento, seed, voteIndex.playerAgesById.get(raw.id));
+      const voteSignal = voteIndex.byPlayer.get(raw.id);
       const computedPotential = computePlayerPotential({
         ovr,
         age,
@@ -2684,10 +2687,19 @@ export function syncCareerRealPlayerAges(
     }
   }
 
+  const manualOverrides = awardsContext?.ovrConfig?.manualOverrides ?? {};
   // Also collect any direct fechaNacimiento present on hydrated players (e.g. admin session)
+  // Using strict 3-part name (nombre + apellidoPaterno + apellidoMaterno) to prevent homonym collisions!
   const agesByNormalizedName = new Map<string, Set<number>>();
   for (const raw of allPlayers) {
-    let resolvedAge = realAgeById.get(raw.id) ?? null;
+    const manualAge = manualOverrides[raw.id]?.age;
+    let resolvedAge =
+      manualAge !== undefined && manualAge >= 15 && manualAge <= 45
+        ? Math.round(manualAge)
+        : (realAgeById.get(raw.id) ?? null);
+    if (manualAge !== undefined && resolvedAge !== null) {
+      realAgeById.set(raw.id, resolvedAge);
+    }
     if (resolvedAge === null && raw.fechaNacimiento) {
       const exact = calculateExactAgeFromDob(raw.fechaNacimiento, referenceDate);
       if (exact !== null) {
@@ -2696,14 +2708,15 @@ export function syncCareerRealPlayerAges(
       }
     }
     if (resolvedAge !== null) {
-      const displayName = normalizeSearchText(
-        [raw.nombre, raw.apellidoPaterno].filter(Boolean).join(' ')
+      const strictFullName = normalizeSearchText(
+        [raw.nombre, raw.apellidoPaterno, raw.apellidoMaterno].filter(Boolean).join(' ')
       );
-      if (displayName) {
-        let set = agesByNormalizedName.get(displayName);
+      const tokenCount = strictFullName.split(/\s+/).filter(Boolean).length;
+      if (strictFullName && tokenCount >= 3) {
+        let set = agesByNormalizedName.get(strictFullName);
         if (!set) {
           set = new Set<number>();
-          agesByNormalizedName.set(displayName, set);
+          agesByNormalizedName.set(strictFullName, set);
         }
         set.add(resolvedAge);
       }
@@ -2716,14 +2729,22 @@ export function syncCareerRealPlayerAges(
   let changed = false;
 
   const nextPlayers = career.players.map((p) => {
-    // Skip synthetic / generated freshman players
-    if (p.id.startsWith('dtp-synth-') || p.id.startsWith('dtp-mechon-')) {
+    // Skip synthetic / generated freshman / regen players
+    if (
+      p.id.startsWith('dtp-synth-') ||
+      p.id.startsWith('dtp-mechon-') ||
+      p.id.startsWith('dtp-regen-') ||
+      p.id.startsWith('pl-youth-')
+    ) {
       return p;
     }
     let baseAge = realAgeById.get(p.id);
     if (baseAge === undefined) {
       const normName = normalizeSearchText(p.name);
-      const nameAges = normName ? agesByNormalizedName.get(normName) : undefined;
+      const nameAges =
+        normName && normName.split(/\s+/).filter(Boolean).length >= 3
+          ? agesByNormalizedName.get(normName)
+          : undefined;
       if (nameAges && nameAges.size === 1) {
         baseAge = Array.from(nameAges)[0];
       }

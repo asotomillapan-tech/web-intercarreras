@@ -44,6 +44,11 @@ import {
   buildPostMatchNews,
 } from './narrativeEngine';
 import {
+  advanceReserveLeagueAndAcademy,
+  buildRegenFreeAgentForGraduate,
+  maybeGenerateLoanRequestThread,
+} from './transfersAndAcademy';
+import {
   getPreseasonFriendlyDates,
   getUfroRecessPeriods,
   snapToUfroMatchday,
@@ -2912,15 +2917,28 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
       },
     ],
   }));
+  const reserveUpdate =
+    dayOfWeek === 5
+      ? advanceReserveLeagueAndAcademy({
+          state: { ...nextState, youthAcademy: youthAdvance.youthAcademy },
+          roundLabel: `Fecha Filial · ${nextDateISO}`,
+        })
+      : null;
+  const loanReqThread =
+    dayOfWeek === 3 ? maybeGenerateLoanRequestThread(nextState) : null;
+  const addedThreads = [...scoutThreads, ...(loanReqThread ? [loanReqThread] : [])];
+
   nextState = {
     ...nextState,
     players: scoutAdvance.players,
     scoutingAssignments: scoutAdvance.scoutingAssignments,
     scoutedPlayerIds: scoutAdvance.scoutedPlayerIds,
-    youthAcademy: youthAdvance.youthAcademy,
+    youthAcademy: reserveUpdate ? reserveUpdate.youthAcademy : youthAdvance.youthAcademy,
+    reserveLeagueRows: reserveUpdate ? reserveUpdate.reserveLeagueRows : nextState.reserveLeagueRows,
+    reserveLeagueMatches: reserveUpdate ? reserveUpdate.reserveLeagueMatches : nextState.reserveLeagueMatches,
     youthLastReportMonth: youthAdvance.youthLastReportMonth,
-    threads: scoutThreads.length
-      ? [...scoutThreads, ...nextState.threads].slice(0, 45)
+    threads: addedThreads.length
+      ? [...addedThreads, ...nextState.threads].slice(0, 45)
       : nextState.threads,
   };
   nextState = {
@@ -3471,11 +3489,13 @@ export function startNextSeason(
       .flatMap((t) => (t.swapPlayerId ? [t.playerId, t.swapPlayerId] : [t.playerId]))
   );
   const nextPlayers: DtPlayer[] = [];
+  const graduatedPlayers: DtPlayer[] = [];
   for (const p of state.players) {
     const nextAge = p.age + 1;
     const rawGrad = p.yearsToGraduate - 1;
     const hasCarryOverTransfer = carryOverPendingIds.has(p.id);
     if (!hasCarryOverTransfer && (rawGrad <= 0 || nextAge >= 27)) {
+      graduatedPlayers.push(p);
       continue;
     }
     const nextGrad = Math.max(1, rawGrad);
@@ -3538,6 +3558,17 @@ export function startNextSeason(
       },
     });
   }
+
+  // Replace every graduated player with a brand-new FREE_AGENT regen keeping position, career & similar potential
+  graduatedPlayers.forEach((graduated, idx) => {
+    const regen = buildRegenFreeAgentForGraduate({
+      graduated,
+      nextYear,
+      isFemale,
+      index: idx,
+    });
+    nextPlayers.push(regen);
+  });
 
   for (const club of nextClubs) {
     const clubSquad = nextPlayers.filter((p) => p.teamId === club.id);
