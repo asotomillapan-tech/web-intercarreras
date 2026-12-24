@@ -9,6 +9,8 @@ import {
   canViewTotyReveal,
   computeTeamTournamentAchievement,
   DEFAULT_TOTY_REVEAL_CONFIG,
+  getCleanTotySurnames,
+  getTotyCardDisplayName,
   isTotyPlayerCardProxyUrl,
   isTotyRevealCardProxyUrl,
   isTotyRevealPublic,
@@ -430,5 +432,49 @@ describe('totyRevealEngine', () => {
     const achT5 = computeTeamTournamentAchievement(t5, allTeams, matches, 'futbol7');
     assert.equal(achT5?.stageLabel, 'Cuartos de Final');
     assert.equal(achT5?.stageCategory, 'playoff');
+  });
+
+  it('displays first given name on TOTY Gala cards so imported middle names never appear alone', () => {
+    // 3-word Chilean name imported where middle name landed in apellidoPaterno
+    assert.equal(
+      getTotyCardDisplayName({
+        nombre: 'Rayén',
+        apellidoPaterno: 'Macarena',
+        apellidoMaterno: 'Garrido',
+      }),
+      'RAYÉN'
+    );
+    // Compound nombre with two given names
+    assert.equal(
+      getTotyCardDisplayName({
+        nombre: 'Martina Ignacia',
+        apellidoPaterno: 'Palma',
+        apellidoMaterno: '-',
+      }),
+      'MARTINA'
+    );
+    // Fallback when nombre is blank or placeholder
+    assert.equal(
+      getTotyCardDisplayName({
+        nombre: '-',
+        apellidoPaterno: 'Macarena',
+        apellidoMaterno: 'Garrido',
+      }),
+      'GARRIDO'
+    );
+    assert.equal(
+      getCleanTotySurnames({
+        apellidoPaterno: 'Palma',
+        apellidoMaterno: '-',
+      }),
+      'Palma'
+    );
+    assert.equal(
+      getCleanTotySurnames({
+        apellidoPaterno: '-',
+        apellidoMaterno: 'N/A',
+      }),
+      ''
+    );
   });
 });

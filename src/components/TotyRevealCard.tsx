@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
+  getCleanTotySurnames,
+  getTotyCardDisplayName,
   isRenderableRevealCardImage,
   TOTY_EMPTY_CARD_IMAGE,
   type TotyRevealCardItem,
@@ -114,7 +116,7 @@ export interface TotyWinnerCollectorCardProps {
  * 1. Revealed + custom player card uploaded: renders ONLY the custom transparent artwork
  *    with ZERO text, crests, or badges overlaid on top.
  * 2. Revealed + no custom card: renders TOTY_VACIO.png as the shield base and places ONLY
- *    the player's surname (APELLIDO) and team name cleanly above the built-in UFRO isotipo.
+ *    the player's first name (never middle name) and team name cleanly above the built-in UFRO isotipo.
  * 3. Sealed (!revealed): renders a dimmed TOTY_VACIO.png shield with the position label
  *    and "Toca para revelar" hint until tapped.
  */
@@ -164,8 +166,9 @@ export function TotyWinnerCollectorCard({
     ? 'w-full max-w-[300px] sm:max-w-[360px] lg:max-w-[400px] aspect-[3/4]'
     : 'w-full aspect-[3/4]';
 
-  const surnameText = player
-    ? (player.apellidoPaterno || player.nombre).trim().toUpperCase()
+  const cardNameText = getTotyCardDisplayName(player);
+  const fullAltName = player
+    ? [player.nombre, getCleanTotySurnames(player)].filter(Boolean).join(' ').trim()
     : '';
   const teamDisplayName = team ? team.nombre.trim() : player?.carrera?.trim() || '';
 
@@ -219,8 +222,8 @@ export function TotyWinnerCollectorCard({
         <img
           src={item.customCardUrl}
           alt={
-            player
-              ? `Carta TOTY de ${player.nombre} ${player.apellidoPaterno}`
+            fullAltName
+              ? `Carta TOTY de ${fullAltName}`
               : `Carta TOTY ${item.positionLabel}`
           }
           onError={() => setCustomCardFailed(true)}
@@ -228,13 +231,13 @@ export function TotyWinnerCollectorCard({
           className="w-full h-full object-contain pointer-events-none"
         />
       ) : (
-        /* Revealed Fallback Card using TOTY_VACIO.png + ONLY Surname & Team above built-in UFRO isotipo */
+        /* Revealed Fallback Card using TOTY_VACIO.png + ONLY First Name & Team above built-in UFRO isotipo */
         <>
           <img
             src={TOTY_EMPTY_CARD_IMAGE}
             alt={
-              player
-                ? `Carta TOTY base de ${player.nombre} ${player.apellidoPaterno}`
+              fullAltName
+                ? `Carta TOTY base de ${fullAltName}`
                 : `Carta TOTY ${item.positionLabel}`
             }
             draggable={false}
@@ -246,11 +249,11 @@ export function TotyWinnerCollectorCard({
               <>
                 <p
                   className={`font-bold uppercase leading-[1.06] text-[#edf5ff] truncate max-w-full drop-shadow-[0_3px_14px_rgba(2,6,20,0.98)] ${getSurnameSizeClass(
-                    surnameText,
+                    cardNameText,
                     isSpotlight
                   )}`}
                 >
-                  {surnameText}
+                  {cardNameText}
                 </p>
                 {teamDisplayName && (
                   <p

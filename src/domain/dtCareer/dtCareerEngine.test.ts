@@ -7,6 +7,7 @@ import {
   buildDisciplineUniverse,
   CLUB_COLOR_SWATCHES,
   colorDistance,
+  computePlayerPotential,
   CURRENT_OVR_CALIBRATION_VERSION,
   ensurePlayerAttributes,
   estimateClubExpectations,
@@ -3039,6 +3040,161 @@ describe('DT Career Domain Engine', () => {
     );
     assert.equal(syncedS2.players.find((p) => p.id === 'p-real-1')!.age, 25);
     assert.equal(syncedS2.players.find((p) => p.id === 'p-real-2')!.age, 28);
+  });
+
+  it('v8 OVR rebalance: keeps unrecorded players close to top stars and scales potential by age, goals, 2026 stage, TOTY votes, and Selección UFRO', () => {
+    const emptyStats = {
+      partidosJugados: 0,
+      goles: 0,
+      asistencias: 0,
+      tarjetasAmarillas: 0,
+      tarjetasRojas: 0,
+      puntos: 0,
+      rebotes: 0,
+      triples: 0,
+      faltas: 0,
+      aces: 0,
+      bloqueos: 0,
+    };
+
+    const teams: Team[] = [
+      {
+        id: 't-champ',
+        nombre: 'Campeón FC',
+        sigla: 'CAM',
+        disciplineId: 'f7-h-1',
+        carrera: 'Ingeniería',
+        facultad: 'FICA',
+        groupName: 'Grupo A',
+      },
+      {
+        id: 't-empty',
+        nombre: 'Sin Registro FC',
+        sigla: 'SRG',
+        disciplineId: 'f7-h-1',
+        carrera: 'Derecho',
+        facultad: 'FCJE',
+        groupName: 'Grupo B',
+      },
+    ];
+
+    const realPlayers: Player[] = [
+      {
+        id: 'p-star',
+        teamId: 't-champ',
+        disciplineId: 'f7-h-1',
+        dorsal: 10,
+        posicion: 'Delantero',
+        nombre: 'Estrella',
+        apellidoPaterno: 'UFRO',
+        apellidoMaterno: '',
+        carrera: 'Ingeniería',
+        facultad: 'FICA',
+        rut: '',
+        numeroMatricula: '',
+        correoInstitucional: '',
+        nivelAcademico: 'Pregrado',
+        fechaNacimiento: '2006-05-01',
+        fotografia: '',
+        esSeleccionadoUfro: true,
+        stats: { ...emptyStats, partidosJugados: 6, goles: 12, asistencias: 4 },
+      },
+      {
+        id: 'p-no-info',
+        teamId: 't-empty',
+        disciplineId: 'f7-h-1',
+        dorsal: 25,
+        posicion: '',
+        nombre: 'Sin',
+        apellidoPaterno: 'Info',
+        apellidoMaterno: '',
+        carrera: 'Derecho',
+        facultad: 'FCJE',
+        rut: '',
+        numeroMatricula: '',
+        correoInstitucional: '',
+        nivelAcademico: 'Pregrado',
+        fechaNacimiento: '',
+        fotografia: '',
+        esSeleccionadoUfro: false,
+        stats: { ...emptyStats },
+      },
+    ];
+
+    const finalMatch: Match = {
+      id: 'm-v8-final',
+      disciplineId: 'f7-h-1',
+      groupName: 'Playoffs',
+      fase: 'Final',
+      jornada: 6,
+      status: 'FINALIZADO',
+      fecha: '2026-11-20',
+      hora: '18:00',
+      cancha: 'Cancha 1',
+      homeTeamId: 't-champ',
+      awayTeamId: 't-empty',
+      homeScore: 4,
+      awayScore: 1,
+      periodLabel: 'Final',
+      clock: '00:00',
+      periods: [{ home: 4, away: 1 }],
+      fouls: { home: 1, away: 1 },
+      timeouts: { home: 0, away: 0 },
+      events: [],
+      refereeId: 'ref-1',
+    };
+
+    const { players } = buildDisciplineUniverse('f7-h', teams, realPlayers, [finalMatch], {
+      awardsSummary: {
+        totyWinnerIds: ['p-star'],
+        totyVoteCounts: { 'p-star': 25 },
+      },
+    });
+
+    const star = players.find((p) => p.id === 'p-star')!;
+    const noInfo = players.find((p) => p.id === 'p-no-info')!;
+    assert.ok(noInfo.ovr >= 66, `Unrecorded Div 1 player should stay >= 66 OVR, got ${noInfo.ovr}`);
+    assert.ok(star.ovr <= 90, `Top Div 1 TOTY+UFRO star should stay <= 90 OVR, got ${star.ovr}`);
+    assert.ok(
+      star.ovr - noInfo.ovr <= 24,
+      `Overall gap between top TOTY+UFRO star (${star.ovr}) and unrecorded player (${noInfo.ovr}) should be <= 24`
+    );
+
+    // Multi-factor potential checks
+    const basePot = computePlayerPotential({ ovr: 72, age: 20, sportType: 'futbol7' });
+    const goalsPot = computePlayerPotential({
+      ovr: 72,
+      age: 20,
+      sportType: 'futbol7',
+      stats: { goles: 9, asistencias: 3 },
+    });
+    const stagePot = computePlayerPotential({
+      ovr: 72,
+      age: 20,
+      sportType: 'futbol7',
+      teamStageRank: 6,
+    });
+    const totyPot = computePlayerPotential({
+      ovr: 72,
+      age: 20,
+      sportType: 'futbol7',
+      totyBallotCount: 20,
+      maxTotyBallots: 25,
+      isTotyWinner: true,
+    });
+    const ufroPot = computePlayerPotential({
+      ovr: 72,
+      age: 20,
+      sportType: 'futbol7',
+      isSeleccionadoUfro: true,
+    });
+    const olderPot = computePlayerPotential({ ovr: 72, age: 25, sportType: 'futbol7' });
+
+    assert.ok(goalsPot > basePot, `Goals should raise potential (${goalsPot} vs ${basePot})`);
+    assert.ok(stagePot > basePot, `2026 stage should raise potential (${stagePot} vs ${basePot})`);
+    assert.ok(totyPot > basePot, `TOTY votes should raise potential (${totyPot} vs ${basePot})`);
+    assert.ok(ufroPot > basePot, `Selección UFRO should raise potential (${ufroPot} vs ${basePot})`);
+    assert.ok(basePot > olderPot, `Younger age should have higher potential (${basePot} vs ${olderPot})`);
   });
 });
 

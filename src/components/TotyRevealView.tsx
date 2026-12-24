@@ -21,6 +21,7 @@ import {
   buildTotyRevealLineupForDiscipline,
   canAccessTotyRevealPreview,
   canViewTotyReveal,
+  getCleanTotySurnames,
   isRenderableRevealCardImage,
   isTotyRevealPublic,
   normalizeTotyRevealConfig,
@@ -703,7 +704,7 @@ export function TotyRevealView({
             aria-modal="true"
             aria-label={
               selectedCard.player
-                ? `Carta TOTY de ${selectedCard.player.nombre} ${selectedCard.player.apellidoPaterno}`
+                ? `Carta TOTY de ${[selectedCard.player.nombre, getCleanTotySurnames(selectedCard.player)].filter(Boolean).join(' ')}`
                 : `Carta TOTY ${selectedCard.positionLabel}`
             }
             initial={{ opacity: 0 }}
@@ -816,10 +817,9 @@ export function TotyRevealView({
                         <span className="font-editorial italic font-normal text-[#dbeeff] mr-2.5">
                           {selectedCard.player.nombre}
                         </span>
-                        <span>
-                          {selectedCard.player.apellidoPaterno}{' '}
-                          {selectedCard.player.apellidoMaterno}
-                        </span>
+                        {getCleanTotySurnames(selectedCard.player) && (
+                          <span>{getCleanTotySurnames(selectedCard.player)}</span>
+                        )}
                       </h2>
                     ) : (
                       <div className="space-y-2">

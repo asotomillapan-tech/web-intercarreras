@@ -94,6 +94,45 @@ export const DEFAULT_TOTY_REVEAL_CONFIG: TotyRevealConfig = {
   blankCards: DEFAULT_TOTY_REVEAL_BLANK_CARDS.map((card) => ({ ...card })),
 };
 
+const PLACEHOLDER_NAME_TOKENS = new Set(['-', '–', '—', 'n/a', 'na', 's/n', 'null', 'undefined']);
+
+function cleanNameField(value: string | undefined | null): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed || PLACEHOLDER_NAME_TOKENS.has(trimmed.toLowerCase())) return '';
+  return trimmed;
+}
+
+/**
+ * Returns a clean single-word label for a TOTY Gala card (uppercase).
+ * Always prefers the player's FIRST given name so 3- or 4-word Chilean names
+ * where a middle name landed in `apellidoPaterno` never show only the second name.
+ */
+export function getTotyCardDisplayName(
+  player: Pick<Player, 'nombre' | 'apellidoPaterno' | 'apellidoMaterno'> | null | undefined
+): string {
+  if (!player) return '';
+  const nombreTokens = cleanNameField(player.nombre).split(/\s+/).filter(Boolean);
+  if (nombreTokens.length > 0) {
+    return nombreTokens[0].toUpperCase();
+  }
+  const materno = cleanNameField(player.apellidoMaterno).split(/\s+/).filter(Boolean)[0];
+  if (materno) return materno.toUpperCase();
+  const paterno = cleanNameField(player.apellidoPaterno).split(/\s+/).filter(Boolean)[0];
+  return paterno ? paterno.toUpperCase() : '';
+}
+
+/**
+ * Returns the cleaned surname portion (omitting '-' or 'N/A' placeholders).
+ */
+export function getCleanTotySurnames(
+  player: Pick<Player, 'apellidoPaterno' | 'apellidoMaterno'> | null | undefined
+): string {
+  if (!player) return '';
+  return [cleanNameField(player.apellidoPaterno), cleanNameField(player.apellidoMaterno)]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * Checks whether the TOTY reveal experience has been published for all visitors.
  */
