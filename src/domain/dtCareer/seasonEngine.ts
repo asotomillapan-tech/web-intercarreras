@@ -36,11 +36,29 @@ import {
   validateSquadAddition,
 } from './clubValuation';
 import {
+  buildContinuityNewsFeed,
+  buildContinuityThreads,
   buildDailyCampusPulsePost,
   buildInitialNewsFeed,
   buildInitialThreads,
   buildPostMatchNews,
 } from './narrativeEngine';
+import {
+  getPreseasonFriendlyDates,
+  getUfroRecessPeriods,
+  snapToUfroMatchday,
+} from './ufroCalendar';
+import {
+  advanceMonthlyYouthAcademy,
+  advanceScoutingOneDay,
+  applyPostMatchDisciplineAndSharpness,
+  buildDefaultStaff,
+  buildInitialYouthAcademy,
+  evaluateBoardObjectives,
+  getScenarioMeta,
+  getStaffStars,
+  shouldTriggerSacking,
+} from './fc27Features';
 import {
   INDIVIDUAL_HALFTIME_TALK_META,
   quickSimMatch,
@@ -149,12 +167,12 @@ export function generateTieredLeagueFixtures(params: {
 
   const divisions: Array<1 | 2 | 3> = meta.hasDivisions ? [1, 2, 3] : [1];
   const baseDates = [
-    `${seasonYear}-03-14`,
-    `${seasonYear}-04-04`,
-    `${seasonYear}-04-25`,
-    `${seasonYear}-05-16`,
-    `${seasonYear}-06-06`,
-    `${seasonYear}-06-27`,
+    snapToUfroMatchday(`${seasonYear}-03-15`, 1),
+    snapToUfroMatchday(`${seasonYear}-04-05`, 1),
+    snapToUfroMatchday(`${seasonYear}-04-26`, 1),
+    snapToUfroMatchday(`${seasonYear}-05-17`, 1),
+    snapToUfroMatchday(`${seasonYear}-06-07`, 1),
+    snapToUfroMatchday(`${seasonYear}-06-28`, 1),
   ];
 
   for (const div of divisions) {
@@ -327,7 +345,7 @@ export function generateCopaFacultadMatches(params: {
   }
   if (pool.length < 2) return [];
 
-  const semiDate = `${seasonYear}-05-05`;
+  const semiDate = snapToUfroMatchday(`${seasonYear}-05-05`, 1);
   const matches: DtMatch[] = [
     {
       id: `m-${seasonYear}-cf-sf1-${pool[0].id}-${pool[1].id}`,
@@ -380,66 +398,76 @@ export function buildSeasonCalendarEvents(
   clubs: DtClub[]
 ): DtCalendarEvent[] {
   const clubMap = new Map(clubs.map((c) => [c.id, c]));
+  const recessEvents: DtCalendarEvent[] = getUfroRecessPeriods(seasonYear).map((r) => ({
+    id: r.id,
+    dateISO: r.startISO,
+    endDateISO: r.endISO,
+    title: r.label,
+    type: 'RECESS',
+    detail: r.detail,
+  }));
+
   const events: DtCalendarEvent[] = [
+    ...recessEvents,
     {
       id: `ev-fenaude-clas-${seasonYear}`,
-      dateISO: `${seasonYear}-04-15`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-04-15`, 1),
       title: 'Selección UFRO · Clasificatorio FENAUDE',
       type: 'UFRO_SELECTION',
       detail: 'Participación oficial de seleccionados UFRO en fase clasificatoria regional.',
     },
     {
       id: `ev-ldes-liga-${seasonYear}`,
-      dateISO: `${seasonYear}-05-28`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-05-28`, 1),
       title: 'Selección UFRO · Fase de Liga LDES',
       type: 'UFRO_SELECTION',
       detail: 'Fecha oficial de la Liga Deportiva de Educación Superior.',
     },
     {
       id: `ev-tw-open-${seasonYear}`,
-      dateISO: `${seasonYear}-07-20`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-07-20`, 1),
       title: 'Apertura Ventana de Traspasos (1 semana)',
       type: 'TRANSFER_WINDOW',
       detail: 'Llegan los fichajes pactados y puedes inscribir refuerzos inmediatos antes de Playoffs.',
     },
     {
       id: `ev-tw-close-${seasonYear}`,
-      dateISO: `${seasonYear}-07-27`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-07-27`, 1),
       title: 'Cierre Ventana de Traspasos',
       type: 'TRANSFER_WINDOW',
       detail: 'Último día para reforzar planteles de cara al segundo semestre.',
     },
     {
       id: `ev-ldes-final-${seasonYear}`,
-      dateISO: `${seasonYear}-09-12`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-09-12`, 1),
       title: 'Selección UFRO · Final LDES',
       type: 'UFRO_SELECTION',
       detail: 'Definición de la Liga Deportiva de Educación Superior con presencia UFRO.',
     },
     {
       id: `ev-univerciudad-${seasonYear}`,
-      dateISO: `${seasonYear}-10-08`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-10-08`, 1),
       title: 'Selección UFRO · Torneo Univerciudad',
       type: 'UFRO_SELECTION',
       detail: 'Clásico universitario regional en Temuco.',
     },
     {
       id: `ev-fenaude-nac-${seasonYear}`,
-      dateISO: `${seasonYear}-11-05`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-11-05`, 1),
       title: 'Selección UFRO · Nacional FENAUDE',
       type: 'UFRO_SELECTION',
       detail: 'Campeonato Nacional Universitario con los mejores planteles del país.',
     },
     {
       id: `ev-toty-gala-${seasonYear}`,
-      dateISO: `${seasonYear}-11-23`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-11-23`, 1),
       title: `Gala de los TOTY ${seasonYear}`,
       type: 'TOTY_GALA',
       detail: `Ceremonia oficial NOT F.C: revelación del Equipo del Año, MVP, Goleador, Mejor Defensa y Mejor DT ${seasonYear}.`,
     },
     {
       id: `ev-season-end-${seasonYear}`,
-      dateISO: `${seasonYear}-11-26`,
+      dateISO: snapToUfroMatchday(`${seasonYear}-11-26`, 1),
       title: 'Cierre de Temporada y Evaluación Directiva',
       type: 'SEASON_END',
       detail: 'Balance anual, ascensos/descensos, egresos universitarios y ofertas de clubes.',
@@ -759,6 +787,7 @@ export function createNewCareerState(params: {
   selectedClubId: string;
   customBudget?: number;
   customExpectations?: ClubExpectations;
+  scenarioId?: DtCareerState['scenarioId'];
 }): DtCareerState {
   const {
     managerName,
@@ -769,21 +798,26 @@ export function createNewCareerState(params: {
     selectedClubId,
     customBudget,
     customExpectations,
+    scenarioId = 'STANDARD',
   } = params;
 
+  const scenario = getScenarioMeta(scenarioId);
   const seasonYear = 2027;
-  const startDateISO = `${seasonYear}-03-08`;
+  const startDateISO = snapToUfroMatchday(`${seasonYear}-03-01`, 1);
   const meta = DT_DISCIPLINE_GROUP_MAP[disciplineGroup];
 
   const clubs = params.clubs.map((c) => {
     if (c.id !== selectedClubId) return c;
-    const budget = customBudget !== undefined ? Math.max(0, customBudget) : c.budget;
+    const baseBudget = customBudget !== undefined ? Math.max(0, customBudget) : c.budget;
+    const budget = Math.round(baseBudget * scenario.budgetMult);
     const expectations = customExpectations ?? c.expectations;
     return {
       ...c,
       budget,
       initialBudget: budget,
       expectations,
+      boardSatisfaction: Math.max(28, Math.min(95, c.boardSatisfaction + scenario.boardDelta)),
+      fanSatisfaction: Math.max(25, Math.min(95, c.fanSatisfaction + scenario.fanDelta)),
     };
   });
 
@@ -827,7 +861,29 @@ export function createNewCareerState(params: {
     userClub,
     seasonYear,
   });
-  const matches = [...leagueMatches, ...copaMatches].sort((a, b) =>
+  const friendlyDates = getPreseasonFriendlyDates(seasonYear);
+  const friendlyRivals = clubs
+    .filter((c) => c.id !== userClub.id)
+    .slice(0, 3);
+  const friendlyMatches: DtMatch[] = friendlyRivals.map((rival, idx) => ({
+    id: `m-${seasonYear}-pre-${idx + 1}-${rival.id}`,
+    seasonYear,
+    dateISO: friendlyDates[idx] ?? snapToUfroMatchday(`${seasonYear}-03-05`, 1),
+    time: `${16 + idx}:00`,
+    competition: 'AMISTOSO',
+    roundLabel: `Amistoso de Pretemporada ${idx + 1}`,
+    divisionLevel: userClub.divisionLevel,
+    homeClubId: idx % 2 === 0 ? userClub.id : rival.id,
+    awayClubId: idx % 2 === 0 ? rival.id : userClub.id,
+    played: false,
+    homeScore: 0,
+    awayScore: 0,
+    periodScores: [],
+    attendance: 95 + idx * 25,
+    highlights: [],
+    isUserMatch: true,
+  }));
+  const matches = [...friendlyMatches, ...leagueMatches, ...copaMatches].sort((a, b) =>
     a.dateISO.localeCompare(b.dateISO)
   );
 
@@ -894,10 +950,26 @@ export function createNewCareerState(params: {
       rivalLosses: 0,
       clubAllTimeScorers: {},
     },
+    scenarioId,
+    seasonsAtCurrentClub: 1,
+    lastClubChangeDateISO: startDateISO,
+    staff: buildDefaultStaff(userClub.divisionLevel),
+    boardObjectives: [],
+    scoutingAssignments: [],
+    scoutedPlayerIds: [],
+    shortlistPlayerIds: [],
+    youthAcademy: buildInitialYouthAcademy(disciplineGroup, seasonYear, startDateISO, scenario.extraYouthProspects),
+    youthLastReportMonth: startDateISO.slice(0, 7),
+    midSeasonJobOffers: [],
+    jobApplicationCooldowns: {},
+    lastJobApplicationResult: null,
+    isSacked: false,
+    preseasonFriendliesPlayed: 0,
   };
 
   return {
     ...draftState,
+    boardObjectives: evaluateBoardObjectives(draftState),
     mechonesTrial: generateMechonesTrial(draftState),
   };
 }
@@ -1106,7 +1178,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
       nextMatches.push({
         id: cfFinalId,
         seasonYear: state.seasonYear,
-        dateISO: `${state.seasonYear}-06-18`,
+        dateISO: snapToUfroMatchday(`${state.seasonYear}-06-18`, 1),
         time: '19:00',
         competition: 'COPA_FACULTAD',
         roundLabel: 'Copa de Facultad · Final',
@@ -1142,7 +1214,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
       nextMatches.push({
         id: ffFinalId,
         seasonYear: state.seasonYear,
-        dateISO: `${state.seasonYear}-10-25`,
+        dateISO: snapToUfroMatchday(`${state.seasonYear}-10-25`, 1),
         time: '18:30',
         competition: 'FINAL_FOUR',
         roundLabel: 'Final Four 3x3 · Gran Final',
@@ -1200,7 +1272,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
           nextMatches.push({
             id: `m-${state.seasonYear}-d${div}-po-qf-${idx + 1}`,
             seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-09-05`,
+            dateISO: snapToUfroMatchday(`${state.seasonYear}-09-05`, 1),
             time: `${15 + idx}:30`,
             competition: 'PLAYOFFS',
             roundLabel: 'Playoffs · Cuartos de Final',
@@ -1238,7 +1310,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
           nextMatches.push({
             id: `m-${state.seasonYear}-d${div}-po-sf-${idx + 1}`,
             seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-10-03`,
+            dateISO: snapToUfroMatchday(`${state.seasonYear}-10-03`, 1),
             time: `${17 + idx}:30`,
             competition: 'PLAYOFFS',
             roundLabel: 'Playoffs · Semifinal',
@@ -1273,7 +1345,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
           nextMatches.push({
             id: `m-${state.seasonYear}-d${div}-po-sf-${slot}`,
             seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-10-03`,
+            dateISO: snapToUfroMatchday(`${state.seasonYear}-10-03`, 1),
             time: `${17 + slot}:00`,
             competition: 'PLAYOFFS',
             roundLabel: 'Playoffs · Semifinal',
@@ -1305,7 +1377,7 @@ function advanceCompletedPlayoffRounds(state: DtCareerState): DtCareerState {
         nextMatches.push({
           id: `m-${state.seasonYear}-d${div}-po-final`,
           seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-11-14`,
+          dateISO: snapToUfroMatchday(`${state.seasonYear}-11-14`, 1),
           time: '19:30',
           competition: 'PLAYOFFS',
           roundLabel: 'Playoffs · Gran Final',
@@ -1822,12 +1894,55 @@ export function applyMatchResultToState(
   const userSubIdsPlayed = Array.from(subMinuteBonus.keys()).filter((pid) =>
     adjustedPlayers.some((p) => p.id === pid && p.teamId === state.userClubId)
   );
+  const physStars = getStaffStars(withPlayoffs, 'FISICO');
+  const isFriendly = match.competition === 'AMISTOSO';
+  const discRes = applyPostMatchDisciplineAndSharpness(
+    withPlayoffs.players,
+    state.userClubId,
+    [...userStarterIdsPlayed, ...userSubIdsPlayed],
+    updatedMatch.highlights,
+    physStars,
+    isFriendly
+  );
+  const discThreads: DtChatThread[] = discRes.newSuspensions.map((s, idx) => ({
+    id: `thr-disc-${match.id}-${idx}`,
+    senderRole: 'ARBITROS',
+    senderName: 'Tribunal de Disciplina UFRO',
+    subject: `Sanción confirmada: ${s.playerName}`,
+    unread: true,
+    resolved: true,
+    messages: [
+      {
+        id: `m-disc-${match.id}-${idx}`,
+        sender: 'THEM',
+        dateISO: state.currentDateISO,
+        text: `${s.playerName} deberá cumplir ${s.matches} fecha(s) de suspensión oficial por ${s.reason}.`,
+      },
+    ],
+  }));
+
+  const withFc27: DtCareerState = {
+    ...withPlayoffs,
+    players: discRes.players,
+    threads: discThreads.length
+      ? [...discThreads, ...withPlayoffs.threads].slice(0, 45)
+      : withPlayoffs.threads,
+    preseasonFriendliesPlayed: isFriendly
+      ? (withPlayoffs.preseasonFriendliesPlayed ?? 0) + 1
+      : withPlayoffs.preseasonFriendliesPlayed,
+  };
+  const withObjectives: DtCareerState = {
+    ...withFc27,
+    boardObjectives: evaluateBoardObjectives(withFc27),
+  };
+
   const withPromises = evaluatePromisesAfterMatch(
-    withPlayoffs,
+    withObjectives,
     updatedMatch,
     userStarterIdsPlayed,
     [...userStarterIdsPlayed, ...userSubIdsPlayed]
   );
+  if (isFriendly) return withPromises;
   return evaluatePerformanceClauses(evaluateSponsorProgress(withPromises));
 }
 
@@ -1862,7 +1977,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
         nextMatches.push({
           id: `m-${state.seasonYear}-ff-sf-${idx + 1}`,
           seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-09-18`,
+          dateISO: snapToUfroMatchday(`${state.seasonYear}-09-18`, 1),
           time: `${17 + idx}:30`,
           competition: 'FINAL_FOUR',
           roundLabel: 'Final Four 3x3 · Semifinal',
@@ -1903,7 +2018,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
             nextMatches.push({
               id: `m-${state.seasonYear}-d${div}-po-rep-${idx + 1}`,
               seasonYear: state.seasonYear,
-              dateISO: `${state.seasonYear}-08-15`,
+              dateISO: snapToUfroMatchday(`${state.seasonYear}-08-15`, 1),
               time: `${14 + idx}:30`,
               competition: 'PLAYOFFS',
               roundLabel: 'Playoffs · Repechaje (5° al 12°)',
@@ -1933,7 +2048,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
             nextMatches.push({
               id: `m-${state.seasonYear}-d${div}-po-qf-${idx + 1}`,
               seasonYear: state.seasonYear,
-              dateISO: `${state.seasonYear}-09-05`,
+              dateISO: snapToUfroMatchday(`${state.seasonYear}-09-05`, 1),
               time: `${15 + idx}:30`,
               competition: 'PLAYOFFS',
               roundLabel: 'Playoffs · Cuartos de Final',
@@ -1962,7 +2077,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
           nextMatches.push({
             id: `m-${state.seasonYear}-d${div}-po-rep-${idx + 1}`,
             seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-08-15`,
+            dateISO: snapToUfroMatchday(`${state.seasonYear}-08-15`, 1),
             time: `${15 + idx}:00`,
             competition: 'PLAYOFFS',
             roundLabel: 'Playoffs · Repechaje',
@@ -1990,7 +2105,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
           nextMatches.push({
             id: `m-${state.seasonYear}-d${div}-po-sf-${idx + 1}`,
             seasonYear: state.seasonYear,
-            dateISO: `${state.seasonYear}-10-03`,
+            dateISO: snapToUfroMatchday(`${state.seasonYear}-10-03`, 1),
             time: `${17 + idx}:00`,
             competition: 'PLAYOFFS',
             roundLabel: 'Playoffs · Semifinal',
@@ -2014,9 +2129,9 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
     // 2. Schedule FULL Liguilla 1ª/2ª and Liguilla 2ª/3ª for F7 Varones
     if (meta.hasDivisions) {
       const ligDates = [
-        `${state.seasonYear}-08-22`,
-        `${state.seasonYear}-09-19`,
-        `${state.seasonYear}-10-17`,
+        snapToUfroMatchday(`${state.seasonYear}-08-22`, 1),
+        snapToUfroMatchday(`${state.seasonYear}-09-19`, 1),
+        snapToUfroMatchday(`${state.seasonYear}-10-17`, 1),
       ];
 
       const scheduleLiguillaPair = (
@@ -2079,7 +2194,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
         {
           id: `m-${state.seasonYear}-if-ida`,
           seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-09-26`,
+          dateISO: snapToUfroMatchday(`${state.seasonYear}-09-26`, 1),
           time: '18:00',
           competition: 'INTERFACULTAD',
           roundLabel: 'Interfacultad · Ida',
@@ -2096,7 +2211,7 @@ function scheduleAllDivisionsSecondSemester(state: DtCareerState): DtCareerState
         {
           id: `m-${state.seasonYear}-if-vuelta`,
           seasonYear: state.seasonYear,
-          dateISO: `${state.seasonYear}-10-10`,
+          dateISO: snapToUfroMatchday(`${state.seasonYear}-10-10`, 1),
           time: '18:00',
           competition: 'INTERFACULTAD',
           roundLabel: 'Interfacultad · Vuelta',
@@ -2778,6 +2893,51 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
   nextState = maybeGenerateRivalDtPreMatchPost(nextState);
   nextState = maybeSendGraduationWarningThread(nextState);
 
+  // 5d. Advance FC 27 Scouting assignments, monthly Youth Academy & live Board Objectives
+  const scoutAdvance = advanceScoutingOneDay(nextState);
+  const youthAdvance = advanceMonthlyYouthAcademy(nextState);
+  const scoutThreads: DtChatThread[] = scoutAdvance.completedNames.map((playerName, idx) => ({
+    id: `thr-scout-done-${nextDateISO}-${idx}`,
+    senderRole: 'COORDINACION',
+    senderName: 'Red de Ojeadores UFRO',
+    subject: `Informe completo: ${playerName}`,
+    unread: true,
+    resolved: true,
+    messages: [
+      {
+        id: `m-scout-${nextDateISO}-${idx}`,
+        sender: 'THEM',
+        dateISO: nextDateISO,
+        text: `Ya tenemos los datos exactos de ${playerName} en el mercado. Revisa Traspasos para ver su OVR y potencial reales.`,
+      },
+    ],
+  }));
+  nextState = {
+    ...nextState,
+    players: scoutAdvance.players,
+    scoutingAssignments: scoutAdvance.scoutingAssignments,
+    scoutedPlayerIds: scoutAdvance.scoutedPlayerIds,
+    youthAcademy: youthAdvance.youthAcademy,
+    youthLastReportMonth: youthAdvance.youthLastReportMonth,
+    threads: scoutThreads.length
+      ? [...scoutThreads, ...nextState.threads].slice(0, 45)
+      : nextState.threads,
+  };
+  nextState = {
+    ...nextState,
+    boardObjectives: evaluateBoardObjectives(nextState),
+  };
+  if (dayOfWeek === 5 && !nextState.isSacked) {
+    const sackCheck = shouldTriggerSacking(nextState);
+    if (sackCheck.sacked) {
+      nextState = {
+        ...nextState,
+        isSacked: true,
+        sackedReason: sackCheck.reason,
+      };
+    }
+  }
+
   // 5c. Pre-match Clásico hype post (1-2 days before a Clásico)
   const upcomingClassic = nextState.matches.find(
     (m) =>
@@ -3278,7 +3438,7 @@ export function startNextSeason(
   enrollPostgrado = false
 ): DtCareerState {
   const nextYear = state.seasonYear + 1;
-  const startDateISO = `${nextYear}-03-08`;
+  const startDateISO = snapToUfroMatchday(`${nextYear}-03-01`, 1);
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const isFemale =
     state.disciplineGroup === 'f7-m' ||
@@ -3437,13 +3597,64 @@ export function startNextSeason(
     userClub,
     seasonYear: nextYear,
   });
-  const matches = [...leagueMatches, ...copaMatches].sort((a, b) =>
+  const stayedAtSameClub = targetClubId === state.userClubId;
+  const nextSeasonsAtClub = stayedAtSameClub
+    ? (state.seasonsAtCurrentClub ?? 1) + 1
+    : 1;
+  const lastHistory = state.seasonHistory?.[state.seasonHistory.length - 1];
+
+  const friendlyDates = getPreseasonFriendlyDates(nextYear);
+  const friendlyRivals = nextClubs.filter((c) => c.id !== userClub.id).slice(0, 3);
+  const friendlyMatches: DtMatch[] = friendlyRivals.map((rival, idx) => ({
+    id: `m-${nextYear}-pre-${idx + 1}-${rival.id}`,
+    seasonYear: nextYear,
+    dateISO: friendlyDates[idx] ?? snapToUfroMatchday(`${nextYear}-03-05`, 1),
+    time: `${16 + idx}:00`,
+    competition: 'AMISTOSO',
+    roundLabel: `Amistoso de Pretemporada ${idx + 1}`,
+    divisionLevel: userClub.divisionLevel,
+    homeClubId: idx % 2 === 0 ? userClub.id : rival.id,
+    awayClubId: idx % 2 === 0 ? rival.id : userClub.id,
+    played: false,
+    homeScore: 0,
+    awayScore: 0,
+    periodScores: [],
+    attendance: 95 + idx * 25,
+    highlights: [],
+    isUserMatch: true,
+  }));
+
+  const matches = [...friendlyMatches, ...leagueMatches, ...copaMatches].sort((a, b) =>
     a.dateISO.localeCompare(b.dateISO)
   );
 
   const userSquad = nextPlayers.filter((p) => p.teamId === userClub.id);
-  const threads = buildInitialThreads(nextManager, userClub, userSquad, startDateISO);
-  const newsFeed = buildInitialNewsFeed(nextManager, userClub, nextClubs, startDateISO);
+  const threads = stayedAtSameClub
+    ? buildContinuityThreads({
+        manager: nextManager,
+        club: userClub,
+        squad: userSquad,
+        startDateISO,
+        seasonYear: nextYear,
+        seasonsAtClub: nextSeasonsAtClub,
+        previousFinishPos: state.seasonSummary?.leaguePosition ?? lastHistory?.leaguePosition,
+        previousPromoted: state.seasonSummary?.promoted ?? lastHistory?.promoted,
+        previousRelegated: state.seasonSummary?.relegated ?? lastHistory?.relegated,
+        previousTitles: lastHistory?.titlesWon,
+      })
+    : buildInitialThreads(nextManager, userClub, userSquad, startDateISO);
+  const newsFeed = stayedAtSameClub
+    ? buildContinuityNewsFeed({
+        manager: nextManager,
+        userClub,
+        allClubs: nextClubs,
+        startDateISO,
+        seasonYear: nextYear,
+        seasonsAtClub: nextSeasonsAtClub,
+        previousFinishPos: state.seasonSummary?.leaguePosition ?? lastHistory?.leaguePosition,
+        previousTitles: lastHistory?.titlesWon,
+      })
+    : buildInitialNewsFeed(nextManager, userClub, nextClubs, startDateISO);
   const calendarEvents = buildSeasonCalendarEvents(nextYear, matches, userClub.id, nextClubs);
 
   const carryOverPending = state.pendingTransfers.filter((t) => !t.completed);
@@ -3459,7 +3670,6 @@ export function startNextSeason(
     manager: nextManager,
     userClubId: userClub.id,
     clubs: nextClubs,
-    players: nextPlayers,
     matches,
     threads,
     newsFeed,
@@ -3491,15 +3701,29 @@ export function startNextSeason(
     },
     deadlineDay: null,
     promises:
-      targetClubId === state.userClubId
+      stayedAtSameClub
         ? (state.promises ?? []).filter((pr) => pr.status !== 'ACTIVE')
         : [],
+    seasonsAtCurrentClub: nextSeasonsAtClub,
+    lastClubChangeDateISO: stayedAtSameClub ? state.lastClubChangeDateISO : startDateISO,
+    staff: stayedAtSameClub && state.staff?.length ? state.staff : buildDefaultStaff(userClub.divisionLevel),
+    isSacked: false,
+    sackedReason: undefined,
+    preseasonFriendliesPlayed: 0,
+    midSeasonJobOffers: [],
+    players: nextPlayers.map((p) => ({
+      ...p,
+      yellowCardsSeason: 0,
+      suspendedMatchesRemaining: 0,
+      sharpness: 68,
+    })),
   };
 
   const withCarriedTransfers = executeDueTransfers(nextDraft);
 
   return {
     ...withCarriedTransfers,
+    boardObjectives: evaluateBoardObjectives(withCarriedTransfers),
     mechonesTrial: generateMechonesTrial(withCarriedTransfers),
   };
 }
@@ -3597,7 +3821,7 @@ export function prepareFarewellMatch(state: DtCareerState): DtCareerState {
   const farewellMatch: DtMatch = {
     id: `m-farewell-${state.seasonYear}`,
     seasonYear: state.seasonYear,
-    dateISO: `${state.seasonYear}-11-29`,
+    dateISO: snapToUfroMatchday(`${state.seasonYear}-11-29`, 1),
     time: '19:30',
     competition: 'DESPEDIDA',
     roundLabel: 'Partido de Despedida · Homenaje UFRO',

@@ -33,6 +33,18 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
       const list = map.get(ev.dateISO) ?? [];
       list.push(ev);
       map.set(ev.dateISO, list);
+      if (ev.type === 'RECESS' && ev.endDateISO && ev.endDateISO > ev.dateISO) {
+        let cursor = ev.dateISO;
+        for (let i = 0; i < 6; i++) {
+          const d = parseISODate(cursor);
+          d.setUTCDate(d.getUTCDate() + 1);
+          cursor = d.toISOString().slice(0, 10);
+          if (cursor > ev.endDateISO) break;
+          const rList = map.get(cursor) ?? [];
+          rList.push(ev);
+          map.set(cursor, rList);
+        }
+      }
     }
     return map;
   }, [state.calendarEvents]);
@@ -65,7 +77,7 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
         <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
           <div>
             <p className="text-[11px] uppercase tracking-[0.1em] text-[#a5b0ff]">
-              Calendario Oficial UFRO
+              Calendario Académico UFRO · Lun–Vie
             </p>
             <h3 className="text-lg font-medium text-white">
               {MONTH_NAMES[viewMonth]} {year}
@@ -114,6 +126,8 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
               const isToday = cell.iso === state.currentDateISO;
               const isSelected = cell.iso === selectedDateISO;
               const isPast = cell.iso < state.currentDateISO;
+              const isRecess = evs.some((ev) => ev.type === 'RECESS');
+              const isWeekend = idx % 7 === 5 || idx % 7 === 6;
 
               return (
                 <button
@@ -123,9 +137,13 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
                   className={`h-14 sm:h-16 rounded-xl p-1.5 border text-left flex flex-col justify-between transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[#707ef9]/25 border-[#707ef9]'
-                      : isToday
-                        ? 'bg-white/[0.08] border-white/40'
-                        : 'bg-[#111117] border-white/[0.06] hover:border-white/20'
+                      : isRecess
+                        ? 'bg-cyan-500/12 border-cyan-400/30 hover:border-cyan-300/60'
+                        : isToday
+                          ? 'bg-white/[0.08] border-white/40'
+                          : isWeekend
+                            ? 'bg-[#09090d] border-white/[0.04] text-zinc-600'
+                            : 'bg-[#111117] border-white/[0.06] hover:border-white/20'
                   } ${isPast ? 'opacity-55' : ''}`}
                 >
                   <span
@@ -151,7 +169,9 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
                                     ? 'bg-sky-400'
                                     : ev.type === 'TOTY_GALA'
                                       ? 'bg-yellow-300 ring-2 ring-amber-400/60'
-                                      : 'bg-rose-400'
+                                      : ev.type === 'RECESS'
+                                        ? 'bg-cyan-400'
+                                        : 'bg-rose-400'
                           }`}
                         />
                       ))}
@@ -177,6 +197,9 @@ export function DtCalendarTab({ state, onSimulateUntilDate, onOpenTotyGala }: Dt
             </span>
             <span className="inline-flex items-center gap-1.5 text-amber-200">
               <span className="w-2 h-2 rounded-full bg-yellow-300 ring-2 ring-amber-400/60" /> Gala TOTY Anual
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-cyan-200">
+              <span className="w-2 h-2 rounded-full bg-cyan-400" /> Receso UFRO (2 sem./semestre)
             </span>
           </div>
         </div>

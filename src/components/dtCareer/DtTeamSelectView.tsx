@@ -16,15 +16,17 @@ import {
 import type { Match, Player, Team } from '../../types/tournament';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import {
-  DT_DISCIPLINE_GROUPS,
   DT_DISCIPLINE_GROUP_MAP,
   EXPECTATION_LABELS,
+  VISIBLE_DT_DISCIPLINE_GROUPS,
   type ClubExpectations,
   type DtClub,
   type DtDisciplineGroup,
   type DtPlayer,
+  type DtStartScenarioId,
   type ExpectationLevel,
 } from '../../domain/dtCareer/types';
+import { DT_SCENARIOS } from '../../domain/dtCareer/fc27Features';
 import {
   applyDivisionSwap,
   buildDisciplineUniverse,
@@ -54,6 +56,7 @@ interface DtTeamSelectViewProps {
     selectedClubId: string;
     customBudget: number;
     customExpectations: ClubExpectations;
+    scenarioId?: DtStartScenarioId;
   }) => void;
 }
 
@@ -70,6 +73,7 @@ export function DtTeamSelectView({
   const [selectedDivision, setSelectedDivision] = useState<1 | 2 | 3>(1);
   const [teamIndex, setTeamIndex] = useState(0);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
+  const [scenarioId, setScenarioId] = useState<DtStartScenarioId>('STANDARD');
 
   const [universeCache, setUniverseCache] = useState<
     Partial<Record<DtDisciplineGroup, { clubs: DtClub[]; players: DtPlayer[] }>>
@@ -208,6 +212,7 @@ export function DtTeamSelectView({
       selectedClubId: activeClub.id,
       customBudget: effectiveBudget,
       customExpectations: effectiveExp,
+      scenarioId,
     });
   };
 
@@ -280,7 +285,7 @@ export function DtTeamSelectView({
         {/* Top Disciplines Selector */}
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {DT_DISCIPLINE_GROUPS.map((g) => {
+            {VISIBLE_DT_DISCIPLINE_GROUPS.map((g) => {
               const active = g.id === disciplineGroup;
               return (
                 <motion.button
@@ -298,12 +303,49 @@ export function DtTeamSelectView({
                 </motion.button>
               );
             })}
+            <span className="ml-auto hidden sm:inline text-[11px] text-zinc-500">
+              1°, 2°, 3° División & Mujeres · Calendario Lun–Vie UFRO
+            </span>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-6">
+        {/* Starting Scenario Selector (EA FC Career Scenarios) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {DT_SCENARIOS.map((sc) => {
+            const active = scenarioId === sc.id;
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => {
+                  setScenarioId(sc.id);
+                  if (sc.id === 'FEMENINO' && disciplineGroup !== 'f7-m') {
+                    handleSelectDiscipline('f7-m');
+                  }
+                }}
+                className={`text-left rounded-2xl p-3.5 border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#707ef9]/18 border-[#707ef9] text-white'
+                    : 'bg-[#0c0c10] border-white/[0.08] text-zinc-300 hover:border-white/20'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">{sc.title}</span>
+                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${active ? 'bg-[#707ef9] text-white' : 'bg-white/[0.06] text-zinc-400'}`}>
+                    {sc.badge}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2 leading-snug">
+                  {sc.subtitle}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
         {activeClub ? (
           <>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

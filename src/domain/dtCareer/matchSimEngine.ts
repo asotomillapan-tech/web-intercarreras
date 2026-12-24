@@ -24,6 +24,7 @@ import {
   type SlotRoleGroup,
 } from './tacticsCatalog';
 import { computeLineupChemistry } from './careerExtras';
+import { computeRoleAffinity, getSharpnessOvrDelta } from './fc27Features';
 
 export type HalftimeTalkType = 'MOTIVATE' | 'CALM' | 'PRESS' | 'ADJUST_MARKS';
 
@@ -555,6 +556,8 @@ export function createLiveMatchSim(params: {
       );
       const affinity = getPositionAffinity(sportType, p.position, slot?.roleGroup, idx);
       const form = getPlayerFormInfo(p.recentRatings);
+      const sharpDelta = sportType === 'futbol7' ? getSharpnessOvrDelta(p) : 0;
+      const roleDelta = sportType === 'futbol7' ? computeRoleAffinity(p).ovrDelta : 0;
       return {
         playerId: p.id,
         name: p.name,
@@ -565,7 +568,7 @@ export function createLiveMatchSim(params: {
         attributes: ensurePlayerAttributes(p, sportType),
         affinityLevel: affinity.level,
         affinityMultiplier: affinity.multiplier,
-        formDelta: form.ovrDelta,
+        formDelta: Number((form.ovrDelta + sharpDelta * 0.55 + roleDelta * 0.55).toFixed(2)),
         x: slot?.x ?? 25,
         y: slot?.y ?? 50,
         anchorX: slot?.x ?? 25,
@@ -599,6 +602,8 @@ export function createLiveMatchSim(params: {
       );
       const affinity = getPositionAffinity(sportType, p.position, slot?.roleGroup, idx);
       const form = getPlayerFormInfo(p.recentRatings);
+      const sharpDelta = sportType === 'futbol7' ? getSharpnessOvrDelta(p) : 0;
+      const roleDelta = sportType === 'futbol7' ? computeRoleAffinity(p).ovrDelta : 0;
       return {
         playerId: p.id,
         name: p.name,
@@ -609,7 +614,7 @@ export function createLiveMatchSim(params: {
         attributes: ensurePlayerAttributes(p, sportType),
         affinityLevel: affinity.level,
         affinityMultiplier: affinity.multiplier,
-        formDelta: form.ovrDelta,
+        formDelta: Number((form.ovrDelta + sharpDelta * 0.55 + roleDelta * 0.55).toFixed(2)),
         x: slot?.x ?? 75,
         y: slot?.y ?? 50,
         anchorX: slot?.x ?? 75,
@@ -644,6 +649,7 @@ export function createLiveMatchSim(params: {
     corners: 0,
     yellowCards: 0,
     redCards: 0,
+    xg: 0,
   });
 
   return {
@@ -1048,8 +1054,9 @@ export function stepLiveMatchSim(
 
   const weatherMeta = WEATHER_META[sim.weather ?? 'DESPEJADO'];
   const stats: DtMatchBoxScore = {
-    home: { ...(sim.stats?.home ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0 }) },
-    away: { ...(sim.stats?.away ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0 }) },
+    home: { ...(sim.stats?.home ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0, xg: 0 }) },
+    away: { ...(sim.stats?.away ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0, xg: 0 }) },
+    momentumTimeline: [...(sim.stats?.momentumTimeline ?? [])],
   };
   const possessionTicks = {
     home: (sim.possessionTicks?.home ?? 1) + (possessionSide === 'home' ? 1 : 0),
@@ -1409,6 +1416,16 @@ export function stepLiveMatchSim(
 
       const defendSide: 'home' | 'away' = possessionSide === 'home' ? 'away' : 'home';
       stats[possessionSide].shots += 1;
+      if (sim.sportType === 'futbol7') {
+        const prevXg = stats[possessionSide].xg ?? 0;
+        const shotXg = pendingShotSuccess ? 0.34 : 0.11;
+        stats[possessionSide].xg = Number((prevXg + shotXg).toFixed(2));
+        const shift = possessionSide === 'home' ? (pendingShotSuccess ? 38 : 14) : (pendingShotSuccess ? -38 : -14);
+        const tl = stats.momentumTimeline ?? [];
+        const prevMom = tl.length ? tl[tl.length - 1] : 0;
+        const nextMom = Math.max(-100, Math.min(100, Math.round(prevMom * 0.55 + shift)));
+        stats.momentumTimeline = [...tl, nextMom].slice(-24);
+      }
 
       if (pendingShotSuccess && shooter) {
         stats[possessionSide].shotsOnTarget += 1;

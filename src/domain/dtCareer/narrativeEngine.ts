@@ -146,6 +146,219 @@ export function buildInitialThreads(
   return threads;
 }
 
+export function buildContinuityThreads(params: {
+  manager: DtManagerProfile;
+  club: DtClub;
+  squad: DtPlayer[];
+  startDateISO: string;
+  seasonYear: number;
+  seasonsAtClub: number;
+  previousFinishPos?: number;
+  previousPromoted?: boolean;
+  previousRelegated?: boolean;
+  previousTitles?: string[];
+}): DtChatThread[] {
+  const {
+    manager,
+    club,
+    squad,
+    startDateISO,
+    seasonYear,
+    seasonsAtClub,
+    previousFinishPos,
+    previousPromoted,
+    previousRelegated,
+    previousTitles = [],
+  } = params;
+  const captain = [...squad].sort((a, b) => b.ovr - a.ovr)[0];
+  const unsettledStars = squad.filter((p) => p.wantToLeave);
+
+  const lastSeasonLine = previousPromoted
+    ? `El ascenso conseguido el año pasado dejó la vara alta y consolidó tu ciclo.`
+    : previousRelegated
+      ? `Tras el descenso del curso anterior, el objetivo inmediato es volver a subir con trabajo y autocrítica.`
+      : previousTitles.length > 0
+        ? `Venimos de celebrar ${previousTitles.join(', ')} y el club confía en tu continuidad para defender el prestigio.`
+        : previousFinishPos
+          ? `Cerramos el año pasado en el puesto #${previousFinishPos} y la directiva valoró tu proceso para renovar el proyecto.`
+          : `La directiva ratifica tu proceso tras completar un año más al mando del club.`;
+
+  const threads: DtChatThread[] = [
+    {
+      id: `thr-board-continuity-${seasonYear}-${startDateISO}`,
+      senderRole: 'DIRECTIVA',
+      senderName: `Directiva · ${club.sigla}`,
+      subject: `Temporada ${seasonsAtClub} al mando · Planificación ${seasonYear}`,
+      unread: true,
+      resolved: true,
+      messages: [
+        {
+          id: `m-bc-1-${seasonYear}`,
+          sender: 'THEM',
+          dateISO: startDateISO,
+          text: `Profe ${manager.name}, arrancamos juntos tu temporada #${seasonsAtClub} en el banquillo de ${club.nombre}. ${lastSeasonLine}`,
+        },
+        {
+          id: `m-bc-2-${seasonYear}`,
+          sender: 'THEM',
+          dateISO: startDateISO,
+          text: `Metas ${seasonYear}: Éxito deportivo (${EXPECTATION_LABELS[club.expectations.sporting]}), Hinchada (${EXPECTATION_LABELS[club.expectations.fans]}) y Estabilidad económica (${EXPECTATION_LABELS[club.expectations.financial]}). Caja disponible: ${formatClp(club.budget)}.`,
+        },
+      ],
+    },
+    {
+      id: `thr-cap-continuity-${seasonYear}-${startDateISO}`,
+      senderRole: 'CAPITAN',
+      senderName: captain ? `${captain.name} (Capitán)` : 'Capitán del Plantel',
+      subject: `Vuelta a pretemporada ${seasonYear}`,
+      relatedPlayerId: captain?.id,
+      unread: true,
+      resolved: true,
+      messages: [
+        {
+          id: `m-cc-1-${seasonYear}`,
+          sender: 'THEM',
+          dateISO: startDateISO,
+          text: `¡Qué bueno seguir con usted este año, profe ${manager.name}! Ya nos conocemos el camarín y la idea de juego. El grupo volvió enchufado tras las vacaciones para dejar a ${club.sigla} aún más arriba en ${seasonYear}.`,
+        },
+      ],
+    },
+  ];
+
+  for (const star of unsettledStars.slice(0, 2)) {
+    threads.push({
+      id: `thr-div-unsettled-${star.id}-${seasonYear}`,
+      senderRole: 'JUGADOR',
+      senderName: `${star.name} (${star.position} · ${star.ovr})`,
+      subject: 'Seguimiento de mi rol esta temporada',
+      relatedPlayerId: star.id,
+      unread: true,
+      resolved: false,
+      messages: [
+        {
+          id: `m-du-${star.id}-${seasonYear}`,
+          sender: 'THEM',
+          dateISO: startDateISO,
+          text: `Profe, usted ya conoce lo que puedo dar en cancha. Sigo esperando un proyecto competitivo en ${seasonYear}; si no peleamos arriba, preferiría evaluar una salida.`,
+        },
+      ],
+      replyOptions: [
+        {
+          id: 'reassure',
+          label: 'Ratificar su peso en el once',
+          tone: 'friendly',
+          previewText: 'Ya conoces mi idea y cuentas con mi total confianza. Este año vamos a dar un salto juntos.',
+        },
+        {
+          id: 'firm',
+          label: 'Pedir compromiso o traer oferta',
+          tone: 'angry',
+          previewText: 'Nadie tiene el puesto regalado. Si quieres salir, tráeme una propuesta formal.',
+        },
+      ],
+    });
+  }
+
+  return threads;
+}
+
+export function buildContinuityNewsFeed(params: {
+  manager: DtManagerProfile;
+  userClub: DtClub;
+  allClubs: DtClub[];
+  startDateISO: string;
+  seasonYear: number;
+  seasonsAtClub: number;
+  previousFinishPos?: number;
+  previousTitles?: string[];
+}): DtNewsPost[] {
+  const {
+    manager,
+    userClub,
+    allClubs,
+    startDateISO,
+    seasonYear,
+    seasonsAtClub,
+    previousFinishPos,
+    previousTitles = [],
+  } = params;
+  const topClub = [...allClubs].sort((a, b) => b.strengthOvr - a.strengthOvr)[0] ?? userClub;
+  const userHandle = `@${slugifyHandle(userClub.sigla)}.ufro`;
+  const fanHandle = slugifyFanClubHandle(userClub.fanClubName, userClub.sigla);
+  const resumeLine = previousTitles.length > 0
+    ? `Tras levantar ${previousTitles.join(', ')}, el cuerpo técnico renovó votos para el ${seasonYear}.`
+    : previousFinishPos
+      ? `Después de cerrar en el #${previousFinishPos} el año pasado, el proyecto busca dar un paso más.`
+      : `Con la base del año pasado consolidada, el equipo vuelve a la cancha con ritmo y memoria táctica.`;
+
+  return [
+    {
+      id: `news-cont-1-${seasonYear}-${startDateISO}`,
+      type: 'NOTICIA',
+      handle: '@notintercarreras',
+      authorLabel: 'NotiIntercarreras UFRO · Oficial',
+      title: `${userClub.nombre} inicia su temporada #${seasonsAtClub} con ${manager.name} en el banquillo`,
+      body: `Continuidad en el campus Andrés Bello: ${manager.name} arranca un nuevo año académico al frente de ${userClub.nombre} en NOT F.C ${seasonYear}. ${resumeLine}`,
+      dateISO: startDateISO,
+      likes: 238,
+      commentsCount: 41,
+      tag: 'CONTINUIDAD',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `TEMP. #${seasonsAtClub} · OVR ${userClub.strengthOvr}`,
+      },
+      comments: [
+        {
+          handle: fanHandle,
+          text: `¡Vamos profe, ya nos conocemos! Con continuidad los procesos dan frutos 💪🔥`,
+          likes: 37,
+        },
+        {
+          handle: STUDENT_HANDLES[1],
+          text: `Ojo con ${userClub.sigla} este ${seasonYear}, ya tienen base armada desde el año pasado.`,
+          likes: 18,
+        },
+      ],
+    },
+    {
+      id: `news-cont-2-${seasonYear}-${startDateISO}`,
+      type: 'INSTAGRAM',
+      handle: userHandle,
+      authorLabel: `${userClub.nombre} · Instagram`,
+      title: `Vuelve la pelota a ${userClub.stadiumName}: pretemporada ${seasonYear} en marcha`,
+      body: `Regreso a los entrenamientos de lunes a viernes con el plantel base y nuevos mechones integrándose al sistema de ${manager.name}. #Continuidad #NotFC${seasonYear}`,
+      dateISO: startDateISO,
+      likes: 312,
+      commentsCount: 52,
+      tag: 'PRETEMPORADA',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        rivalSigla: topClub.sigla,
+        rivalEscudo: topClub.escudo,
+      },
+    },
+    {
+      id: `news-cont-3-${seasonYear}-${startDateISO}`,
+      type: 'NOTICIA',
+      handle: '@deportesufro',
+      authorLabel: 'Coordinación de Deportes UFRO',
+      title: `Calendario académico UFRO ${seasonYear} publicado: partidos lunes a viernes`,
+      body: `La temporada oficial respetará estrictamente los días hábiles del calendario lectivo UFRO, incluyendo las 2 semanas de receso académico en cada semestre (4 semanas libres al año).`,
+      dateISO: startDateISO,
+      likes: 289,
+      commentsCount: 39,
+      tag: 'CALENDARIO UFRO',
+      visualMeta: {
+        statHighlight: 'LUNES A VIERNES · 4 SEMANAS DE RECESO',
+      },
+    },
+  ];
+}
+
 const STUDENT_HANDLES = [
   '@nico.ingufro',
   '@cami.kine27',

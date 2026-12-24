@@ -99,6 +99,155 @@ export interface DtPlayer {
   stats: DtPlayerSeasonStats;
   /** Optional 2026 TOTY / MVP reference tag shown in scouting/squad. */
   toty2026Tag?: string;
+  /** EA FC 27 Match Sharpness (0..100). Affects effective OVR -3..+3 independently from fitness. */
+  sharpness?: number;
+  /** Persistent yellow cards accumulated in the current season (3 TA => 1 match suspension). */
+  yellowCardsSeason?: number;
+  /** Remaining matches the player is suspended for disciplinary cards. */
+  suspendedMatchesRemaining?: number;
+  /** Targeted individual development plan archetype. */
+  developmentPlan?: DtPlayerDevelopmentPlan;
+  /** Assigned FC IQ tactical role for match simulation affinity (`++` / `+`). */
+  assignedRole?: DtFcIqRole;
+  /** Scouting visibility level for external players (0 = unseen fog-of-war, 1 = partial, 2 = full). */
+  scoutedLevel?: 0 | 1 | 2;
+}
+
+export type DtFcIqRole =
+  | 'SWEEPER_KEEPER'
+  | 'SHOT_STOPPER'
+  | 'BALL_PLAYING_DEF'
+  | 'STOPPER'
+  | 'WING_BACK'
+  | 'HOLDING_MID'
+  | 'PLAYMAKER'
+  | 'BOX_TO_BOX'
+  | 'INSIDE_FORWARD'
+  | 'FALSE_NINE'
+  | 'POACHER'
+  | 'TARGET_FORWARD';
+
+export type DtDevelopmentPlanId =
+  | 'BALANCEADO'
+  | 'ATAJADOR_MODERNO'
+  | 'DEFENSA_CONSTRUCTOR'
+  | 'MOTOR_CANCHA'
+  | 'ENGANCHE_CREATIVO'
+  | 'DELANTERO_LETAL'
+  | 'VELOCISTA_BANDA';
+
+export interface DtPlayerDevelopmentPlan {
+  id: DtDevelopmentPlanId;
+  label: string;
+  weeksRemaining: number;
+  totalWeeks: number;
+  targetRole?: DtFcIqRole;
+}
+
+export type DtStartScenarioId = 'STANDARD' | 'CRISIS' | 'CANTERA' | 'FEMENINO';
+
+export type DtStaffRole = 'FISICO' | 'ASISTENTE' | 'KINESIOLOGO' | 'OJEADOR';
+
+export interface DtStaffMember {
+  id: string;
+  role: DtStaffRole;
+  name: string;
+  stars: 1 | 2 | 3 | 4 | 5;
+  specialty: string;
+  upgradeCostClp: number;
+}
+
+export type DtBoardObjectiveCategory = 'LIGA' | 'COPA' | 'JUVENTUD' | 'FINANZAS' | 'DISCIPLINA' | 'RIVAL';
+
+export interface DtBoardObjective {
+  id: string;
+  category: DtBoardObjectiveCategory;
+  title: string;
+  detail: string;
+  importance: 'CRITICO' | 'ALTO' | 'MEDIO';
+  currentValue: number;
+  targetValue: number;
+  progressPct: number; // 0..100
+  status: 'EN_CURSO' | 'CUMPLIDO' | 'EN_RIESGO' | 'FALLADO';
+}
+
+export interface DtScoutAssignment {
+  id: string;
+  playerId: string;
+  playerName: string;
+  clubName: string;
+  position: string;
+  startedAtISO: string;
+  daysRemaining: number;
+  totalDays: number;
+  targetLevel: 1 | 2;
+  completed: boolean;
+}
+
+export interface DtYouthProspect {
+  id: string;
+  name: string;
+  position: string;
+  age: number;
+  career: string;
+  facultad: string;
+  ovrMin: number;
+  ovrMax: number;
+  potMin: number;
+  potMax: number;
+  trueOvr: number;
+  truePotential: number;
+  scoutedMonths: number;
+  discoveredAtISO: string;
+  assignedRole: DtFcIqRole;
+  attributes: DtPlayerAttributes;
+}
+
+export interface DtKeyMomentOption {
+  id: string;
+  label: string;
+  description: string;
+  riskLabel: 'Seguro' | 'Equilibrado' | 'Audaz';
+  style: 'ATTACK' | 'CONTROL' | 'DEFEND' | 'SET_PIECE';
+}
+
+export interface DtKeyMoment {
+  id: string;
+  minute: number;
+  period: number;
+  kind: 'CHANCE_FOR' | 'COUNTER_AGAINST' | 'SET_PIECE' | 'PRESSURE_SWING' | 'PENALTY_CALL';
+  title: string;
+  description: string;
+  options: DtKeyMomentOption[];
+}
+
+export interface DtExternalClubCandidate {
+  id: string;
+  nombre: string;
+  sigla: string;
+  escudo?: string;
+  carrera: string;
+  facultad: string;
+  disciplineGroup: 'f7-h' | 'f7-m';
+  disciplineId: DisciplineId;
+  divisionLevel: 1 | 2 | 3;
+  strengthOvr: number;
+  budget: number;
+  primaryColor: string;
+  awayColor: string;
+  kitPattern: DtKitPattern;
+  isCurrentClub: boolean;
+}
+
+export interface DtJobApplicationResult {
+  accepted: boolean;
+  targetClubId: string;
+  targetClubName: string;
+  targetDisciplineGroup: 'f7-h' | 'f7-m';
+  targetDivisionLevel: 1 | 2 | 3;
+  approvalChancePct: number;
+  message: string;
+  appliedAtISO: string;
 }
 
 export interface DtSpecialTask {
@@ -196,6 +345,7 @@ export type DtCompetitionType =
   | 'FINAL_FOUR'
   | 'LIGUILLA'
   | 'INTERFACULTAD'
+  | 'AMISTOSO'
   | 'DESPEDIDA';
 
 export type DtBracketRound = 'REPECHAJE' | 'CUARTOS' | 'SEMIFINAL' | 'FINAL';
@@ -244,11 +394,15 @@ export interface DtTeamBoxScore {
   corners: number;
   yellowCards: number;
   redCards: number;
+  /** Expected goals accumulated during the match (Fútbol 7). */
+  xg?: number;
 }
 
 export interface DtMatchBoxScore {
   home: DtTeamBoxScore;
   away: DtTeamBoxScore;
+  /** Optional momentum samples (-100 away .. +100 home) across the match. */
+  momentumTimeline?: number[];
 }
 
 export interface DtMatch {
@@ -444,8 +598,16 @@ export interface DtPerformanceClause {
 export interface DtCalendarEvent {
   id: string;
   dateISO: string;
+  endDateISO?: string;
   title: string;
-  type: 'MATCH' | 'TRANSFER_WINDOW' | 'UFRO_SELECTION' | 'CUP' | 'TOTY_GALA' | 'SEASON_END';
+  type:
+    | 'MATCH'
+    | 'TRANSFER_WINDOW'
+    | 'UFRO_SELECTION'
+    | 'CUP'
+    | 'TOTY_GALA'
+    | 'SEASON_END'
+    | 'RECESS';
   detail: string;
   matchId?: string;
 }
@@ -490,9 +652,12 @@ export interface DtJobOffer {
   id: string;
   clubId: string;
   clubName: string;
+  disciplineGroup?: 'f7-h' | 'f7-m';
   divisionLevel: 1 | 2 | 3;
   budget: number;
   message: string;
+  midSeason?: boolean;
+  expiresDateISO?: string;
 }
 
 export interface DtDivisionMovement {
@@ -687,6 +852,39 @@ export interface DtCareerState {
   promises?: DtPlayerPromise[];
   /** Interactive Transfer Deadline Day live offers on the final day of the transfer window. */
   deadlineDay?: DtDeadlineDayState | null;
+  /** Starting scenario chosen at career creation (Estándar, Crisis, Cantera, Femenino). */
+  scenarioId?: DtStartScenarioId;
+  /** Consecutive seasons managing the current club (1 on new career or after switching clubs). */
+  seasonsAtCurrentClub?: number;
+  /** Date ISO when the manager last joined the current club (used for continuity narrative). */
+  lastClubChangeDateISO?: string;
+  /** Coaching staff (4 roles, ★1–★5). */
+  staff?: DtStaffMember[];
+  /** Live measurable board objectives updated dynamically throughout the season. */
+  boardObjectives?: DtBoardObjective[];
+  /** Active/completed external player scouting assignments. */
+  scoutingAssignments?: DtScoutAssignment[];
+  /** Players fully scouted (level 2 exact attributes). */
+  scoutedPlayerIds?: string[];
+  /** Shortlisted external player IDs for quick tracking & alerts. */
+  shortlistPlayerIds?: string[];
+  /** Continuous monthly youth academy prospects (Cantera de Mechones). */
+  youthAcademy?: DtYouthProspect[];
+  /** Last year-month string ('YYYY-MM') when youth academy generated a report. */
+  youthLastReportMonth?: string;
+  /** Mid-season incoming job offers from other F7 clubs. */
+  midSeasonJobOffers?: DtJobOffer[];
+  /** Cooldowns by clubId for DT job applications (YYYY-MM-DD when allowed again). */
+  jobApplicationCooldowns?: Record<string, string>;
+  /** Last job application outcome shown in Management hub. */
+  lastJobApplicationResult?: DtJobApplicationResult | null;
+  /** Real sacking risk flag triggered if boardSatisfaction collapses mid-season. */
+  isSacked?: boolean;
+  sackedReason?: string;
+  /** Optional pre-season friendlies count completed this year. */
+  preseasonFriendliesPlayed?: number;
+  /** Whether the user is launching the current match in interactive Key Moments mode. */
+  pendingMatchMode?: '2D' | 'KEY_MOMENTS';
 }
 
 export type DtWeeklyTrainingLoad = 'REGENERATIVA' | 'EQUILIBRADA' | 'ALTA';
@@ -902,6 +1100,14 @@ export const DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] = [
     periodLabel: 'Set',
   },
 ];
+
+/**
+ * Active discipline groups visible in NOT F.C setup, club selection, and cross-branch job market.
+ * Focused exclusively on Fútbol 7 (1°, 2°, 3° División Varones y Fútbol 7 Mujeres).
+ * Legacy groups stay in DT_DISCIPLINE_GROUPS solely for backward compatibility with tests and old saves.
+ */
+export const VISIBLE_DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] =
+  DT_DISCIPLINE_GROUPS.filter((g) => g.id === 'f7-h' || g.id === 'f7-m');
 
 export const DT_DISCIPLINE_GROUP_MAP: Record<DtDisciplineGroup, DtDisciplineGroupMeta> =
   DT_DISCIPLINE_GROUPS.reduce(

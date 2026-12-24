@@ -559,7 +559,11 @@ export function DtMatchdayView({
   };
 
   const renderBoxScore = (stats: DtMatchBoxScore, compact = false) => {
+    const hXg = Number((stats.home.xg ?? stats.home.shotsOnTarget * 0.28 + Math.max(0, stats.home.shots - stats.home.shotsOnTarget) * 0.08).toFixed(2));
+    const aXg = Number((stats.away.xg ?? stats.away.shotsOnTarget * 0.28 + Math.max(0, stats.away.shots - stats.away.shotsOnTarget) * 0.08).toFixed(2));
+    const momentum = stats.momentumTimeline ?? [];
     const rows = [
+      { label: 'Goles esperados (xG)', h: hXg.toFixed(2), a: aXg.toFixed(2), hVal: hXg, aVal: aXg },
       { label: 'Posesión', h: `${stats.home.possessionPct}%`, a: `${stats.away.possessionPct}%`, hVal: stats.home.possessionPct, aVal: stats.away.possessionPct },
       { label: 'Remates (al arco)', h: `${stats.home.shots} (${stats.home.shotsOnTarget})`, a: `${stats.away.shots} (${stats.away.shotsOnTarget})`, hVal: stats.home.shots, aVal: stats.away.shots },
       { label: 'Atajadas', h: String(stats.home.saves), a: String(stats.away.saves), hVal: stats.home.saves, aVal: stats.away.saves },
@@ -580,8 +584,8 @@ export function DtMatchdayView({
         </div>
         <div className="space-y-2">
           {rows.map((r) => {
-            const total = Math.max(1, r.hVal + r.aVal);
-            const hPct = Math.round((r.hVal / total) * 100);
+            const total = Math.max(0.01, r.hVal + r.aVal);
+            const hPct = r.hVal === 0 && r.aVal === 0 ? 50 : Math.round((r.hVal / total) * 100);
             return (
               <div key={r.label} className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
@@ -603,6 +607,32 @@ export function DtMatchdayView({
             );
           })}
         </div>
+        {momentum.length > 0 && (
+          <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] text-zinc-500">
+              <span>Momentum ({homeClub.sigla} ↑ / {awayClub.sigla} ↓)</span>
+            </div>
+            <div className="h-8 rounded-lg bg-white/[0.03] px-1 flex items-center gap-0.5 overflow-hidden">
+              {momentum.map((val, idx) => {
+                const h = Math.max(12, Math.min(100, Math.abs(val)));
+                return (
+                  <div key={idx} className="flex-1 h-full flex flex-col justify-center">
+                    <div
+                      className="w-full rounded-sm transition-all"
+                      style={{
+                        height: `${Math.round(h * 0.45)}%`,
+                        backgroundColor: val >= 0 ? resolvedKits.homeColor : resolvedKits.awayColor,
+                        alignSelf: val >= 0 ? 'flex-end' : 'flex-start',
+                        marginTop: val >= 0 ? 0 : '50%',
+                        marginBottom: val >= 0 ? '50%' : 0,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     );
   };
