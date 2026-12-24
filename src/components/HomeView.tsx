@@ -5,7 +5,6 @@ import {
   Calendar,
   ChevronRight,
   Lock,
-  MapPin,
   Newspaper,
   Search,
   Sparkles,

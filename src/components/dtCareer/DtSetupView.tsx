@@ -68,6 +68,7 @@ interface DtSetupViewProps {
   leaderboard: DtCareerLeaderboardRecord[];
   leaderboardLoading: boolean;
   previousPodiums?: WeeklyPodiumWeek[];
+  previousPodiumEntries?: DtCareerLeaderboardRecord[];
   weeklyChampionUids?: string[];
   weekKey: string;
   weekLabel?: string;
@@ -133,6 +134,7 @@ export function DtSetupView({
   leaderboard,
   leaderboardLoading,
   previousPodiums = [],
+  previousPodiumEntries = [],
   weeklyChampionUids = [],
   weekKey,
   weekLabel,
@@ -733,7 +735,9 @@ export function DtSetupView({
               podiums={previousPodiums}
               title="Podios semanales anteriores (NOT F.C)"
               onSelectEntryId={(id) => {
-                const match = leaderboard.find((e) => e.id === id);
+                const match =
+                  leaderboard.find((e) => e.id === id) ??
+                  previousPodiumEntries.find((e) => e.id === id);
                 if (match) setInspectedEntry(match);
               }}
             />

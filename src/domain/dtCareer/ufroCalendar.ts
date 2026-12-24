@@ -119,6 +119,7 @@ export function snapToUfroMatchday(
   iso: string,
   preferredDir: 1 | -1 = 1
 ): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   if (isValidUfroMatchday(iso)) return iso;
   let candidate = iso;
   for (let i = 0; i < 45; i++) {

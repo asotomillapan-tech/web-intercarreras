@@ -361,11 +361,7 @@ export function DtMatchdayView({
     const id = window.setInterval(() => {
       setSim((prev) => {
         if (!prev || prev.status !== 'PLAYING') return prev;
-        const next = stepLiveMatchSim(prev, 0.2, effectiveHome, effectiveAway);
-        if (next.status === 'FINISHED') {
-          setStage('post');
-        }
-        return next;
+        return stepLiveMatchSim(prev, 0.2, effectiveHome, effectiveAway);
       });
     }, tickMs);
 
@@ -382,6 +378,12 @@ export function DtMatchdayView({
     resolvedKits.homeColor,
     resolvedKits.awayColor,
   ]);
+
+  useEffect(() => {
+    if (stage === 'live' && sim?.status === 'FINISHED') {
+      setStage('post');
+    }
+  }, [stage, sim?.status]);
 
   const handleSimToEnd = () => {
     if (!sim) return;

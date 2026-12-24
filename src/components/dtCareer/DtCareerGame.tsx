@@ -577,6 +577,7 @@ export function DtCareerGame({
   const [rankingScope, setRankingScope] = useState<'week' | 'all'>('week');
   const [leaderboard, setLeaderboard] = useState<DtCareerLeaderboardRecord[]>([]);
   const [previousPodiums, setPreviousPodiums] = useState<WeeklyPodiumWeek[]>([]);
+  const [previousPodiumEntries, setPreviousPodiumEntries] = useState<DtCareerLeaderboardRecord[]>([]);
   const [weeklyChampionUids, setWeeklyChampionUids] = useState<string[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
 
@@ -601,6 +602,7 @@ export function DtCareerGame({
         if (!active) return;
         setLeaderboard(bundle.entries);
         setPreviousPodiums(bundle.previousPodiums ?? []);
+        setPreviousPodiumEntries(bundle.previousPodiumEntries ?? []);
         setWeeklyChampionUids(bundle.weeklyChampionUids ?? []);
       })
       .catch(() => {
@@ -1117,6 +1119,7 @@ export function DtCareerGame({
     if (refreshed) {
       setLeaderboard(refreshed.entries);
       setPreviousPodiums(refreshed.previousPodiums ?? []);
+      setPreviousPodiumEntries(refreshed.previousPodiumEntries ?? []);
       setWeeklyChampionUids(refreshed.weeklyChampionUids ?? []);
     }
   };
@@ -1159,6 +1162,7 @@ export function DtCareerGame({
         onOpenAuth={onOpenAuth}
         leaderboard={leaderboard}
         previousPodiums={previousPodiums}
+        previousPodiumEntries={previousPodiumEntries}
         weeklyChampionUids={weeklyChampionUids}
         leaderboardLoading={leaderboardLoading}
         weekKey={weekInfo.weekKey}
@@ -1183,7 +1187,7 @@ export function DtCareerGame({
       <DtSigningLetterView
         managerName={career.manager.name}
         club={userClub}
-        onBack={() => setScreen('team-select')}
+        onBack={() => setScreen(setupDraft ? 'team-select' : 'setup')}
         onCompleteSigning={handleCompleteSigning}
       />
     );

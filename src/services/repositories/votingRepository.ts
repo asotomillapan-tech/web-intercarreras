@@ -287,6 +287,7 @@ export interface WeeklyLeaderboardResponse<T> {
     }>;
   }>;
   weeklyChampionUids?: string[];
+  previousPodiumEntries?: T[];
 }
 
 export async function fetchWeeklyLeyendasBounded(
@@ -399,6 +400,7 @@ export async function fetchWeeklyDtCareerLeaderboardBundle(
     ...res,
     entries: res.entries ?? [],
     previousPodiums: res.previousPodiums ?? [],
+    previousPodiumEntries: res.previousPodiumEntries ?? [],
     weeklyChampionUids: res.weeklyChampionUids ?? [],
   };
 }

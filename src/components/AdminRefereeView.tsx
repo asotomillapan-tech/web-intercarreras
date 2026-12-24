@@ -7,15 +7,11 @@ import {
   Lock,
   Monitor,
   Newspaper,
-  Power,
   RefreshCw,
-  Search,
   Shield,
   ShieldCheck,
-  Sliders,
   Sparkles,
   Upload,
-  UserCog,
   Users,
 } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../data/ufroSeed';
@@ -31,8 +27,6 @@ import {
 } from '../domain/matchFilterEngine';
 import type { PlayerStatDelta } from '../domain/liveMatchEngine';
 import {
-  ALL_USER_ROLES,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   canAccessAdminPanel,
   canAccessGeneralAdminPanel,
   canAccessPressPanel,
@@ -49,7 +43,6 @@ import {
   getRefereeChiefDisciplines,
   isRefereeChief,
   ROLE_META,
-  validateRoleChange,
   type OfficialPanelId,
 } from '../domain/rbacEngine';
 import { getFirebaseIdToken } from '../services/firebaseAuth';
@@ -74,7 +67,6 @@ import type {
   Player,
   Team,
   TotyRevealConfig,
-  TournamentStage,
   TournamentState,
   UserRole,
   VotingSectionsConfig,

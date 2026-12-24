@@ -178,7 +178,7 @@ function writeSummaryToLocalStorage(slot: DtSaveSlotNumber, summary: DtCompactSl
 
 function parseLocalStorageSlotSync(
   raw: string | null,
-  slot: DtSaveSlotNumber,
+  _slot: DtSaveSlotNumber,
   liveTeams?: Team[]
 ): { envelope?: LocalSlotEnvelope; legacyCareer?: DtCareerState } | null {
   if (!raw) return null;

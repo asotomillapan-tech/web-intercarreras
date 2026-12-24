@@ -1361,6 +1361,10 @@ export function createTursoRouter({
           DT_INDEX_MAX_REF,
           4
         );
+      const podiumIdSet = new Set(
+        previousPodiums.flatMap((wk) => wk.entries.map((entry) => entry.id))
+      );
+      const previousPodiumEntries = prevEntries.filter((e) => podiumIdSet.has(e.id));
       res.json({
         entries,
         weekKey: currentWeek.weekKey,
@@ -1369,6 +1373,7 @@ export function createTursoRouter({
         resetsAtISO: currentWeek.resetsAtISO,
         msRemaining: currentWeek.msRemaining,
         previousPodiums,
+        previousPodiumEntries,
         weeklyChampionUids,
       });
     } catch (err) {
@@ -1964,7 +1969,6 @@ export function createTursoRouter({
     const client = await getDbOrRespond(res);
     if (!client || !req.firebaseUser) return;
     try {
-      const uid = req.firebaseUser.uid;
       const existing = await resolveActorProfile(client, req.firebaseUser);
       if (!existing) {
         res.status(404).json({ error: 'Perfil no encontrado.' });
