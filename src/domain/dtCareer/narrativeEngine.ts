@@ -314,7 +314,7 @@ export function buildContinuityNewsFeed(params: {
         clubSigla: userClub.sigla,
         clubEscudo: userClub.escudo,
         clubColor: userClub.primaryColor,
-        statHighlight: `TEMP. #${seasonsAtClub} · OVR ${userClub.strengthOvr}`,
+        statHighlight: `TEMP. #${seasonsAtClub} · ${userClub.fanClubName.toUpperCase()}`,
       },
       comments: [
         {
@@ -431,7 +431,7 @@ export function buildInitialNewsFeed(
         clubSigla: userClub.sigla,
         clubEscudo: userClub.escudo,
         clubColor: userClub.primaryColor,
-        statHighlight: `OVR ${userClub.strengthOvr} · ${userClub.fanClubName.toUpperCase()}`,
+        statHighlight: `PRESENTACIÓN OFICIAL · ${userClub.fanClubName.toUpperCase()}`,
       },
       comments: [
         {

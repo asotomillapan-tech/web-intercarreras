@@ -990,24 +990,59 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                         </div>
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="flex items-center justify-center">
-                          <input
-                            type="number"
-                            min={15}
-                            max={45}
-                            aria-label={`Edad manual de ${player.name}`}
-                            placeholder={String(autoP?.age ?? player.age)}
-                            value={manual?.age ?? ''}
-                            onChange={(e) =>
-                              handleSetManualAge(player.id, e.target.value, player.ovr)
-                            }
-                            className={`w-12 rounded-lg border py-1 text-center text-xs tabular-nums focus:outline-none focus:border-[#707ef9] ${
-                              manual?.age !== undefined
-                                ? 'bg-[#707ef9]/15 border-[#707ef9]/50 text-[#e0e4ff] font-semibold'
-                                : 'bg-[#101016] border-white/[0.1] text-zinc-200 placeholder:text-zinc-500'
-                            }`}
-                          />
-                        </div>
+                        {(() => {
+                          const displayAge = manual?.age ?? autoP?.age ?? player.age;
+                          return (
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                aria-label={`Bajar edad de ${player.name}`}
+                                disabled={displayAge <= 15}
+                                onClick={() =>
+                                  handleSetManualAge(
+                                    player.id,
+                                    String(Math.max(15, displayAge - 1)),
+                                    player.ovr
+                                  )
+                                }
+                                className="w-6 h-6 rounded-lg border border-white/[0.1] bg-[#101016] hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed text-zinc-300 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <input
+                                type="number"
+                                min={15}
+                                max={45}
+                                aria-label={`Edad manual de ${player.name}`}
+                                placeholder={String(autoP?.age ?? player.age)}
+                                value={manual?.age ?? ''}
+                                onChange={(e) =>
+                                  handleSetManualAge(player.id, e.target.value, player.ovr)
+                                }
+                                className={`w-12 rounded-lg border py-1 text-center text-xs tabular-nums focus:outline-none focus:border-[#707ef9] ${
+                                  manual?.age !== undefined
+                                    ? 'bg-[#707ef9]/15 border-[#707ef9]/50 text-[#e0e4ff] font-semibold'
+                                    : 'bg-[#101016] border-white/[0.1] text-zinc-200 placeholder:text-zinc-500'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                aria-label={`Subir edad de ${player.name}`}
+                                disabled={displayAge >= 45}
+                                onClick={() =>
+                                  handleSetManualAge(
+                                    player.id,
+                                    String(Math.min(45, displayAge + 1)),
+                                    player.ovr
+                                  )
+                                }
+                                className="w-6 h-6 rounded-lg border border-white/[0.1] bg-[#101016] hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed text-zinc-300 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         {manual ? (

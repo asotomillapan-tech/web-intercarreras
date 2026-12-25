@@ -104,6 +104,7 @@ import {
   replyToNewsPostAsDt,
   resolveDeadlineDayDeal,
   setWeeklyTrainingLoad,
+  toggleNewsCommentLike,
   toggleNewsPostLike,
 } from '../../domain/dtCareer/interactionsEngine';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
@@ -1441,6 +1442,9 @@ export function DtCareerGame({
               }}
               onToggleLike={(postId) =>
                 updateCareer((prev) => toggleNewsPostLike(prev, postId))
+              }
+              onToggleCommentLike={(postId, commentIdx) =>
+                updateCareer((prev) => toggleNewsCommentLike(prev, postId, commentIdx))
               }
               onReplyNewsPost={(postId, stance) => {
                 let out: { effectLabel?: string; error?: string } = {};

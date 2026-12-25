@@ -44,6 +44,11 @@ import {
   buildPostMatchNews,
 } from './narrativeEngine';
 import {
+  buildInitialRichCampusPosts,
+  buildRichCampusPulsePosts,
+  pushUsedTemplateIds,
+} from './socialFeedCatalog';
+import {
   advanceReserveLeagueAndAcademy,
   buildRegenFreeAgentForGraduate,
   maybeGenerateLoanRequestThread,
@@ -893,7 +898,20 @@ export function createNewCareerState(params: {
   );
 
   const threads = buildInitialThreads(manager, userClub, userSquad, startDateISO);
-  const newsFeed = buildInitialNewsFeed(manager, userClub, clubs, startDateISO);
+  const baseNewsFeed = buildInitialNewsFeed(manager, userClub, clubs, startDateISO);
+  const richStarterPosts = buildInitialRichCampusPosts({
+    manager,
+    userClub,
+    allClubs: clubs,
+    players: params.players,
+    startDateISO,
+    seasonYear,
+  });
+  const newsFeed = [
+    ...baseNewsFeed.slice(0, 2),
+    ...richStarterPosts,
+    ...baseNewsFeed.slice(2),
+  ].slice(0, 65);
   const calendarEvents = buildSeasonCalendarEvents(seasonYear, matches, userClub.id, clubs);
 
   const draftState: DtCareerState = {
@@ -3084,13 +3102,39 @@ export function advanceOneDay(state: DtCareerState, autoSimUserMatch = false): D
     }
   }
 
-  // 8. Inject lively campus pulse news/comments on matchdays or every Thursday
-  if (playedAiToday.length > 0 || dayOfWeek === 4) {
-    const pulse = buildDailyCampusPulsePost(nextState, playedAiToday);
-    if (pulse && !nextState.newsFeed.some((n) => n.id === pulse.id)) {
+  // 8. Inject lively campus pulse news/comments on matchdays and Tue/Thu/Sat with anti-repeat memory
+  if (playedAiToday.length > 0 || dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 6) {
+    const newFeedItems: DtNewsPost[] = [];
+    if (playedAiToday.length > 0 || dayOfWeek === 4) {
+      const pulse = buildDailyCampusPulsePost(nextState, playedAiToday);
+      if (pulse && !nextState.newsFeed.some((n) => n.id === pulse.id)) {
+        newFeedItems.push(pulse);
+      }
+    }
+    const richCount = playedAiToday.length > 0 ? 2 : 1;
+    const rich = buildRichCampusPulsePosts(nextState, richCount);
+    for (const p of rich.posts) {
+      if (!nextState.newsFeed.some((n) => n.id === p.id)) {
+        newFeedItems.push(p);
+      }
+    }
+    if (newFeedItems.length > 0) {
       nextState = {
         ...nextState,
-        newsFeed: [pulse, ...nextState.newsFeed].slice(0, 42),
+        newsFeed: [...newFeedItems, ...nextState.newsFeed].slice(0, 65),
+        interactionsMeta: {
+          ...(nextState.interactionsMeta ?? {}),
+          usedNewsTemplateIds: pushUsedTemplateIds(
+            nextState.interactionsMeta?.usedNewsTemplateIds,
+            rich.usedNewsTemplateIds,
+            80
+          ),
+          usedCommentTemplateIds: pushUsedTemplateIds(
+            nextState.interactionsMeta?.usedCommentTemplateIds,
+            rich.usedCommentTemplateIds,
+            120
+          ),
+        },
       };
     }
   }

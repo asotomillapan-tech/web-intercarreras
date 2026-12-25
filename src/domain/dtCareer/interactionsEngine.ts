@@ -19,10 +19,24 @@ import {
   reconcileClubLineup,
 } from './clubValuation';
 
+import {
+  pushUsedTemplateIds,
+  resolveDtFeedReply,
+  type FeedReplyStance,
+} from './socialFeedCatalog';
+
+export { type FeedReplyStance } from './socialFeedCatalog';
+export {
+  AUTHOR_ROLE_LABELS,
+  classifyFeedCategory,
+  getReplyToneOptionsForPost,
+  inferPostArchetype,
+  type FeedToneOption,
+} from './socialFeedCatalog';
+
 export type TeamMeetingTone = 'motivate' | 'demand' | 'relax';
 export type PreMatchPressStance = 'respect' | 'heat' | 'focused';
 export type PlayerTalkTopic = 'praise' | 'support' | 'demand' | 'motivate';
-export type FeedReplyStance = 'thank' | 'back_squad' | 'banter';
 
 export const RECOVERY_SESSION_COST_CLP = 25_000;
 export const TEAM_MEETING_COOLDOWN_DAYS = 12;
@@ -1515,6 +1529,33 @@ export function toggleNewsPostLike(state: DtCareerState, postId: string): DtCare
   };
 }
 
+export function toggleNewsCommentLike(
+  state: DtCareerState,
+  postId: string,
+  commentIndex: number
+): DtCareerState {
+  const post = state.newsFeed.find((p) => p.id === postId);
+  if (!post || !post.comments || commentIndex < 0 || commentIndex >= post.comments.length) {
+    return state;
+  }
+  return {
+    ...state,
+    newsFeed: state.newsFeed.map((p) => {
+      if (p.id !== postId || !p.comments) return p;
+      const nextComments = p.comments.map((cm, idx) => {
+        if (idx !== commentIndex) return cm;
+        const nextLiked = !cm.likedByDt;
+        return {
+          ...cm,
+          likedByDt: nextLiked,
+          likes: Math.max(0, cm.likes + (nextLiked ? 1 : -1)),
+        };
+      });
+      return { ...p, comments: nextComments };
+    }),
+  };
+}
+
 export function replyToNewsPostAsDt(
   state: DtCareerState,
   postId: string,
@@ -1525,60 +1566,28 @@ export function replyToNewsPostAsDt(
   if (!post || !userClub) return { state, error: 'Publicación no encontrada.' };
   if (post.dtReplied) return { state, error: 'Ya comentaste esta publicación.' };
 
-  const dtHandle = slugifyHandle(`dt.${state.manager.name.split(' ')[0]}`, 'dt.ufro');
-  let commentText = '';
-  let fanDelta = 0;
-  let moraleDelta = 0;
-  let repDelta = 0;
-  let effectLabel = '';
-
   const rivalClub = post.rivalClubId
     ? state.clubs.find((c) => c.id === post.rivalClubId)
     : undefined;
   const rivalDt = rivalClub ? getRivalDtProfile(rivalClub) : null;
-  let rivalHeatDelta = 0;
-  let rivalCounterComment: { handle: string; text: string; likes: number } | null = null;
 
-  if (stance === 'thank') {
-    commentText = `¡Gracias por el aguante constante a ${userClub.fanClubName} y a toda la carrera! Seguimos trabajando paso a paso 💪`;
-    fanDelta = 3;
-    effectLabel = '+3 Hinchada';
-  } else if (stance === 'back_squad') {
-    commentText = `Orgulloso del compromiso de este plantel dentro y fuera de la cancha. ¡Vamos ${userClub.sigla}! 👏`;
-    moraleDelta = 2;
-    fanDelta = 1;
-    effectLabel = '+2 Moral del plantel · +1 Hinchada';
-  } else {
-    commentText = rivalClub
-      ? `Mucho micrófono desde ${rivalClub.sigla}... En el Campus Andrés Bello manda ${userClub.sigla} 🔥`
-      : `Que siga hablando la cancha en el Campus Andrés Bello... ${userClub.sigla} siempre da pelea 🔥`;
-    fanDelta = rivalClub ? 4 : 2;
-    moraleDelta = rivalClub ? 3 : 0;
-    repDelta = 1;
-    rivalHeatDelta = rivalClub ? 15 : 0;
-    effectLabel = rivalClub
-      ? '+4 Hinchada · +3 Moral · +1 Reputación · ¡Rivalidad encendida!'
-      : '+2 Hinchada · +1 Reputación';
-    if (rivalClub && rivalDt) {
-      rivalCounterComment = {
-        handle: rivalDt.handle,
-        text: `Guardado este comentario, ${state.manager.name}. Nos vemos en la cancha con ${rivalClub.sigla} 👀🔥`,
-        likes: 21,
-      };
-    }
-  }
+  const resolved = resolveDtFeedReply({
+    state,
+    post,
+    userClub,
+    stance,
+    rivalClub,
+    rivalDt,
+  });
+
+  const added = [resolved.dtComment, ...resolved.followUpComments];
 
   const nextFeed: DtNewsPost[] = state.newsFeed.map((p) => {
     if (p.id !== postId) return p;
-    const added = rivalCounterComment
-      ? [
-          { handle: dtHandle, text: commentText, likes: 14 },
-          rivalCounterComment,
-        ]
-      : [{ handle: dtHandle, text: commentText, likes: 12 }];
     return {
       ...p,
       dtReplied: true,
+      replyEffectSummary: resolved.effectLabel,
       commentsCount: p.commentsCount + added.length,
       comments: [...(p.comments ?? []), ...added],
     };
@@ -1586,48 +1595,69 @@ export function replyToNewsPostAsDt(
 
   const prevHeatMap = state.interactionsMeta?.rivalHeatByClubId ?? {};
   const nextHeatMap =
-    rivalClub && rivalHeatDelta !== 0
+    rivalClub && resolved.rivalHeatDelta !== 0
       ? {
           ...prevHeatMap,
           [rivalClub.id]: Math.max(
             0,
-            Math.min(100, (prevHeatMap[rivalClub.id] ?? 0) + rivalHeatDelta)
+            Math.min(100, (prevHeatMap[rivalClub.id] ?? 0) + resolved.rivalHeatDelta)
           ),
         }
       : prevHeatMap;
 
+  const nextUsedReplies = pushUsedTemplateIds(
+    state.interactionsMeta?.usedReplyTemplateIds,
+    [resolved.usedReplyTemplateId],
+    100
+  );
+  const nextUsedComments = pushUsedTemplateIds(
+    state.interactionsMeta?.usedCommentTemplateIds,
+    resolved.usedCommentTemplateIds,
+    120
+  );
+
   return {
-    effectLabel,
+    effectLabel: resolved.effectLabel,
     state: {
       ...state,
       newsFeed: nextFeed,
       manager: {
         ...state.manager,
-        reputation: Math.max(10, Math.min(100, state.manager.reputation + repDelta)),
+        reputation: Math.max(
+          10,
+          Math.min(100, state.manager.reputation + resolved.repDelta)
+        ),
       },
       clubs: state.clubs.map((c) =>
         c.id === userClub.id
           ? {
               ...c,
-              fanSatisfaction: Math.max(5, Math.min(100, c.fanSatisfaction + fanDelta)),
+              fanSatisfaction: Math.max(
+                5,
+                Math.min(100, c.fanSatisfaction + resolved.fanDelta)
+              ),
             }
           : c
       ),
       players:
-        moraleDelta !== 0
+        resolved.moraleDelta !== 0
           ? state.players.map((p) =>
               p.teamId === userClub.id
-                ? { ...p, morale: Math.max(15, Math.min(99, p.morale + moraleDelta)) }
+                ? {
+                    ...p,
+                    morale: Math.max(15, Math.min(99, p.morale + resolved.moraleDelta)),
+                  }
                 : p
             )
           : state.players,
-      interactionsMeta:
-        rivalClub && rivalHeatDelta !== 0
-          ? {
-              ...(state.interactionsMeta ?? {}),
-              rivalHeatByClubId: nextHeatMap,
-            }
-          : state.interactionsMeta,
+      interactionsMeta: {
+        ...(state.interactionsMeta ?? {}),
+        ...(rivalClub && resolved.rivalHeatDelta !== 0
+          ? { rivalHeatByClubId: nextHeatMap }
+          : {}),
+        usedReplyTemplateIds: nextUsedReplies,
+        usedCommentTemplateIds: nextUsedComments,
+      },
     },
   };
 }

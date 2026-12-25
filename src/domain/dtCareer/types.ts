@@ -588,10 +588,50 @@ export interface DtChatThread {
   replyOptions?: DtChatReplyOption[];
 }
 
+export type DtNewsAuthorRole =
+  | 'PRENSA'
+  | 'INSIDER'
+  | 'DEBATE'
+  | 'HINCHADA'
+  | 'MEME'
+  | 'ESTUDIANTE'
+  | 'JUGADOR'
+  | 'RIVAL'
+  | 'DT_RIVAL'
+  | 'CLUB'
+  | 'DT'
+  | 'CANTERA';
+
+export type DtNewsArchetype =
+  | 'OFFICIAL'
+  | 'MATCH_RESULT'
+  | 'MATCH_PREVIEW'
+  | 'TRANSFER_RUMOR'
+  | 'CONTROVERSY'
+  | 'CAMPUS_MEME'
+  | 'FAN_CAMPUS'
+  | 'PLAYER_VOICE'
+  | 'RIVAL_BANTER'
+  | 'RIVAL_DT'
+  | 'YOUTH_ACADEMY'
+  | 'AWARDS'
+  | 'MEDIA_DEBATE';
+
+export type DtNewsFeedCategory =
+  | 'RUMORES'
+  | 'MEMES_HINCHADA'
+  | 'JUGADORES_DTS';
+
 export interface DtNewsComment {
+  id?: string;
   handle: string;
   text: string;
   likes: number;
+  role?: DtNewsAuthorRole;
+  likedByDt?: boolean;
+  isDtReply?: boolean;
+  isFollowUp?: boolean;
+  templateId?: string;
 }
 
 export interface DtNewsVisualMeta {
@@ -621,6 +661,12 @@ export interface DtNewsPost {
   dtReplied?: boolean;
   rivalClubId?: string;
   rivalDtName?: string;
+  archetype?: DtNewsArchetype;
+  authorRole?: DtNewsAuthorRole;
+  feedCategory?: DtNewsFeedCategory;
+  relatedPlayerId?: string;
+  templateId?: string;
+  replyEffectSummary?: string;
 }
 
 export interface DtPendingTransfer {
@@ -1022,6 +1068,10 @@ export interface DtInteractionsMeta {
   rivalHeatByClubId?: Record<string, number>;
   rivalBanterMatchIds?: string[];
   triggeredDeadlineYears?: number[];
+  /** Rolling anti-repeat memory buffers for social feed generation. */
+  usedNewsTemplateIds?: string[];
+  usedReplyTemplateIds?: string[];
+  usedCommentTemplateIds?: string[];
 }
 
 export type DtSponsorGoalType =

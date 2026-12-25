@@ -14,7 +14,9 @@ import {
   MessageCircle,
   Mic,
   Play,
+  Shield,
   SkipForward,
+  Smile,
   Sparkles,
   Trophy,
   Users,
@@ -23,6 +25,7 @@ import {
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import type {
   DtCareerState,
+  DtNewsFeedCategory,
   DtNewsPost,
   DtWeeklyTrainingLoad,
 } from '../../domain/dtCareer/types';
@@ -34,7 +37,10 @@ import {
   isInTransferWindow,
 } from '../../domain/dtCareer/seasonEngine';
 import {
+  AUTHOR_ROLE_LABELS,
+  classifyFeedCategory,
   getRecoverySessionCooldownRemaining,
+  getReplyToneOptionsForPost,
   getTeamMeetingCooldownRemaining,
   hasCompletedPreMatchPress,
   RECOVERY_SESSION_COST_CLP,
@@ -64,6 +70,7 @@ interface DtCentralTabProps {
     stance: PreMatchPressStance
   ) => { summary?: string; error?: string };
   onToggleLike?: (postId: string) => void;
+  onToggleCommentLike?: (postId: string, commentIdx: number) => void;
   onReplyNewsPost?: (
     postId: string,
     stance: FeedReplyStance
@@ -76,7 +83,7 @@ interface DtCentralTabProps {
   onDismissDeadlineDay?: () => void;
 }
 
-type FeedFilter = 'ALL' | DtNewsPost['type'];
+type FeedFilter = 'ALL' | DtNewsPost['type'] | DtNewsFeedCategory;
 
 export function DtCentralTab({
   state,
@@ -88,6 +95,7 @@ export function DtCentralTab({
   onRecoverySession,
   onPreMatchPress,
   onToggleLike,
+  onToggleCommentLike,
   onReplyNewsPost,
   onSetWeeklyLoad,
   onResolveDeadlineDeal,
@@ -134,8 +142,39 @@ export function DtCentralTab({
 
   const filteredNews = useMemo(() => {
     if (feedFilter === 'ALL') return state.newsFeed;
+    if (
+      feedFilter === 'RUMORES' ||
+      feedFilter === 'MEMES_HINCHADA' ||
+      feedFilter === 'JUGADORES_DTS'
+    ) {
+      return state.newsFeed.filter((n) => classifyFeedCategory(n) === feedFilter);
+    }
     return state.newsFeed.filter((n) => n.type === feedFilter);
   }, [state.newsFeed, feedFilter]);
+
+  const feedFilterCounts = useMemo(() => {
+    let noticias = 0;
+    let instagram = 0;
+    let rumores = 0;
+    let memes = 0;
+    let jugadores = 0;
+    for (const n of state.newsFeed) {
+      if (n.type === 'NOTICIA') noticias++;
+      if (n.type === 'INSTAGRAM') instagram++;
+      const cat = classifyFeedCategory(n);
+      if (cat === 'RUMORES') rumores++;
+      else if (cat === 'MEMES_HINCHADA') memes++;
+      else if (cat === 'JUGADORES_DTS') jugadores++;
+    }
+    return {
+      ALL: state.newsFeed.length,
+      NOTICIA: noticias,
+      INSTAGRAM: instagram,
+      RUMORES: rumores,
+      MEMES_HINCHADA: memes,
+      JUGADORES_DTS: jugadores,
+    };
+  }, [state.newsFeed]);
 
   const safeNewsIdx =
     filteredNews.length > 0
@@ -817,13 +856,19 @@ export function DtCentralTab({
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#08080c] flex flex-wrap items-center gap-1.5">
+        <div
+          role="tablist"
+          aria-label="Filtros del feed social"
+          className="px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#08080c] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+        >
           {(
             [
-              ['ALL', 'Todo', state.newsFeed.length],
-              ['NOTICIA', 'Noticias', state.newsFeed.filter((n) => n.type === 'NOTICIA').length],
-              ['INSTAGRAM', 'Instagram', state.newsFeed.filter((n) => n.type === 'INSTAGRAM').length],
-              ['COMENTARIO', 'Comentarios', state.newsFeed.filter((n) => n.type === 'COMENTARIO').length],
+              ['ALL', 'Todo', feedFilterCounts.ALL],
+              ['NOTICIA', 'Noticias', feedFilterCounts.NOTICIA],
+              ['INSTAGRAM', 'Instagram', feedFilterCounts.INSTAGRAM],
+              ['RUMORES', 'Rumores', feedFilterCounts.RUMORES],
+              ['MEMES_HINCHADA', 'Memes & Hinchada', feedFilterCounts.MEMES_HINCHADA],
+              ['JUGADORES_DTS', 'Jugadores & DTs', feedFilterCounts.JUGADORES_DTS],
             ] as Array<[FeedFilter, string, number]>
           ).map(([id, label, count]) => {
             const active = feedFilter === id;
@@ -831,11 +876,14 @@ export function DtCentralTab({
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => {
                   setFeedFilter(id);
                   setCarouselIdx(0);
+                  setShowReplyPickerForId(null);
                 }}
-                className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-white text-[#050507]'
                     : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
@@ -884,7 +932,11 @@ export function DtCentralTab({
                         {activePost.authorLabel}
                       </p>
                       <p className="text-[11px] text-zinc-500 font-mono truncate">
-                        {activePost.handle} · {activePost.dateISO}
+                        {activePost.handle}
+                        {activePost.authorRole
+                          ? ` · ${AUTHOR_ROLE_LABELS[activePost.authorRole]}`
+                          : ''}
+                        {` · ${activePost.dateISO}`}
                       </p>
                     </div>
                   </div>
@@ -952,21 +1004,64 @@ export function DtCentralTab({
 
                 {/* Campus Comments Thread */}
                 {activePost.comments && activePost.comments.length > 0 && (
-                  <div className="rounded-2xl bg-[#111117] border border-white/[0.06] p-3.5 space-y-2.5">
+                  <div className="border-t border-white/[0.08] pt-3.5 space-y-2.5">
                     <p className="text-[11px] text-zinc-500">
-                      Comentarios recientes del campus
+                      Comentarios del campus · {activePost.comments.length} en hilo
                     </p>
-                    {activePost.comments.map((cm, idx) => (
-                      <div key={idx} className="flex items-start justify-between gap-3 text-xs">
-                        <p className="text-zinc-300 leading-relaxed">
-                          <span className="font-mono text-[#c8ceff] mr-1.5">{cm.handle}</span>
-                          {cm.text}
-                        </p>
-                        <span className="text-[11px] font-mono text-zinc-500 tabular-nums shrink-0">
-                          {cm.likes} ♥
-                        </span>
-                      </div>
-                    ))}
+                    <div className="space-y-2">
+                      {activePost.comments.map((cm, idx) => {
+                        const roleText = cm.role ? AUTHOR_ROLE_LABELS[cm.role] : null;
+                        return (
+                          <motion.div
+                            key={cm.id ?? `${activePost.id}-cm-${idx}`}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+                            className={`flex items-start justify-between gap-3 text-xs ${
+                              cm.isDtReply
+                                ? 'pl-3 border-l-2 border-[#707ef9] py-0.5'
+                                : cm.isFollowUp
+                                  ? 'pl-5 border-l border-white/[0.12] py-0.5'
+                                  : ''
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-[11px] font-mono text-zinc-500 flex flex-wrap items-center gap-x-1.5">
+                                <span
+                                  className={
+                                    cm.isDtReply ? 'text-[#c8ceff] font-medium' : 'text-zinc-300'
+                                  }
+                                >
+                                  {cm.handle}
+                                </span>
+                                {roleText && <span>· {roleText}</span>}
+                                {cm.isFollowUp && (
+                                  <span className="text-[#a5b0ff]">· Respuesta al DT</span>
+                                )}
+                              </p>
+                              <p className="text-zinc-200 leading-relaxed">{cm.text}</p>
+                            </div>
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.85 }}
+                              onClick={() => onToggleCommentLike?.(activePost.id, idx)}
+                              aria-label={`Me gusta en comentario de ${cm.handle}`}
+                              aria-pressed={Boolean(cm.likedByDt)}
+                              className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                                cm.likedByDt
+                                  ? 'text-rose-400'
+                                  : 'text-zinc-500 hover:text-rose-300'
+                              }`}
+                            >
+                              <Heart
+                                className={`w-3 h-3 ${cm.likedByDt ? 'fill-current' : ''}`}
+                              />
+                              <span>{cm.likes}</span>
+                            </motion.button>
+                          </motion.div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -1018,58 +1113,85 @@ export function DtCentralTab({
                     </span>
                   </div>
 
-                  {showReplyPickerForId === activePost.id && !activePost.dtReplied && onReplyNewsPost && (
-                    <div className="rounded-2xl bg-[#111117] border border-[#707ef9]/35 p-3 space-y-2">
-                      <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
-                        Publicar respuesta oficial en el hilo
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {(
-                          [
-                            ['thank', 'Agradecer a la barra', '+3 Hinchada'],
-                            ['back_squad', 'Respaldar plantel', '+2 Moral · +1 Hinchada'],
-                            [
-                              'banter',
-                              activePost.rivalClubId ? 'Responder al DT rival' : 'Picardía en redes',
-                              activePost.rivalClubId
-                                ? '+4 Hinch · +3 Moral · Rivalidad'
-                                : '+2 Hinchada · +1 Rep',
-                            ],
-                          ] as Array<[FeedReplyStance, string, string]>
-                        ).map(([stance, label, hint]) => (
-                          <button
-                            key={stance}
-                            type="button"
-                            onClick={() => {
-                              const res = onReplyNewsPost(activePost.id, stance);
-                              setShowReplyPickerForId(null);
-                              if (res.effectLabel) setReplyFeedback(res.effectLabel);
-                            }}
-                            className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] px-3 py-2 text-left cursor-pointer"
-                          >
-                            <p className="text-xs font-medium text-white flex items-center gap-1">
-                              {stance === 'banter' && activePost.rivalClubId && (
-                                <Flame className="w-3 h-3 text-amber-400 shrink-0" />
-                              )}
-                              <span>{label}</span>
-                            </p>
-                            <p className="text-[10px] font-mono text-zinc-400 mt-0.5">{hint}</p>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {showReplyPickerForId === activePost.id && !activePost.dtReplied && onReplyNewsPost && (
+                      <motion.div
+                        key={`picker-${activePost.id}`}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+                        className="rounded-2xl bg-[#111117] border border-[#707ef9]/35 p-3 space-y-2"
+                      >
+                        <p className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                          Elige el tono de tu respuesta como DT
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {getReplyToneOptionsForPost(activePost).map((opt) => (
+                            <motion.button
+                              key={opt.stance}
+                              type="button"
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => {
+                                const res = onReplyNewsPost(activePost.id, opt.stance);
+                                setShowReplyPickerForId(null);
+                                if (res.effectLabel) setReplyFeedback(res.effectLabel);
+                              }}
+                              className="rounded-xl bg-[#08080c] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/[0.2] px-3 py-2 text-left transition-colors cursor-pointer"
+                            >
+                              <p className="text-xs font-medium text-white flex items-center gap-1.5">
+                                {(opt.stance === 'banter' || opt.stance === 'challenge_rival') && (
+                                  <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                )}
+                                {opt.stance === 'play_along' && (
+                                  <Smile className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                )}
+                                {(opt.stance === 'defend_player' || opt.stance === 'deny_rumor') && (
+                                  <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                )}
+                                {opt.stance === 'respectful' && (
+                                  <Handshake className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                )}
+                                {opt.stance === 'thank' && (
+                                  <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                )}
+                                {opt.stance === 'back_squad' && (
+                                  <Users className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
+                                )}
+                                <span>{opt.label}</span>
+                              </p>
+                              <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                                {opt.hint}
+                              </p>
+                            </motion.button>
+                          ))}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
-                  {replyFeedback && activePost.dtReplied && (
+                  {activePost.dtReplied && (activePost.replyEffectSummary || replyFeedback) && (
                     <p className="text-[11px] font-mono text-emerald-300">
-                      Comentario publicado · {replyFeedback}
+                      Respuesta publicada · {activePost.replyEffectSummary ?? replyFeedback}
                     </p>
                   )}
                 </div>
               </motion.article>
             ) : (
-              <div className="py-10 text-center text-xs text-zinc-500">
-                No hay publicaciones en esta categoría todavía.
+              <div className="py-10 text-center space-y-2">
+                <p className="text-xs text-zinc-400">
+                  No hay publicaciones en esta categoría todavía.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedFilter('ALL');
+                    setCarouselIdx(0);
+                  }}
+                  className="text-xs text-[#a5b0ff] hover:text-white underline cursor-pointer"
+                >
+                  Ver todas las publicaciones
+                </button>
               </div>
             )}
           </AnimatePresence>
@@ -1077,13 +1199,14 @@ export function DtCentralTab({
 
         {/* Compact Clickable Headlines Strip */}
         <div className="border-t border-white/[0.08] divide-y divide-white/[0.06] bg-[#08080c]">
-          {filteredNews.slice(0, 5).map((item, idx) => (
+          {filteredNews.slice(0, 6).map((item, idx) => (
             <button
               key={item.id}
               type="button"
               onClick={() => {
                 setSlideDir(idx >= safeNewsIdx ? 1 : -1);
                 setCarouselIdx(idx);
+                setShowReplyPickerForId(null);
               }}
               className={`w-full text-left px-6 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                 idx === safeNewsIdx ? 'bg-white/[0.06] text-white' : 'hover:bg-white/[0.03] text-zinc-300'
@@ -1091,6 +1214,7 @@ export function DtCentralTab({
             >
               <span className="text-xs truncate">{item.title}</span>
               <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                {item.authorRole ? `${AUTHOR_ROLE_LABELS[item.authorRole]} · ` : ''}
                 {item.handle}
               </span>
             </button>
