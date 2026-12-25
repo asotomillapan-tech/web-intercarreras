@@ -1,12 +1,25 @@
 import type { SportType } from '../../types/tournament';
+import type {
+  DtBuildUpStyleId,
+  DtDefensiveApproachId,
+  DtPlayerFocusId,
+} from './types';
 
 export type SlotRoleGroup = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type InstructionCategory = 'PORTERO' | 'DEFENSA' | 'MEDIOCAMPO' | 'ATAQUE' | 'GENERAL';
+export type TacticalPitchPhase = 'with_ball' | 'without_ball' | 'balanced';
 
 export interface FormationSlotCoordinate {
   /** Normalized pitch coordinate on a 0..100 vertical pitch (for tactics board & modal). */
   x: number;
   y: number;
+  /** Phase-specific vertical coordinates (Con balón / Sin balón) for perspective board & sim. */
+  inPosX?: number;
+  inPosY?: number;
+  outPosX?: number;
+  outPosY?: number;
+  /** Short classic positional code displayed at the bottom of shield cards (POR, DFC, LI, LD, MCD, MC, MCO, EXT, DEL). */
+  shortPos?: string;
   /** Alias for vertical tactics board X/Y (0..100). */
   pitchX?: number;
   pitchY?: number;
@@ -17,6 +30,366 @@ export interface FormationSlotCoordinate {
   label: string;
   /** Canonical position group for matching & OVR/stat role checks. */
   roleGroup: SlotRoleGroup;
+}
+
+export interface F7FormationProfile {
+  id: string;
+  label: string;
+  archetype: string;
+  summary: string;
+  strengths: string;
+  defaultBuildUp: DtBuildUpStyleId;
+  defaultDefense: DtDefensiveApproachId;
+}
+
+export interface DtBuildUpStyleMeta {
+  id: DtBuildUpStyleId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  sim: {
+    passIntervalBias: number;
+    longBallBias: number;
+    widthBias: number;
+    gkSweeperPush: number;
+    forwardUrgency: number;
+    backpassPenalty: number;
+  };
+}
+
+export interface DtDefensiveApproachMeta {
+  id: DtDefensiveApproachId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  sim: {
+    lineShift: number;
+    pressHeightShift: number;
+    pressTriggerDistance: number;
+    compactnessY: number;
+    recoveryBonus: number;
+    staminaCost: number;
+    counterPressTicks: number;
+  };
+}
+
+export interface DtPlayerFocusMeta {
+  id: DtPlayerFocusId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  attackXShift: number;
+  defenseXShift: number;
+  roamY: number;
+  shotMod: number;
+  passMod: number;
+  defendMod: number;
+}
+
+export const BUILD_UP_STYLES: DtBuildUpStyleMeta[] = [
+  {
+    id: 'SHORT_PASSING',
+    label: 'Salida en corto',
+    shortLabel: 'CORTO',
+    description:
+      'El arquero líbero se suma como tercer hombre y el equipo progresa con triángulos cortos, apoyos escalonados y paredes sin regalar la pelota.',
+    sim: {
+      passIntervalBias: -0.5,
+      longBallBias: 0.04,
+      widthBias: 2,
+      gkSweeperPush: 11,
+      forwardUrgency: 0.96,
+      backpassPenalty: 0.35,
+    },
+  },
+  {
+    id: 'BALANCED',
+    label: 'Equilibrado',
+    shortLabel: 'EQUILIBRADO',
+    description:
+      'Tus futbolistas alternarán desmarques hacia delante con salida en corto. La transición a posesión será constante, vertical cuando haya hueco y ordenada sin apuros.',
+    sim: {
+      passIntervalBias: 0,
+      longBallBias: 0.14,
+      widthBias: 3,
+      gkSweeperPush: 6,
+      forwardUrgency: 1.08,
+      backpassPenalty: 0.55,
+    },
+  },
+  {
+    id: 'COUNTER_VERTICAL',
+    label: 'Transición rápida',
+    shortLabel: 'CONTRAGOLPE',
+    description:
+      'Apenas se recupera el balón, los delanteros y extremos atacan el espacio en velocidad. Se prioriza el primer pase vertical evitando pases atrás innecesarios.',
+    sim: {
+      passIntervalBias: -0.7,
+      longBallBias: 0.34,
+      widthBias: 4,
+      gkSweeperPush: 4,
+      forwardUrgency: 1.32,
+      backpassPenalty: 0.9,
+    },
+  },
+  {
+    id: 'DIRECT_LONG',
+    label: 'Juego directo',
+    shortLabel: 'DIRECTO',
+    description:
+      'Salta la presión rival con envíos largos precisos hacia el pivote o la doble punta, ganando segundas jugadas cerca del área contraria.',
+    sim: {
+      passIntervalBias: -0.4,
+      longBallBias: 0.44,
+      widthBias: -2,
+      gkSweeperPush: 3,
+      forwardUrgency: 1.24,
+      backpassPenalty: 0.8,
+    },
+  },
+  {
+    id: 'WIDE_OVERLOAD',
+    label: 'Por bandas',
+    shortLabel: 'BANDAS',
+    description:
+      'Carrileros y extremos estiran el campo para fijar al bloque rival, habilitando diagonales interiores del lado opuesto y centros rasos al segundo palo.',
+    sim: {
+      passIntervalBias: -0.2,
+      longBallBias: 0.18,
+      widthBias: 12,
+      gkSweeperPush: 7,
+      forwardUrgency: 1.12,
+      backpassPenalty: 0.6,
+    },
+  },
+];
+
+export const DEFENSIVE_APPROACHES: DtDefensiveApproachMeta[] = [
+  {
+    id: 'HIGH_BLOCK',
+    label: 'Bloque alto (Presión)',
+    shortLabel: 'ALTO',
+    description:
+      'El delantero salta sobre el central y los volantes cortan líneas interiores ante cada control pesado o pase atrás rival.',
+    sim: {
+      lineShift: 9,
+      pressHeightShift: 13,
+      pressTriggerDistance: 28,
+      compactnessY: 0.25,
+      recoveryBonus: 0.048,
+      staminaCost: 1.18,
+      counterPressTicks: 4,
+    },
+  },
+  {
+    id: 'MID_BLOCK',
+    label: 'Bloque medio',
+    shortLabel: 'MEDIO',
+    description:
+      'Espera compacto en mitad de cancha cerrando el carril central y orienta al rival hacia la banda para robar con superioridad numérica.',
+    sim: {
+      lineShift: 0,
+      pressHeightShift: 2,
+      pressTriggerDistance: 21,
+      compactnessY: 0.48,
+      recoveryBonus: 0.028,
+      staminaCost: 1.0,
+      counterPressTicks: 2,
+    },
+  },
+  {
+    id: 'LOW_BLOCK',
+    label: 'Repliegue intensivo',
+    shortLabel: 'BAJO',
+    description:
+      'Cierra líneas cerca del área propia, protege el eje central y obliga al rival a probar remates incómodos desde media distancia.',
+    sim: {
+      lineShift: -9,
+      pressHeightShift: -10,
+      pressTriggerDistance: 15,
+      compactnessY: 0.62,
+      recoveryBonus: 0.036,
+      staminaCost: 0.88,
+      counterPressTicks: 1,
+    },
+  },
+  {
+    id: 'COUNTER_PRESS',
+    label: 'Presión tras pérdida',
+    shortLabel: 'AGRESIVO',
+    description:
+      'Durante los primeros segundos tras perder la pelota, el jugador más cercano acosa y el segundo cierra la sombra de pase para frenar la contra.',
+    sim: {
+      lineShift: 6,
+      pressHeightShift: 10,
+      pressTriggerDistance: 25,
+      compactnessY: 0.36,
+      recoveryBonus: 0.056,
+      staminaCost: 1.24,
+      counterPressTicks: 6,
+    },
+  },
+];
+
+export const PLAYER_FOCUS_OPTIONS: DtPlayerFocusMeta[] = [
+  {
+    id: 'EQUILIBRADO',
+    label: 'Equilibrado',
+    shortLabel: 'Equilibrado',
+    description: 'Alterna apoyos ofensivos y coberturas según el desarrollo del juego.',
+    attackXShift: 0,
+    defenseXShift: 0,
+    roamY: 0,
+    shotMod: 0,
+    passMod: 0,
+    defendMod: 0,
+  },
+  {
+    id: 'OFENSIVO',
+    label: 'Ofensivo',
+    shortLabel: 'Ofensivo',
+    description: 'Prioriza desmarques profundos, rupturas al área y remates rápidos.',
+    attackXShift: 8,
+    defenseXShift: 3,
+    roamY: 2,
+    shotMod: 0.1,
+    passMod: -0.02,
+    defendMod: -0.06,
+  },
+  {
+    id: 'DEFENSIVO',
+    label: 'Defensivo',
+    shortLabel: 'Defensivo',
+    description: 'Cuida la espalda de sus compañeros y prioriza interceptar y cubrir zonas.',
+    attackXShift: -6,
+    defenseXShift: -5,
+    roamY: -3,
+    shotMod: -0.05,
+    passMod: 0.04,
+    defendMod: 0.12,
+  },
+  {
+    id: 'APOYO',
+    label: 'Apoyo',
+    shortLabel: 'Apoyo',
+    description: 'Se ofrece como tercer hombre en corto para sostener triángulos y paredes.',
+    attackXShift: -2,
+    defenseXShift: 1,
+    roamY: 0,
+    shotMod: -0.02,
+    passMod: 0.1,
+    defendMod: 0.03,
+  },
+  {
+    id: 'MOVIMIENTO_LIBRE',
+    label: 'Movimiento libre',
+    shortLabel: 'Mov. libre',
+    description: 'Rota posiciones, cambia de banda con el delantero y busca espacios vacíos.',
+    attackXShift: 5,
+    defenseXShift: 2,
+    roamY: 8,
+    shotMod: 0.05,
+    passMod: 0.07,
+    defendMod: -0.02,
+  },
+];
+
+export const F7_FORMATION_PROFILES: Record<string, F7FormationProfile> = {
+  '1-2-3-1': {
+    id: '1-2-3-1',
+    label: '1-2-3-1 Equilibrada',
+    archetype: 'Estándar de F7',
+    summary: 'Dos centrales, línea media de tres y un punta móvil que habilita triángulos en toda la cancha.',
+    strengths: 'Amplitud, balance y coberturas simples',
+    defaultBuildUp: 'BALANCED',
+    defaultDefense: 'MID_BLOCK',
+  },
+  '1-3-2-1': {
+    id: '1-3-2-1',
+    label: '1-3-2-1 Pirámide',
+    archetype: 'Control y cobertura',
+    summary: 'Cierre líbero respaldado por dos laterales que se proyectan mientras dos volantes controlan el eje.',
+    strengths: 'Sólida ante dos puntas y balones largos',
+    defaultBuildUp: 'SHORT_PASSING',
+    defaultDefense: 'LOW_BLOCK',
+  },
+  '1-2-2-2': {
+    id: '1-2-2-2',
+    label: '1-2-2-2 Vertical',
+    archetype: 'Ofensiva directa',
+    summary: 'Doble punta fija a ambos centrales rivales con dos volantes de ida y vuelta constante.',
+    strengths: 'Presencia en el área y presión alta',
+    defaultBuildUp: 'COUNTER_VERTICAL',
+    defaultDefense: 'HIGH_BLOCK',
+  },
+  '1-3-1-2': {
+    id: '1-3-1-2',
+    label: '1-3-1-2 Contraataque',
+    archetype: 'Transición rápida',
+    summary: 'Bloque de tres firme, un pivote distribuidor y dos delanteros lanzados al espacio.',
+    strengths: 'Salidas veloces tras robo en campo propio',
+    defaultBuildUp: 'DIRECT_LONG',
+    defaultDefense: 'LOW_BLOCK',
+  },
+  '1-2-1-2-1': {
+    id: '1-2-1-2-1',
+    label: '1-2-1-2-1 Rombo',
+    archetype: 'Dominio interior',
+    summary: 'Pivote posicional, dos interiores creativos y un punta para superioridad en el carril central.',
+    strengths: 'Triangulaciones cortas y tercer hombre',
+    defaultBuildUp: 'SHORT_PASSING',
+    defaultDefense: 'COUNTER_PRESS',
+  },
+  '1-3-3': {
+    id: '1-3-3',
+    label: '1-3-3 Abierta',
+    archetype: 'Amplitud total',
+    summary: 'Tres defensores sostienen atrás mientras dos extremos abiertos y un 9 atacan todo el frente.',
+    strengths: 'Desbordes por fuera y transiciones directas',
+    defaultBuildUp: 'WIDE_OVERLOAD',
+    defaultDefense: 'MID_BLOCK',
+  },
+  '1-1-3-1': {
+    id: '1-1-3-1',
+    label: '1-1-3-1 Líbero',
+    archetype: 'Posesión moderna',
+    summary: 'Un cierre líbero junto al arquero líbero construyen desde el fondo liberando tres volantes ofensivos.',
+    strengths: 'Salida limpia y presión tras pérdida',
+    defaultBuildUp: 'SHORT_PASSING',
+    defaultDefense: 'COUNTER_PRESS',
+  },
+};
+
+export function getBuildUpStyleMeta(id?: DtBuildUpStyleId | null): DtBuildUpStyleMeta {
+  return BUILD_UP_STYLES.find((b) => b.id === id) ?? BUILD_UP_STYLES[1];
+}
+
+export function getDefensiveApproachMeta(id?: DtDefensiveApproachId | null): DtDefensiveApproachMeta {
+  return DEFENSIVE_APPROACHES.find((d) => d.id === id) ?? DEFENSIVE_APPROACHES[1];
+}
+
+export function getPlayerFocusMeta(id?: DtPlayerFocusId | null): DtPlayerFocusMeta {
+  return PLAYER_FOCUS_OPTIONS.find((f) => f.id === id) ?? PLAYER_FOCUS_OPTIONS[0];
+}
+
+export function getFormationMeta(formation: string): F7FormationProfile {
+  return F7_FORMATION_PROFILES[formation] ?? F7_FORMATION_PROFILES['1-2-3-1'];
+}
+
+export function getDefaultFocusForSlot(roleGroup?: SlotRoleGroup, slotLabel?: string): DtPlayerFocusId {
+  const lbl = (slotLabel ?? '').toUpperCase();
+  if (roleGroup === 'GK') return 'EQUILIBRADO';
+  if (roleGroup === 'DEF') {
+    if (lbl.includes('LAT')) return 'EQUILIBRADO';
+    return 'DEFENSIVO';
+  }
+  if (roleGroup === 'MID') {
+    if (lbl.includes('PIVOTE')) return 'APOYO';
+    if (lbl.includes('EXT')) return 'OFENSIVO';
+    if (lbl.includes('MCO') || lbl.includes('ENG')) return 'MOVIMIENTO_LIBRE';
+    return 'EQUILIBRADO';
+  }
+  return 'OFENSIVO';
 }
 
 export interface PlayerInstructionOption {
@@ -61,42 +434,69 @@ export interface PlayerInstructionOption {
 }
 
 export const FORMATION_SLOTS: Record<string, FormationSlotCoordinate[]> = {
-  // Fútbol 7 (7 starters) — vertical orientation: own goal at bottom (y=88), attacking upward (y=14)
-  '1-2-2-2': [
-    { x: 50, y: 88, label: 'POR', roleGroup: 'GK' },
-    { x: 30, y: 69, label: 'DEF I', roleGroup: 'DEF' },
-    { x: 70, y: 69, label: 'DEF D', roleGroup: 'DEF' },
-    { x: 28, y: 45, label: 'MED I', roleGroup: 'MID' },
-    { x: 72, y: 45, label: 'MED D', roleGroup: 'MID' },
-    { x: 34, y: 20, label: 'DEL I', roleGroup: 'FWD' },
-    { x: 66, y: 20, label: 'DEL D', roleGroup: 'FWD' },
+  // Fútbol 7 (7 starters) — 7 real F7 shapes with distinct Con balón (inPos) & Sin balón (outPos) geometry
+  '1-2-3-1': [
+    { x: 50, y: 88, inPosX: 50, inPosY: 80, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 32, y: 71, inPosX: 25, inPosY: 70, outPosX: 35, outPosY: 75, label: 'DEF I', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 68, y: 71, inPosX: 75, inPosY: 70, outPosX: 65, outPosY: 75, label: 'DEF D', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 18, y: 45, inPosX: 14, inPosY: 34, outPosX: 22, outPosY: 54, label: 'EXT I', shortPos: 'MI', roleGroup: 'MID' },
+    { x: 50, y: 49, inPosX: 50, inPosY: 52, outPosX: 50, outPosY: 58, label: 'PIVOTE', shortPos: 'MCD', roleGroup: 'MID' },
+    { x: 82, y: 45, inPosX: 86, inPosY: 34, outPosX: 78, outPosY: 54, label: 'EXT D', shortPos: 'MD', roleGroup: 'MID' },
+    { x: 50, y: 18, inPosX: 50, inPosY: 16, outPosX: 50, outPosY: 32, label: 'DEL', shortPos: 'DC', roleGroup: 'FWD' },
   ],
   '1-3-2-1': [
-    { x: 50, y: 88, label: 'POR', roleGroup: 'GK' },
-    { x: 20, y: 67, label: 'LAT I', roleGroup: 'DEF' },
-    { x: 50, y: 72, label: 'CIERRE', roleGroup: 'DEF' },
-    { x: 80, y: 67, label: 'LAT D', roleGroup: 'DEF' },
-    { x: 34, y: 43, label: 'VOL I', roleGroup: 'MID' },
-    { x: 66, y: 43, label: 'VOL D', roleGroup: 'MID' },
-    { x: 50, y: 18, label: '9 REF', roleGroup: 'FWD' },
+    { x: 50, y: 88, inPosX: 50, inPosY: 81, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 20, y: 67, inPosX: 14, inPosY: 50, outPosX: 24, outPosY: 73, label: 'LAT I', shortPos: 'LI', roleGroup: 'DEF' },
+    { x: 50, y: 73, inPosX: 50, inPosY: 71, outPosX: 50, outPosY: 76, label: 'CIERRE', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 80, y: 67, inPosX: 86, inPosY: 50, outPosX: 76, outPosY: 73, label: 'LAT D', shortPos: 'LD', roleGroup: 'DEF' },
+    { x: 34, y: 43, inPosX: 33, inPosY: 34, outPosX: 38, outPosY: 55, label: 'VOL I', shortPos: 'MC', roleGroup: 'MID' },
+    { x: 66, y: 43, inPosX: 67, inPosY: 34, outPosX: 62, outPosY: 55, label: 'VOL D', shortPos: 'MC', roleGroup: 'MID' },
+    { x: 50, y: 18, inPosX: 50, inPosY: 16, outPosX: 50, outPosY: 33, label: '9 REF', shortPos: 'DC', roleGroup: 'FWD' },
   ],
-  '1-2-3-1': [
-    { x: 50, y: 88, label: 'POR', roleGroup: 'GK' },
-    { x: 32, y: 71, label: 'DEF I', roleGroup: 'DEF' },
-    { x: 68, y: 71, label: 'DEF D', roleGroup: 'DEF' },
-    { x: 18, y: 44, label: 'EXT I', roleGroup: 'MID' },
-    { x: 50, y: 48, label: 'PIVOTE', roleGroup: 'MID' },
-    { x: 82, y: 44, label: 'EXT D', roleGroup: 'MID' },
-    { x: 50, y: 18, label: 'DEL', roleGroup: 'FWD' },
+  '1-2-2-2': [
+    { x: 50, y: 88, inPosX: 50, inPosY: 82, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 30, y: 69, inPosX: 26, inPosY: 66, outPosX: 34, outPosY: 74, label: 'DEF I', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 70, y: 69, inPosX: 74, inPosY: 66, outPosX: 66, outPosY: 74, label: 'DEF D', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 26, y: 45, inPosX: 20, inPosY: 39, outPosX: 30, outPosY: 55, label: 'MED I', shortPos: 'MC', roleGroup: 'MID' },
+    { x: 74, y: 45, inPosX: 80, inPosY: 39, outPosX: 70, outPosY: 55, label: 'MED D', shortPos: 'MC', roleGroup: 'MID' },
+    { x: 34, y: 20, inPosX: 30, inPosY: 16, outPosX: 36, outPosY: 31, label: 'DEL I', shortPos: 'DC', roleGroup: 'FWD' },
+    { x: 66, y: 20, inPosX: 70, inPosY: 16, outPosX: 64, outPosY: 31, label: 'DEL D', shortPos: 'DC', roleGroup: 'FWD' },
   ],
   '1-3-1-2': [
-    { x: 50, y: 88, label: 'POR', roleGroup: 'GK' },
-    { x: 20, y: 68, label: 'LAT I', roleGroup: 'DEF' },
-    { x: 50, y: 73, label: 'CIERRE', roleGroup: 'DEF' },
-    { x: 80, y: 68, label: 'LAT D', roleGroup: 'DEF' },
-    { x: 50, y: 46, label: 'PIVOTE', roleGroup: 'MID' },
-    { x: 34, y: 20, label: 'DEL I', roleGroup: 'FWD' },
-    { x: 66, y: 20, label: 'DEL D', roleGroup: 'FWD' },
+    { x: 50, y: 88, inPosX: 50, inPosY: 83, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 20, y: 68, inPosX: 16, inPosY: 56, outPosX: 24, outPosY: 75, label: 'LAT I', shortPos: 'LI', roleGroup: 'DEF' },
+    { x: 50, y: 73, inPosX: 50, inPosY: 72, outPosX: 50, outPosY: 77, label: 'CIERRE', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 80, y: 68, inPosX: 84, inPosY: 56, outPosX: 76, outPosY: 75, label: 'LAT D', shortPos: 'LD', roleGroup: 'DEF' },
+    { x: 50, y: 46, inPosX: 50, inPosY: 42, outPosX: 50, outPosY: 57, label: 'PIVOTE', shortPos: 'MCD', roleGroup: 'MID' },
+    { x: 33, y: 20, inPosX: 28, inPosY: 17, outPosX: 36, outPosY: 35, label: 'DEL I', shortPos: 'DC', roleGroup: 'FWD' },
+    { x: 67, y: 20, inPosX: 72, inPosY: 17, outPosX: 64, outPosY: 35, label: 'DEL D', shortPos: 'DC', roleGroup: 'FWD' },
+  ],
+  '1-2-1-2-1': [
+    { x: 50, y: 88, inPosX: 50, inPosY: 80, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 31, y: 71, inPosX: 25, inPosY: 69, outPosX: 35, outPosY: 75, label: 'DEF I', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 69, y: 71, inPosX: 75, inPosY: 69, outPosX: 65, outPosY: 75, label: 'DEF D', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 50, y: 55, inPosX: 50, inPosY: 55, outPosX: 50, outPosY: 61, label: 'PIVOTE', shortPos: 'MCD', roleGroup: 'MID' },
+    { x: 26, y: 38, inPosX: 21, inPosY: 31, outPosX: 31, outPosY: 49, label: 'INT I', shortPos: 'MCO', roleGroup: 'MID' },
+    { x: 74, y: 38, inPosX: 79, inPosY: 31, outPosX: 69, outPosY: 49, label: 'INT D', shortPos: 'MCO', roleGroup: 'MID' },
+    { x: 50, y: 18, inPosX: 50, inPosY: 15, outPosX: 50, outPosY: 31, label: 'DEL', shortPos: 'DC', roleGroup: 'FWD' },
+  ],
+  '1-3-3': [
+    { x: 50, y: 88, inPosX: 50, inPosY: 82, outPosX: 50, outPosY: 89, label: 'POR', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 20, y: 67, inPosX: 18, inPosY: 61, outPosX: 24, outPosY: 73, label: 'LAT I', shortPos: 'LI', roleGroup: 'DEF' },
+    { x: 50, y: 72, inPosX: 50, inPosY: 69, outPosX: 50, outPosY: 76, label: 'CIERRE', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 80, y: 67, inPosX: 82, inPosY: 61, outPosX: 76, outPosY: 73, label: 'LAT D', shortPos: 'LD', roleGroup: 'DEF' },
+    { x: 18, y: 30, inPosX: 13, inPosY: 22, outPosX: 22, outPosY: 48, label: 'EXT I', shortPos: 'EI', roleGroup: 'FWD' },
+    { x: 50, y: 20, inPosX: 50, inPosY: 15, outPosX: 50, outPosY: 33, label: '9 REF', shortPos: 'DC', roleGroup: 'FWD' },
+    { x: 82, y: 30, inPosX: 87, inPosY: 22, outPosX: 78, outPosY: 48, label: 'EXT D', shortPos: 'ED', roleGroup: 'FWD' },
+  ],
+  '1-1-3-1': [
+    { x: 50, y: 88, inPosX: 38, inPosY: 79, outPosX: 50, outPosY: 89, label: 'POR LÍB', shortPos: 'POR', roleGroup: 'GK' },
+    { x: 50, y: 70, inPosX: 62, inPosY: 72, outPosX: 50, outPosY: 75, label: 'CIERRE', shortPos: 'DFC', roleGroup: 'DEF' },
+    { x: 18, y: 45, inPosX: 14, inPosY: 33, outPosX: 22, outPosY: 54, label: 'VOL I', shortPos: 'MI', roleGroup: 'MID' },
+    { x: 50, y: 48, inPosX: 50, inPosY: 49, outPosX: 50, outPosY: 58, label: 'ENG', shortPos: 'MCO', roleGroup: 'MID' },
+    { x: 82, y: 45, inPosX: 86, inPosY: 33, outPosX: 78, outPosY: 54, label: 'VOL D', shortPos: 'MD', roleGroup: 'MID' },
+    { x: 38, y: 22, inPosX: 32, inPosY: 24, outPosX: 40, outPosY: 40, label: '2° PTA', shortPos: 'SD', roleGroup: 'MID' },
+    { x: 60, y: 17, inPosX: 58, inPosY: 15, outPosX: 55, outPosY: 29, label: 'DEL', shortPos: 'DC', roleGroup: 'FWD' },
   ],
 
   // Básquetbol 5v5
@@ -176,8 +576,17 @@ export const FORMATION_SLOTS: Record<string, FormationSlotCoordinate[]> = {
 export interface ResolvedFormationSlot extends FormationSlotCoordinate {
   pitchX: number;
   pitchY: number;
+  inPosX: number;
+  inPosY: number;
+  outPosX: number;
+  outPosY: number;
+  shortPos: string;
   simX: number;
   simY: number;
+  inSimX: number;
+  inSimY: number;
+  outSimX: number;
+  outSimY: number;
 }
 
 export function getFormationSlots(
@@ -187,20 +596,60 @@ export function getFormationSlots(
   const base =
     FORMATION_SLOTS[formation] ??
     (sportType === 'futbol7'
-      ? FORMATION_SLOTS['1-2-2-2']
+      ? FORMATION_SLOTS['1-2-3-1']
       : sportType === 'basquetbol'
         ? FORMATION_SLOTS['2-1-2 Zona']
         : sportType === 'basquetbol3x3'
           ? FORMATION_SLOTS['Triángulo 1-2']
           : FORMATION_SLOTS['5-1 Clásico']);
 
-  return base.map((slot) => ({
-    ...slot,
-    pitchX: slot.x,
-    pitchY: slot.y,
-    simX: Math.max(7, Math.min(47, Math.round((100 - slot.y) * 0.56))),
-    simY: slot.x,
-  }));
+  return base.map((slot) => {
+    const inPosX = slot.inPosX ?? slot.x;
+    const inPosY = slot.inPosY ?? slot.y;
+    const outPosX = slot.outPosX ?? slot.x;
+    const outPosY = slot.outPosY ?? slot.y;
+    const fallbackShort =
+      slot.roleGroup === 'GK'
+        ? 'POR'
+        : slot.roleGroup === 'DEF'
+          ? 'DFC'
+          : slot.roleGroup === 'FWD'
+            ? 'DC'
+            : 'MC';
+    return {
+      ...slot,
+      pitchX: slot.x,
+      pitchY: slot.y,
+      inPosX,
+      inPosY,
+      outPosX,
+      outPosY,
+      shortPos: slot.shortPos ?? fallbackShort,
+      simX: Math.max(7, Math.min(47, Math.round((100 - slot.y) * 0.56))),
+      simY: slot.x,
+      inSimX: Math.max(8, Math.min(72, Math.round((100 - inPosY) * 0.85))),
+      inSimY: inPosX,
+      outSimX: Math.max(6, Math.min(46, Math.round((100 - outPosY) * 0.62))),
+      outSimY: outPosX,
+    };
+  });
+}
+
+export function getFormationSlotsForPhase(
+  sportType: SportType,
+  formation: string,
+  phase: TacticalPitchPhase
+): Array<ResolvedFormationSlot & { x: number; y: number }> {
+  const slots = getFormationSlots(sportType, formation);
+  return slots.map((s) => {
+    if (phase === 'with_ball') {
+      return { ...s, x: s.inPosX, y: s.inPosY };
+    }
+    if (phase === 'without_ball') {
+      return { ...s, x: s.outPosX, y: s.outPosY };
+    }
+    return { ...s, x: s.pitchX, y: s.pitchY };
+  });
 }
 
 export const PLAYER_INSTRUCTIONS_BY_SPORT: Record<SportType, PlayerInstructionOption[]> = {

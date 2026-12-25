@@ -1,15 +1,17 @@
 import { computePlayerPlayStyleFit } from './playStyles';
 import { getDefaultRoleForPlayer, getStaffStars } from './fc27Features';
-import { generatePlayerAttributes } from './clubValuation';
-import type {
-  DtCareerState,
-  DtChatThread,
-  DtClub,
-  DtPlayer,
-  DtReserveLeagueRow,
-  DtReserveMatchRecord,
-  DtScoutInstructions,
-  DtYouthProspect,
+import { generatePlayerAttributes, getClubAverageOvr, reconcileClubLineup } from './clubValuation';
+import {
+  DT_DISCIPLINE_GROUP_MAP,
+  type DtCareerState,
+  type DtChatThread,
+  type DtClub,
+  type DtNewsPost,
+  type DtPlayer,
+  type DtReserveLeagueRow,
+  type DtReserveMatchRecord,
+  type DtScoutInstructions,
+  type DtYouthProspect,
 } from './types';
 
 function hashStr(input: string): number {
@@ -482,3 +484,152 @@ export function maybeGenerateLoanRequestThread(state: DtCareerState): DtChatThre
     ],
   };
 }
+
+export const MAX_CANTERA_SIZE = 8;
+
+/**
+ * Only players aged 21 or under, or with the 'Promesa' squad role, may be sent
+ * from the first-team squad down to the Cantera / Filial B.
+ */
+export function isEligibleForCantera(player: Pick<DtPlayer, 'age' | 'role'>): boolean {
+  return player.age <= 21 || player.role === 'Promesa';
+}
+
+/**
+ * Converts a full DtPlayer record into a DtYouthProspect for the Cantera / Filial B
+ * without losing its exact OVR, potential, attributes, position, or assigned role.
+ */
+export function playerToYouthProspect(
+  player: DtPlayer,
+  userClub: DtClub,
+  dateISO: string,
+  scoutedMonths = 3
+): DtYouthProspect {
+  const competingInReserve = userClub.divisionLevel === 1 || userClub.divisionLevel === 2;
+  const assignedRole = player.assignedRole ?? getDefaultRoleForPlayer(player);
+  const safeOvr = Math.max(40, Math.min(99, Math.round(player.ovr)));
+  const safePot = Math.max(safeOvr, Math.min(99, Math.round(player.potential)));
+  return {
+    id: `cantera-${player.id}-${dateISO}`,
+    name: player.name,
+    position: player.position,
+    age: player.age,
+    career: player.career,
+    facultad: player.facultad,
+    ovrMin: safeOvr,
+    ovrMax: safeOvr,
+    potMin: safePot,
+    potMax: safePot,
+    trueOvr: safeOvr,
+    truePotential: safePot,
+    scoutedMonths,
+    discoveredAtISO: dateISO,
+    assignedRole,
+    attributes:
+      player.attributes ??
+      generatePlayerAttributes('futbol7', player.position, safeOvr, hashStr(player.id)),
+    competingInReserve,
+    reserveStats: competingInReserve
+      ? { pj: 0, goals: 0, assists: 0, avgRating: 0 }
+      : undefined,
+    trainingProgress: 0,
+  };
+}
+
+/**
+ * Moves an eligible first-team player (sub-21 or role 'Promesa') to Cantera / Filial B.
+ * Preserves minimum squad size so the club can always field a full starting lineup.
+ */
+export function sendPlayerToCantera(
+  state: DtCareerState,
+  playerId: string
+): { ok: boolean; reason?: string; state: DtCareerState } {
+  const userClub = state.clubs.find((c) => c.id === state.userClubId);
+  const player = state.players.find(
+    (p) => p.id === playerId && p.teamId === state.userClubId
+  );
+  if (!userClub || !player) {
+    return { ok: false, reason: 'Jugador no encontrado en tu plantilla.', state };
+  }
+  if (!isEligibleForCantera(player)) {
+    return {
+      ok: false,
+      reason: 'Solo puedes enviar a la Cantera jugadores sub-21 o con rol Promesa.',
+      state,
+    };
+  }
+  const hasPendingTransfer = state.pendingTransfers.some(
+    (t) =>
+      !t.completed && (t.playerId === player.id || t.swapPlayerId === player.id)
+  );
+  if (hasPendingTransfer) {
+    return {
+      ok: false,
+      reason: 'Este jugador tiene un traspaso pendiente y no puede bajar a la Cantera.',
+      state,
+    };
+  }
+  const currentAcademy = state.youthAcademy ?? [];
+  if (currentAcademy.length >= MAX_CANTERA_SIZE) {
+    return {
+      ok: false,
+      reason: `Cantera llena (máx. ${MAX_CANTERA_SIZE} jugadores). Promueve o libera un cupo primero.`,
+      state,
+    };
+  }
+  const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
+  const userSquad = state.players.filter((p) => p.teamId === userClub.id);
+  if (userSquad.length <= meta.startersCount) {
+    return {
+      ok: false,
+      reason: `Necesitas al menos ${meta.startersCount} jugadores en el plantel principal para disputar el torneo.`,
+      state,
+    };
+  }
+
+  const prospect = playerToYouthProspect(player, userClub, state.currentDateISO, 3);
+  const nextPlayers = state.players.filter((p) => p.id !== player.id);
+  const updatedSquad = nextPlayers.filter((p) => p.teamId === userClub.id);
+  const nextClubs = state.clubs.map((c) =>
+    c.id === userClub.id
+      ? {
+          ...c,
+          strengthOvr: getClubAverageOvr(nextPlayers, c.id, meta.startersCount),
+          tactics: reconcileClubLineup(c.tactics, updatedSquad, state.disciplineGroup),
+        }
+      : c
+  );
+
+  const newsPost: DtNewsPost = {
+    id: `news-to-cantera-${player.id}-${state.currentDateISO}`,
+    type: 'NOTICIA',
+    handle: `@${userClub.sigla.toLowerCase()}.ufro`,
+    authorLabel: `${userClub.nombre} · Cantera`,
+    title: `${player.name} baja a ganar rodaje en ${prospect.competingInReserve ? 'el Filial B' : 'la Cantera'}`,
+    body: `${state.manager.name} determinó que ${player.name} (${player.age} años, ${player.position}) continúe su desarrollo en ${prospect.competingInReserve ? 'la Filial B de Tercera División' : 'la Cantera del club'} para sumar minutos y volver más fuerte.`,
+    dateISO: state.currentDateISO,
+    likes: 76,
+    commentsCount: 8,
+    tag: 'CANTERA',
+    archetype: 'YOUTH_ACADEMY',
+    sentiment: 'SUPPORT',
+    visualMeta: {
+      clubSigla: userClub.sigla,
+      clubEscudo: userClub.escudo,
+      clubColor: userClub.primaryColor,
+      statHighlight: prospect.competingInReserve ? 'FILIAL B · 3ª DIV.' : 'DESARROLLO JUVENIL',
+    },
+  };
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      players: nextPlayers,
+      clubs: nextClubs,
+      youthAcademy: [prospect, ...currentAcademy],
+      newsFeed: [newsPost, ...state.newsFeed].slice(0, 42),
+    },
+  };
+}
+

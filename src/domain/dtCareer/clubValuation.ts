@@ -1363,7 +1363,9 @@ export function computePlayerSalary(ovr: number): number {
 }
 
 export function getSportFormations(sportType: SportType): string[] {
-  if (sportType === 'futbol7') return ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'];
+  if (sportType === 'futbol7') {
+    return ['1-2-3-1', '1-3-2-1', '1-2-2-2', '1-3-1-2', '1-2-1-2-1', '1-3-3', '1-1-3-1'];
+  }
   if (sportType === 'basquetbol') {
     return ['2-1-2 Zona', '1-2-2 Presión', '5-Out Abierto', '1-3-1 Trampa'];
   }

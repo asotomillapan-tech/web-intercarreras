@@ -7,6 +7,7 @@ import type {
   DtNewsComment,
   DtNewsFeedCategory,
   DtNewsPost,
+  DtNewsSentiment,
   DtPlayer,
 } from './types';
 import { formatClp } from './clubValuation';
@@ -63,6 +64,7 @@ interface PostTemplate {
   id: string;
   type: DtNewsPost['type'];
   archetype: DtNewsArchetype;
+  sentiment: DtNewsSentiment;
   category: DtNewsFeedCategory;
   authorRole: DtNewsAuthorRole;
   handle: string | ((ctx: FeedTemplateContext, userClub: DtClub) => string);
@@ -304,11 +306,12 @@ function buildContext(params: {
 // ---------------------------------------------------------------------------
 
 export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
-  // --- A. Periodistas, Rumores de Fichajes y Polémicas (16 templates) ---
+  // --- A. Periodistas, Rumores de Fichajes y Polémicas (26 templates) ---
   {
     id: 'post-rumor-01',
     type: 'NOTICIA',
     archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
     category: 'RUMORES',
     authorRole: 'INSIDER',
     handle: '@mercado.ufro',
@@ -327,6 +330,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rumor-02',
     type: 'NOTICIA',
     archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
     category: 'RUMORES',
     authorRole: 'INSIDER',
     handle: '@ojo.de.halcon.cl',
@@ -343,6 +347,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rumor-03',
     type: 'NOTICIA',
     archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
     category: 'RUMORES',
     authorRole: 'PRENSA',
     handle: '@notintercarreras',
@@ -359,6 +364,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rumor-04',
     type: 'COMENTARIO',
     archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
     category: 'RUMORES',
     authorRole: 'INSIDER',
     handle: '@mercado.ufro',
@@ -375,6 +381,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rumor-05',
     type: 'NOTICIA',
     archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
     category: 'RUMORES',
     authorRole: 'INSIDER',
     handle: '@ojo.de.halcon.cl',
@@ -392,6 +399,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-controversy-01',
     type: 'NOTICIA',
     archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
     category: 'RUMORES',
     authorRole: 'DEBATE',
     handle: '@radio.campus.f7',
@@ -408,6 +416,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-controversy-02',
     type: 'NOTICIA',
     archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
     category: 'RUMORES',
     authorRole: 'PRENSA',
     handle: '@var.de.pasto',
@@ -424,6 +433,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-controversy-03',
     type: 'NOTICIA',
     archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
     category: 'RUMORES',
     authorRole: 'DEBATE',
     handle: '@pasillo.tactico',
@@ -440,6 +450,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-controversy-04',
     type: 'NOTICIA',
     archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
     category: 'RUMORES',
     authorRole: 'PRENSA',
     handle: '@cronica.andresbello',
@@ -456,6 +467,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-debate-01',
     type: 'NOTICIA',
     archetype: 'MEDIA_DEBATE',
+    sentiment: 'NEUTRAL',
     category: 'RUMORES',
     authorRole: 'DEBATE',
     handle: '@pasillo.tactico',
@@ -472,6 +484,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-debate-02',
     type: 'NOTICIA',
     archetype: 'MEDIA_DEBATE',
+    sentiment: 'NEUTRAL',
     category: 'RUMORES',
     authorRole: 'DEBATE',
     handle: '@radio.campus.f7',
@@ -489,6 +502,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-controversy-05',
     type: 'NOTICIA',
     archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
     category: 'RUMORES',
     authorRole: 'PRENSA',
     handle: '@notintercarreras',
@@ -500,12 +514,248 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     likesRange: [222, 415],
     commentsBaseRange: [44, 88],
   },
+  // Nuevas publicaciones RUMORES / PRENSA / TÁCTICA F7 (14 nuevas)
+  {
+    id: 'post-rumor-06',
+    type: 'NOTICIA',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'INSIDER',
+    handle: '@mercado.ufro',
+    authorLabel: 'Mercado UFRO · Insiders',
+    tag: 'CANTERA Y MERCADO',
+    title: '¿Doble apuesta en {sigla}? Buscan talento joven para potenciar el Filial B',
+    body: 'Según trascendidos del campus, {manager} quiere reforzar la Cantera sin tocar demasiado la columna vertebral del primer equipo. Varios sub-21 de otras carreras están bajo lupa.',
+    statHighlight: 'PROYECTO JUVENIL · {sigla}',
+    likesRange: [148, 280],
+    commentsBaseRange: [20, 46],
+  },
+  {
+    id: 'post-rumor-07',
+    type: 'NOTICIA',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'INSIDER',
+    handle: '@ojo.de.halcon.cl',
+    authorLabel: 'Ojo de Halcón · Fichajes',
+    tag: 'ARQUERO LÍBERO',
+    title: 'La moda del F7 en {division}: todos buscan un arquero con buen pie como en {sigla}',
+    body: 'Las secretarías técnicas analizan el rol de arquero adelantado para romper la primera presión. En {club} destacan que {player} y compañía aprovechan ese hombre extra en salida.',
+    statHighlight: 'TENDENCIA F7 · SALIDA 3+1',
+    likesRange: [160, 298],
+    commentsBaseRange: [24, 52],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-rumor-08',
+    type: 'NOTICIA',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'INSIDER',
+    handle: '@mercado.ufro',
+    authorLabel: 'Mercado UFRO · Insiders',
+    tag: 'SEGUIMIENTO',
+    title: 'Veedores de {rivalSigla} estuvieron en {stadium} tomando apuntes del partido',
+    body: 'Dos integrantes del cuerpo técnico rival siguieron atentamente la transición ofensiva de {sigla} y preguntaron por la situación contractual de {player}.',
+    statHighlight: 'OJEADORES EN {stadium}',
+    includeRivalVisual: true,
+    likesRange: [142, 275],
+    commentsBaseRange: [19, 44],
+    usesRival: true,
+    usesPlayer: true,
+  },
+  {
+    id: 'post-rumor-09',
+    type: 'COMENTARIO',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'PRENSA',
+    handle: '@notintercarreras',
+    authorLabel: 'NotiIntercarreras UFRO',
+    tag: 'AGENTE LIBRE',
+    title: 'Varios libres con experiencia en F7 ofrecen su ficha para llegar a {club}',
+    body: 'El crecimiento de {sigla} ({stars}) atrae a futbolistas sin club que buscan minutos y un proyecto ordenado bajo {manager}.',
+    statHighlight: 'MERCADO ABIERTO · {seasonYear}',
+    likesRange: [134, 248],
+    commentsBaseRange: [17, 39],
+  },
+  {
+    id: 'post-rumor-10',
+    type: 'NOTICIA',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'INSIDER',
+    handle: '@ojo.de.halcon.cl',
+    authorLabel: 'Ojo de Halcón · Fichajes',
+    tag: 'PRE-CONTRATO',
+    title: 'Alerta de renovación: {player} entra en la lista de los más buscados del campus',
+    body: 'Clubes de la zona alta de {division} observan de cerca el contrato del referente de {sigla}. En {club} dicen estar tranquilos con la relación diaria.',
+    statHighlight: 'VALUACIÓN: {playerValue}',
+    likesRange: [175, 330],
+    commentsBaseRange: [29, 59],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-debate-03',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'PRAISE',
+    category: 'RUMORES',
+    authorRole: 'DEBATE',
+    handle: '@pasillo.tactico',
+    authorLabel: 'Pasillo Táctico F7',
+    tag: 'ELOGIO TÁCTICO',
+    title: 'Clase de F7: las coberturas y rotaciones de {sigla} marcan pauta en {division}',
+    body: 'Mientras varios equipos se quedan rígidos por zonas, {manager} logró que un jugador presione y otro cubra automáticamente la espalda. Un gran paso en el nivel del torneo.',
+    statHighlight: 'F7 MODERNO · {playStyle}',
+    likesRange: [188, 340],
+    commentsBaseRange: [26, 54],
+  },
+  {
+    id: 'post-debate-04',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'PRAISE',
+    category: 'RUMORES',
+    authorRole: 'PRENSA',
+    handle: '@cronica.andresbello',
+    authorLabel: 'Crónica Andrés Bello',
+    tag: 'RECONOCIMIENTO',
+    title: 'Destacan la seriedad institucional de {club} en su manejo de cantera y finanzas',
+    body: 'Docentes y coordinadores valoraron que {sigla} combine competitividad ({streakText}) con oportunidades reales para mechones y orden presupuestario.',
+    statHighlight: 'PROYECTO EJEMPLAR · {sigla}',
+    likesRange: [170, 315],
+    commentsBaseRange: [21, 43],
+  },
+  {
+    id: 'post-debate-05',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'NEUTRAL',
+    category: 'RUMORES',
+    authorRole: 'DEBATE',
+    handle: '@pasillo.tactico',
+    authorLabel: 'Pasillo Táctico F7',
+    tag: 'PIZARRA F7',
+    title: '¿1-2-3-1 o 1-3-2-1? El dilema táctico que divide a los técnicos de {division}',
+    body: 'Analistas comparan el equilibrio de la línea de tres en el fondo frente a la agresividad de los carrileros con amplitud total. ¿Qué necesita {club} para la recta final?',
+    statHighlight: 'FORMACIONES REALES · F7',
+    likesRange: [152, 286],
+    commentsBaseRange: [28, 60],
+  },
+  {
+    id: 'post-debate-06',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'NEUTRAL',
+    category: 'RUMORES',
+    authorRole: 'DEBATE',
+    handle: '@radio.campus.f7',
+    authorLabel: 'Radio Campus · La Previa',
+    tag: 'DEBATE ABIERTO',
+    title: 'Mesa redonda: ¿cuánto pesa el juego rápido de transición sobre la posesión larga en F7?',
+    body: 'En cancha chica cada pérdida se paga caro. Varios exjugadores creen que {sigla} encuentra su mejor versión cuando progresa vertical sin abusar del pase atrás.',
+    statHighlight: 'TRANSICIÓN VS POSESIÓN',
+    likesRange: [145, 270],
+    commentsBaseRange: [25, 53],
+  },
+  {
+    id: 'post-debate-07',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'PRAISE',
+    category: 'RUMORES',
+    authorRole: 'PRENSA',
+    handle: '@notintercarreras',
+    authorLabel: 'NotiIntercarreras UFRO',
+    tag: 'DESTACADO',
+    title: '{player} entra en el radar de los mejores rendimientos de la {division}',
+    body: 'Con regularidad, lectura de espacios y entrega en los dos sentidos, el jugador de {sigla} se ganó aplausos incluso de hinchadas rivales.',
+    statHighlight: 'NIVEL TOP · {player}',
+    likesRange: [202, 378],
+    commentsBaseRange: [30, 62],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-controversy-06',
+    type: 'NOTICIA',
+    archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
+    category: 'RUMORES',
+    authorRole: 'PRENSA',
+    handle: '@var.de.pasto',
+    authorLabel: 'VAR de Pasto Sintético',
+    tag: 'REGLAMENTO',
+    title: 'Polémica por el tiempo de reposición en las canchas de {division}',
+    body: 'Varios técnicos reclaman criterios distintos entre árbitros cuando el rival hace tiempo en los últimos cinco minutos. {rivalSigla} y {sigla} ya sufrieron finales cortados.',
+    statHighlight: 'DEBATE REGLAMENTARIO',
+    likesRange: [192, 360],
+    commentsBaseRange: [39, 77],
+    usesRival: true,
+  },
+  {
+    id: 'post-controversy-07',
+    type: 'NOTICIA',
+    archetype: 'CONTROVERSY',
+    sentiment: 'CRITIC',
+    category: 'RUMORES',
+    authorRole: 'DEBATE',
+    handle: '@radio.campus.f7',
+    authorLabel: 'Radio Campus · La Previa',
+    tag: 'OPINIÓN DURA',
+    title: '¿Depende demasiado {club} de lo que invente {player} en los últimos metros?',
+    body: 'Un columnista planteó que cuando logran tapar al referente de {sigla}, al equipo le cuesta abrir bloques bajos. ¿Le responde {manager} en la cancha?',
+    statHighlight: 'LUPA SOBRE {sigla}',
+    likesRange: [165, 310],
+    commentsBaseRange: [33, 68],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-rumor-11',
+    type: 'NOTICIA',
+    archetype: 'TRANSFER_RUMOR',
+    sentiment: 'RUMOR',
+    category: 'RUMORES',
+    authorRole: 'INSIDER',
+    handle: '@mercado.ufro',
+    authorLabel: 'Mercado UFRO · Insiders',
+    tag: 'INFORME EXPRESS',
+    title: 'Desde la banca de {rivalSigla} admiten que siguen a dos promesas de {division}',
+    body: 'El mercado de invierno promete movimiento intenso en el F7 universitario. La lucha por los mejores sub-21 recién empieza.',
+    statHighlight: 'SUB-21 EN LA MIRA',
+    likesRange: [130, 245],
+    commentsBaseRange: [18, 38],
+    usesRival: true,
+  },
+  {
+    id: 'post-debate-08',
+    type: 'NOTICIA',
+    archetype: 'MEDIA_DEBATE',
+    sentiment: 'NEUTRAL',
+    category: 'RUMORES',
+    authorRole: 'PRENSA',
+    handle: '@cronica.andresbello',
+    authorLabel: 'Crónica Andrés Bello',
+    tag: 'BALANCE',
+    title: 'Radiografía de mitad de campaña: así llega la lucha por la {division}',
+    body: 'Diferencias mínimas en la tabla y cada gol de diferencia cuenta. {club} ({streakText}) y {rival} aparecen en las conversaciones de todos los pasillos.',
+    statHighlight: 'RECTA CLAVE · {seasonYear}',
+    likesRange: [148, 282],
+    commentsBaseRange: [22, 47],
+    usesRival: true,
+  },
 
-  // --- B. Hinchada, Alumnos y Memes de Campus (14 templates) ---
+  // --- B. Hinchada, Alumnos y Memes de Campus (25 templates) ---
   {
     id: 'post-meme-01',
     type: 'INSTAGRAM',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@memeros.ufro',
@@ -522,6 +772,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-02',
     type: 'INSTAGRAM',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@casino.central.fc',
@@ -537,6 +788,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-03',
     type: 'COMENTARIO',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@lluvia.en.la.cancha',
@@ -553,6 +805,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-04',
     type: 'INSTAGRAM',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@banca.eterna.cl',
@@ -568,6 +821,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-05',
     type: 'INSTAGRAM',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@ing.memes.temuco',
@@ -584,6 +838,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-06',
     type: 'COMENTARIO',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@facmed.sin.sueno',
@@ -599,6 +854,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-meme-07',
     type: 'INSTAGRAM',
     archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
     category: 'MEMES_HINCHADA',
     authorRole: 'MEME',
     handle: '@der.memelandia',
@@ -615,6 +871,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-fan-01',
     type: 'COMENTARIO',
     archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
     category: 'MEMES_HINCHADA',
     authorRole: 'HINCHADA',
     handle: (_ctx, club) => `@barra.${slugifyHandle(club.fanClubName, club.sigla)}`,
@@ -630,6 +887,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-fan-02',
     type: 'COMENTARIO',
     archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
     category: 'MEMES_HINCHADA',
     authorRole: 'HINCHADA',
     handle: '@la.galeria.ufro',
@@ -646,6 +904,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-fan-03',
     type: 'COMENTARIO',
     archetype: 'FAN_CAMPUS',
+    sentiment: 'PRAISE',
     category: 'MEMES_HINCHADA',
     authorRole: 'ESTUDIANTE',
     handle: (ctx) => CAMPUS_STUDENT_HANDLES[hashSeed(`${ctx.sigla}-${ctx.seasonYear}-${ctx.streakText}`) % CAMPUS_STUDENT_HANDLES.length],
@@ -661,6 +920,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-fan-04',
     type: 'INSTAGRAM',
     archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
     category: 'MEMES_HINCHADA',
     authorRole: 'HINCHADA',
     handle: (_ctx, club) => `@barra.${slugifyHandle(club.fanClubName, club.sigla)}`,
@@ -672,12 +932,240 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     likesRange: [204, 380],
     commentsBaseRange: [25, 51],
   },
+  // Nuevas publicaciones MEMES / HINCHADA / CAMPUS (14 nuevas)
+  {
+    id: 'post-meme-08',
+    type: 'INSTAGRAM',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@memeros.ufro',
+    authorLabel: 'Memeros UFRO',
+    tag: 'MEME F7',
+    title: 'Cuando el arquero de {sigla} cruza mitad de cancha y se cree enganche',
+    body: 'La galería en {stadium} aguanta la respiración dos segundos... y después aplaude de pie cuando sale el pase filtrado para {player}.',
+    statHighlight: 'MODO LÍBERO ON',
+    likesRange: [295, 560],
+    commentsBaseRange: [37, 79],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-meme-09',
+    type: 'COMENTARIO',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@banca.eterna.cl',
+    authorLabel: 'Banca Eterna UFRO',
+    tag: 'MEME',
+    title: 'Nivel de confianza: dar pase atrás en F7 cuando {manager} grita "¡para adelante!"',
+    body: 'El sonido del eco de las instrucciones desde el banco se escucha hasta la biblioteca central.',
+    statHighlight: 'PROHIBIDO DORMIRSE',
+    likesRange: [275, 510],
+    commentsBaseRange: [33, 66],
+  },
+  {
+    id: 'post-meme-10',
+    type: 'INSTAGRAM',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@casino.central.fc',
+    authorLabel: 'Casino Central F.C.',
+    tag: 'HUMOR CAMPUS',
+    title: 'Manual rápido del mechón: cómo distinguir un gol de {sigla} desde tres pabellones lejos',
+    body: 'Si escuchas el grito de {fanClub} y se mueven los vidrios de la sala, ni mires el celular: ya abrieron el marcador.',
+    statHighlight: 'ACÚSTICA DE {stadium}',
+    likesRange: [260, 495],
+    commentsBaseRange: [28, 60],
+  },
+  {
+    id: 'post-meme-11',
+    type: 'INSTAGRAM',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@ing.memes.temuco',
+    authorLabel: 'Ing. Memes Temuco',
+    tag: 'MEME',
+    title: 'Pizarra de {manager}: "Hagan una rotación simple". El grupo: 47 movimientos en 3 segundos',
+    body: 'Igual hay que reconocer que cuando les sale la diagonal en F7 da gusto ver la repetición.',
+    statHighlight: 'FÍSICA CUÁNTICA EN {sigla}',
+    likesRange: [248, 470],
+    commentsBaseRange: [24, 54],
+  },
+  {
+    id: 'post-meme-12',
+    type: 'COMENTARIO',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@lluvia.en.la.cancha',
+    authorLabel: 'Lluvia en la Cancha',
+    tag: 'TEMUCO CORE',
+    title: 'Los que traen cortavientos y termo en pleno sol de Temuco ya entienden el torneo',
+    body: 'En dos tiempos de F7 puedes vivir verano, viento, llovizna y arcoíris sin salir de {stadium}.',
+    statHighlight: 'CUATRO ESTACIONES · UFRO',
+    likesRange: [242, 465],
+    commentsBaseRange: [23, 51],
+  },
+  {
+    id: 'post-meme-13',
+    type: 'INSTAGRAM',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@facmed.sin.sueno',
+    authorLabel: 'FacMed Sin Sueño',
+    tag: 'HUMOR',
+    title: 'Presión alta del rival vs presión alta de entregar el informe a las 23:59',
+    body: 'Si sobrevives a ambas semanas seguidas, estás listo para jugar la final de {division}.',
+    statHighlight: 'SUPERVIVENCIA {seasonYear}',
+    likesRange: [305, 575],
+    commentsBaseRange: [36, 75],
+  },
+  {
+    id: 'post-meme-14',
+    type: 'COMENTARIO',
+    archetype: 'CAMPUS_MEME',
+    sentiment: 'HUMOR',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'MEME',
+    handle: '@der.memelandia',
+    authorLabel: 'Derecho Memelandia',
+    tag: 'MEME',
+    title: 'Confirmado: el compañero que nunca baja a defender siempre pide el balón libre',
+    body: 'Aun así, si clava el gol del triunfo, nadie le cobra la planilla de carrera.',
+    statHighlight: 'LEY DE LA CANCHA',
+    likesRange: [252, 488],
+    commentsBaseRange: [29, 61],
+  },
+  {
+    id: 'post-fan-05',
+    type: 'COMENTARIO',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'HINCHADA',
+    handle: (_ctx, club) => `@barra.${slugifyHandle(club.fanClubName, club.sigla)}`,
+    authorLabel: (_ctx, club) => `${club.fanClubName} · Oficial`,
+    tag: 'CANTERA',
+    title: 'Orgullo de facultad: queremos ver a los cabros de la Cantera sumando minutos',
+    body: 'Da alegría que en {club} no se olviden de los mechones y la Filial B. Los que vienen atrás también juegan por este escudo.',
+    statHighlight: 'SEMILLERO DE {sigla}',
+    likesRange: [195, 365],
+    commentsBaseRange: [22, 48],
+  },
+  {
+    id: 'post-fan-06',
+    type: 'INSTAGRAM',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'HINCHADA',
+    handle: '@la.galeria.ufro',
+    authorLabel: 'La Galería UFRO',
+    tag: 'POSTAL',
+    title: 'Los trapos nuevos de {fanClub} ya están listos para la próxima jornada',
+    body: 'Tarde entera pintando lienzos en comunidad para que {stadium} se vista con los colores de {club}.',
+    statHighlight: 'FIESTA EN LA REJA',
+    likesRange: [228, 415],
+    commentsBaseRange: [27, 56],
+  },
+  {
+    id: 'post-fan-07',
+    type: 'COMENTARIO',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'PRAISE',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'ESTUDIANTE',
+    handle: (ctx) => CAMPUS_STUDENT_HANDLES[(hashSeed(`${ctx.club}-${ctx.player}`) + 3) % CAMPUS_STUDENT_HANDLES.length],
+    authorLabel: 'Voz Estudiantil · Campus',
+    tag: 'APLAUSO',
+    title: 'Vengo de otra carrera y igual aplaudo el ambiente sano que arma {sigla}',
+    body: 'Se puede competir a muerte en {division} sin perder el respeto. Qué bien le hace al torneo que equipos como {club} den ese ejemplo.',
+    statHighlight: 'FAIR PLAY EN EL CAMPUS',
+    likesRange: [178, 330],
+    commentsBaseRange: [18, 40],
+  },
+  {
+    id: 'post-fan-08',
+    type: 'COMENTARIO',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'ESTUDIANTE',
+    handle: (ctx) => CAMPUS_STUDENT_HANDLES[(hashSeed(`${ctx.stadium}-${ctx.seasonYear}`) + 7) % CAMPUS_STUDENT_HANDLES.length],
+    authorLabel: 'Voz Estudiantil · Campus',
+    tag: 'ALIENTO',
+    title: 'Salgo de laboratorio y voy directo a la reja de {stadium} a bancar al equipo',
+    body: 'Con {streakText} o en semanas duras, este grupo siempre deja una entrega que representa perfecto a {career}.',
+    statHighlight: 'SIEMPRE PRESENTES',
+    likesRange: [164, 302],
+    commentsBaseRange: [16, 36],
+  },
+  {
+    id: 'post-fan-09',
+    type: 'INSTAGRAM',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'HINCHADA',
+    handle: (_ctx, club) => `@barra.${slugifyHandle(club.fanClubName, club.sigla)}`,
+    authorLabel: (_ctx, club) => `${club.fanClubName} · Galería`,
+    tag: 'MÍSTICA',
+    title: 'Mensaje para {player} y todo el camarín: jueguen con la libertad de siempre',
+    body: 'Confiamos en el trabajo de {manager}. Si se corre cada pelota y se cuida al compañero, la gente responde.',
+    statHighlight: 'UNIÓN EN {sigla}',
+    likesRange: [212, 385],
+    commentsBaseRange: [24, 49],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-fan-10',
+    type: 'COMENTARIO',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'CRITIC',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'ESTUDIANTE',
+    handle: (ctx) => CAMPUS_STUDENT_HANDLES[(hashSeed(`${ctx.sigla}-${ctx.rivalSigla}`) + 11) % CAMPUS_STUDENT_HANDLES.length],
+    authorLabel: 'Voz Estudiantil · Campus',
+    tag: 'RECLAMO DE HINCHA',
+    title: 'Ojo con los cierres de partido: a veces regalamos metros innecesarios',
+    body: 'Amo a {club}, pero siento que podríamos asegurar mejor el balón cuando vamos arriba en el marcador. Confío en que {manager} lo ajuste.',
+    statHighlight: 'EXIGENCIA DE TRIBUNA',
+    likesRange: [148, 280],
+    commentsBaseRange: [26, 55],
+  },
+  {
+    id: 'post-fan-11',
+    type: 'COMENTARIO',
+    archetype: 'FAN_CAMPUS',
+    sentiment: 'SUPPORT',
+    category: 'MEMES_HINCHADA',
+    authorRole: 'HINCHADA',
+    handle: '@la.galeria.ufro',
+    authorLabel: 'La Galería UFRO',
+    tag: 'HISTORIA',
+    title: 'Qué lindo ver familias, profes y mechones gritando juntos por {sigla}',
+    body: 'El intercarreras es mucho más que una tabla: es el punto de encuentro de toda la semana en Temuco.',
+    statHighlight: 'CULTURA UFRO · {seasonYear}',
+    likesRange: [206, 378],
+    commentsBaseRange: [21, 44],
+  },
 
-  // --- C. Jugadores Propios, Rivales y Otros DTs (15 templates) ---
+  // --- C. Jugadores Propios, Rivales y Otros DTs (24 templates) ---
   {
     id: 'post-player-01',
     type: 'INSTAGRAM',
     archetype: 'PLAYER_VOICE',
+    sentiment: 'SUPPORT',
     category: 'JUGADORES_DTS',
     authorRole: 'JUGADOR',
     handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
@@ -694,6 +1182,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-player-02',
     type: 'INSTAGRAM',
     archetype: 'PLAYER_VOICE',
+    sentiment: 'SUPPORT',
     category: 'JUGADORES_DTS',
     authorRole: 'JUGADOR',
     handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
@@ -710,6 +1199,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-player-03',
     type: 'COMENTARIO',
     archetype: 'PLAYER_VOICE',
+    sentiment: 'CRITIC',
     category: 'JUGADORES_DTS',
     authorRole: 'JUGADOR',
     handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
@@ -726,6 +1216,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-player-04',
     type: 'INSTAGRAM',
     archetype: 'PLAYER_VOICE',
+    sentiment: 'SUPPORT',
     category: 'JUGADORES_DTS',
     authorRole: 'JUGADOR',
     handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
@@ -742,6 +1233,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-player-01',
     type: 'COMENTARIO',
     archetype: 'RIVAL_BANTER',
+    sentiment: 'PROVOKE',
     category: 'JUGADORES_DTS',
     authorRole: 'RIVAL',
     handle: (ctx) => `@${slugifyHandle(ctx.rivalPlayer)}.${slugifyHandle(ctx.rivalSigla)}`,
@@ -759,6 +1251,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-player-02',
     type: 'INSTAGRAM',
     archetype: 'RIVAL_BANTER',
+    sentiment: 'PROVOKE',
     category: 'JUGADORES_DTS',
     authorRole: 'RIVAL',
     handle: (ctx) => `@${slugifyHandle(ctx.rivalPlayer)}.${slugifyHandle(ctx.rivalSigla)}`,
@@ -776,6 +1269,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-dt-01',
     type: 'NOTICIA',
     archetype: 'RIVAL_DT',
+    sentiment: 'PROVOKE',
     category: 'JUGADORES_DTS',
     authorRole: 'DT_RIVAL',
     handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
@@ -794,6 +1288,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-dt-02',
     type: 'NOTICIA',
     archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
     category: 'JUGADORES_DTS',
     authorRole: 'DT_RIVAL',
     handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
@@ -811,6 +1306,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-dt-03',
     type: 'COMENTARIO',
     archetype: 'RIVAL_DT',
+    sentiment: 'PROVOKE',
     category: 'JUGADORES_DTS',
     authorRole: 'DT_RIVAL',
     handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
@@ -828,6 +1324,7 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     id: 'post-rival-dt-04',
     type: 'NOTICIA',
     archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
     category: 'JUGADORES_DTS',
     authorRole: 'DT_RIVAL',
     handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
@@ -841,6 +1338,257 @@ export const SOCIAL_POST_TEMPLATES: PostTemplate[] = [
     commentsBaseRange: [21, 45],
     usesRival: true,
     usesPlayer: true,
+  },
+  // Nuevas publicaciones JUGADORES / RIVALES / DTs (14 nuevas — con variedad real de sentimientos)
+  {
+    id: 'post-rival-dt-05',
+    type: 'NOTICIA',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'FAIR PLAY',
+    title: '{rivalDt} felicita la idea de {sigla}: "Da gusto enfrentar equipos que intentan jugar"',
+    body: 'El DT de {rival} elogió el orden en salida y el respeto dentro de la cancha del cuadro de {manager}. "Elevan el nivel de toda la {division}", señaló.',
+    statHighlight: 'ELOGIO RIVAL · {rivalSigla}',
+    includeRivalVisual: true,
+    likesRange: [162, 298],
+    commentsBaseRange: [18, 38],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-dt-06',
+    type: 'NOTICIA',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'RECONOCIMIENTO',
+    title: 'Desde {rivalSigla} destacan a la hinchada de {club}: "Tienen una atmósfera única"',
+    body: '{rivalDt} recordó lo difícil que es jugar en {stadium} por el empuje constante de {fanClub}. "Es admirable cómo acompañan cada fecha", afirmó.',
+    statHighlight: 'RESPETO A {fanClub}',
+    includeRivalVisual: true,
+    likesRange: [176, 325],
+    commentsBaseRange: [21, 44],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-dt-07',
+    type: 'NOTICIA',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'COLEGA',
+    title: '{rivalDt}: "El manejo de la Cantera en {sigla} es un ejemplo para todo el campus"',
+    body: 'En entrevista abierta, el entrenador de {rival} valoró que {manager} dé oportunidades a jóvenes sin perder competitividad en {division}.',
+    statHighlight: 'MODELO FORMATIVO · {sigla}',
+    includeRivalVisual: true,
+    likesRange: [154, 286],
+    commentsBaseRange: [17, 36],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-dt-08',
+    type: 'COMENTARIO',
+    archetype: 'RIVAL_DT',
+    sentiment: 'NEUTRAL',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'ANÁLISIS',
+    title: '{rivalDt}: "En F7 los pequeños detalles en transición te definen la tarde"',
+    body: 'Consultado sobre el cruce ante {club}, el técnico rival evitó polémicas y subrayó que la clave estará en cerrar las bandas y sostener la concentración.',
+    statHighlight: 'MIRADA TÁCTICA · {rivalSigla}',
+    includeRivalVisual: true,
+    likesRange: [138, 255],
+    commentsBaseRange: [16, 35],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-dt-09',
+    type: 'NOTICIA',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PROVOKE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'CALIENTA LA PREVIA',
+    title: '{rivalDt} desafía a {sigla}: "Si nos salen a presionar arriba, les vamos a correr la espalda"',
+    body: 'El banco de {rival} cree tener la receta para lastimar la línea alta de {manager}. Los hinchas de ambos lados ya empezaron el debate.',
+    statHighlight: 'CHOQUE DE PIZARRÓN · {rivalSigla}',
+    includeRivalVisual: true,
+    likesRange: [185, 348],
+    commentsBaseRange: [35, 72],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-dt-10',
+    type: 'NOTICIA',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'RESPETO TOTAL',
+    title: '{rivalDt}: "{manager} le dio identidad real a {club} en muy poco tiempo"',
+    body: 'El técnico adversario reconoció el mérito del cuerpo técnico de {sigla} para sostener la racha ({streakText}) con un fútbol claro y valiente.',
+    statHighlight: 'SALUDO DE COLEGA',
+    includeRivalVisual: true,
+    likesRange: [168, 308],
+    commentsBaseRange: [20, 41],
+    usesRival: true,
+  },
+  {
+    id: 'post-rival-player-03',
+    type: 'COMENTARIO',
+    archetype: 'RIVAL_BANTER',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'RIVAL',
+    handle: (ctx) => `@${slugifyHandle(ctx.rivalPlayer)}.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalPlayer} · ${ctx.rivalSigla}`,
+    tag: 'RESPETO',
+    title: '{rivalPlayer} elogia a {player}: "Es el rival más bravo que me tocó marcar este año"',
+    body: 'Desde {rivalSigla} valoran el nivel limpio y competitivo de los cruces frente a {club}. "Cuando toca jugar contra buenos futbolistas, uno también crece".',
+    statHighlight: 'DUELO DE FIGURAS',
+    includeRivalVisual: true,
+    likesRange: [172, 318],
+    commentsBaseRange: [22, 46],
+    usesRival: true,
+    usesPlayer: true,
+  },
+  {
+    id: 'post-rival-player-04',
+    type: 'INSTAGRAM',
+    archetype: 'RIVAL_BANTER',
+    sentiment: 'PROVOKE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'RIVAL',
+    handle: (ctx) => `@${slugifyHandle(ctx.rivalPlayer)}.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalPlayer} · ${ctx.rivalSigla}`,
+    tag: 'DUELO PERSONAL',
+    title: '{rivalPlayer} calienta el clásico: "Anota mi nombre para el próximo partido en {stadium}"',
+    body: 'La figura de {rival} se mostró con confianza de cara al enfrentamiento directo ante {sigla}.',
+    statHighlight: 'PROMESA DE GOLES · {rivalSigla}',
+    includeRivalVisual: true,
+    likesRange: [182, 355],
+    commentsBaseRange: [39, 78],
+    usesRival: true,
+  },
+  {
+    id: 'post-player-05',
+    type: 'INSTAGRAM',
+    archetype: 'PLAYER_VOICE',
+    sentiment: 'SUPPORT',
+    category: 'JUGADORES_DTS',
+    authorRole: 'JUGADOR',
+    handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
+    authorLabel: (ctx) => `${ctx.player} · ${ctx.sigla}`,
+    tag: 'AGRADECIMIENTO',
+    title: '{player} agradece la confianza del cuerpo técnico: "Siento que estoy creciendo mucho"',
+    body: 'Trabajar las rotaciones y los desmarques en cada entrenamiento me ayudó a entender mejor el F7. Gracias a {manager} y a los compañeros de {sigla}.',
+    statHighlight: 'EVOLUCIÓN · {player}',
+    likesRange: [204, 380],
+    commentsBaseRange: [25, 50],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-player-06',
+    type: 'COMENTARIO',
+    archetype: 'PLAYER_VOICE',
+    sentiment: 'SUPPORT',
+    category: 'JUGADORES_DTS',
+    authorRole: 'JUGADOR',
+    handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
+    authorLabel: (ctx) => `${ctx.player} · ${ctx.sigla}`,
+    tag: 'CAMARÍN',
+    title: 'Los referentes arropan a los más jóvenes: "Acá el que entra corre por el de al lado"',
+    body: 'Mensaje de unidad en {club} de cara a una semana exigente en {division}. La competencia sana eleva el nivel de todos.',
+    statHighlight: 'LIDERAZGO EN {sigla}',
+    likesRange: [192, 348],
+    commentsBaseRange: [21, 45],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-player-07',
+    type: 'COMENTARIO',
+    archetype: 'PLAYER_VOICE',
+    sentiment: 'HUMOR',
+    category: 'JUGADORES_DTS',
+    authorRole: 'JUGADOR',
+    handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
+    authorLabel: (ctx) => `${ctx.player} · ${ctx.sigla}`,
+    tag: 'POST-PRÁCTICA',
+    title: 'Anécdota del entrenamiento: el gol de arco a arco que todavía se discute en {sigla}',
+    body: 'La mitad del plantel pide VAR y la otra mitad lo festeja como final de copa. Buen ambiente para preparar el duelo ante {rivalSigla}.',
+    statHighlight: 'RISAS EN {stadium}',
+    likesRange: [238, 430],
+    commentsBaseRange: [29, 59],
+    usesPlayer: true,
+    usesRival: true,
+  },
+  {
+    id: 'post-player-08',
+    type: 'INSTAGRAM',
+    archetype: 'PLAYER_VOICE',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'JUGADOR',
+    handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
+    authorLabel: (ctx) => `${ctx.player} · ${ctx.sigla}`,
+    tag: 'RESPETO',
+    title: '{player} valora el nivel de la competencia: "Cada fecha nos obliga a estar finos"',
+    body: 'El jugador de {club} elogió la paridad de la {division} y felicitó a {rival} por los partidos cerrados que siempre regalan.',
+    statHighlight: 'ESPÍRITU DEPORTIVO',
+    likesRange: [168, 304],
+    commentsBaseRange: [19, 38],
+    usesPlayer: true,
+    usesRival: true,
+  },
+  {
+    id: 'post-player-09',
+    type: 'COMENTARIO',
+    archetype: 'PLAYER_VOICE',
+    sentiment: 'CRITIC',
+    category: 'JUGADORES_DTS',
+    authorRole: 'JUGADOR',
+    handle: (ctx) => `@${slugifyHandle(ctx.player)}.f7`,
+    authorLabel: (ctx) => `${ctx.player} · ${ctx.sigla}`,
+    tag: 'MENTALIDAD',
+    title: '{player}: "Nos faltó cabeza fría en los últimos minutos y toca corregir rápido"',
+    body: 'Sin esconderse tras el marcador, el referente de {sigla} asumió responsabilidad y pidió apoyo para volver más fuertes en {stadium}.',
+    statHighlight: 'COMPROMISO · {sigla}',
+    likesRange: [176, 326],
+    commentsBaseRange: [23, 47],
+    usesPlayer: true,
+  },
+  {
+    id: 'post-rival-dt-11',
+    type: 'COMENTARIO',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    category: 'JUGADORES_DTS',
+    authorRole: 'DT_RIVAL',
+    handle: (ctx) => `@dt.${slugifyHandle(ctx.rivalSigla)}`,
+    authorLabel: (ctx) => `${ctx.rivalDt} · ${ctx.rivalSigla}`,
+    tag: 'SALUDO DE CAMPAÑA',
+    title: '{rivalDt} aplaude el esfuerzo de {club}: "Sacan partidos adelante con mucho carácter"',
+    body: 'Incluso en semanas cargadas de certámenes, el entrenador de {rival} destacó la mentalidad competitiva que sostiene {manager}.',
+    statHighlight: 'CARÁCTER DE {sigla}',
+    includeRivalVisual: true,
+    likesRange: [158, 294],
+    commentsBaseRange: [18, 37],
+    usesRival: true,
   },
 ];
 
@@ -863,6 +1611,14 @@ const INITIAL_COMMENTS_BY_CATEGORY: Record<
     { id: 'ic-rum-8', role: 'HINCHADA', text: 'Tranquilos muchachos, confiamos en el criterio del profe.', likesRange: [15, 33] },
     { id: 'ic-rum-9', role: 'PRENSA', text: 'Habrá novedades apenas avance el calendario de {division}.', likesRange: [10, 24] },
     { id: 'ic-rum-10', role: 'MEME', text: 'Otra novela más para distraerse antes del certamen.', likesRange: [21, 49] },
+    { id: 'ic-rum-11', role: 'DEBATE', text: 'Ojalá no desarmen la base de {sigla}, vienen jugando muy bien juntos.', likesRange: [12, 31] },
+    { id: 'ic-rum-12', role: 'ESTUDIANTE', text: 'Si suben a uno de la Cantera en vez de gastar, banco la decisión.', likesRange: [16, 38] },
+    { id: 'ic-rum-13', role: 'PRENSA', text: 'El dato táctico no falla: la presión tras pérdida está marcando diferencias.', likesRange: [11, 26] },
+    { id: 'ic-rum-14', role: 'HINCHADA', text: 'Confiamos en el cuerpo técnico para tomar la mejor decisión en esta ventana.', likesRange: [14, 29] },
+    { id: 'ic-rum-15', role: 'MEME', text: 'Mientras tanto el grupo de WhatsApp del equipo ardiendo 🔥', likesRange: [22, 51] },
+    { id: 'ic-rum-16', role: 'DEBATE', text: 'En F7 el que mejor defiende en transición siempre saca ventaja.', likesRange: [13, 30] },
+    { id: 'ic-rum-17', role: 'RIVAL', text: 'Nosotros también tenemos el ojo puesto en el mercado 👀', likesRange: [9, 23] },
+    { id: 'ic-rum-18', role: 'ESTUDIANTE', text: 'Qué buen análisis, me ayudó a entender mejor la formación de {club}.', likesRange: [15, 35] },
   ],
   MEMES_HINCHADA: [
     { id: 'ic-mem-1', role: 'ESTUDIANTE', text: 'Demasiado real, me sentí personalmente atacado 😂', likesRange: [19, 52] },
@@ -875,6 +1631,14 @@ const INITIAL_COMMENTS_BY_CATEGORY: Record<
     { id: 'ic-mem-8', role: 'ESTUDIANTE', text: 'Por favor no le muestren esto al profe antes del partido jaja.', likesRange: [16, 39] },
     { id: 'ic-mem-9', role: 'RIVAL', text: 'Igual buen meme, pero los tres puntos son nuestros el finde.', likesRange: [9, 27] },
     { id: 'ic-mem-10', role: 'HINCHADA', text: 'Qué grande es {club} y toda la gente que acompaña 🙌', likesRange: [18, 41] },
+    { id: 'ic-mem-11', role: 'ESTUDIANTE', text: 'Con lluvia y todo, no me pierdo un partido de {sigla} en {stadium}.', likesRange: [15, 36] },
+    { id: 'ic-mem-12', role: 'MEME', text: 'El termo de mate ya debería tener abono VIP en la galería.', likesRange: [26, 58] },
+    { id: 'ic-mem-13', role: 'HINCHADA', text: 'Los que se quedan después de clases a alentar son la verdadera barra.', likesRange: [19, 44] },
+    { id: 'ic-mem-14', role: 'ESTUDIANTE', text: 'Buen ambiente en {division}, ojalá siga así todo el año.', likesRange: [13, 29] },
+    { id: 'ic-mem-15', role: 'MEME', text: 'Cuando sale el arquero jugando hasta la mitad se para el corazón 😅', likesRange: [28, 63] },
+    { id: 'ic-mem-16', role: 'HINCHADA', text: 'Vamos {sigla} que con esta gente no se pierde nunca.', likesRange: [17, 39] },
+    { id: 'ic-mem-17', role: 'ESTUDIANTE', text: 'Necesito una polera de {fanClub} para este semestre.', likesRange: [14, 32] },
+    { id: 'ic-mem-18', role: 'RIVAL', text: 'Respeto por la hinchada, siempre le meten color a la fecha.', likesRange: [11, 28] },
   ],
   JUGADORES_DTS: [
     { id: 'ic-jug-1', role: 'HINCHADA', text: 'Así se habla, con la cabeza en la cancha y humildad 💪', likesRange: [16, 39] },
@@ -887,6 +1651,14 @@ const INITIAL_COMMENTS_BY_CATEGORY: Record<
     { id: 'ic-jug-8', role: 'HINCHADA', text: 'A responder con fútbol y dejar la camiseta mojada.', likesRange: [17, 38] },
     { id: 'ic-jug-9', role: 'MEME', text: 'La conferencia de prensa más picante desde el último clásico.', likesRange: [20, 47] },
     { id: 'ic-jug-10', role: 'PRENSA', text: 'Veremos quién sostiene la palabra cuando ruede la pelota.', likesRange: [9, 25] },
+    { id: 'ic-jug-11', role: 'ESTUDIANTE', text: 'Qué lindo cuando hay respeto real entre dos buenos proyectos.', likesRange: [18, 42] },
+    { id: 'ic-jug-12', role: 'HINCHADA', text: 'Da orgullo ver cómo valoran el trabajo de {manager} en otros clubes.', likesRange: [16, 37] },
+    { id: 'ic-jug-13', role: 'DEBATE', text: 'Equipos así levantan la vara de toda la {division}.', likesRange: [12, 29] },
+    { id: 'ic-jug-14', role: 'PRENSA', text: 'Buen clima de fair play antes de un choque directo clave.', likesRange: [11, 27] },
+    { id: 'ic-jug-15', role: 'RIVAL', text: 'Ojalá salga un gran partido para toda la gente que va a {stadium}.', likesRange: [13, 31] },
+    { id: 'ic-jug-16', role: 'HINCHADA', text: 'Aplausos para los que compiten serio y cuidan el respeto del torneo.', likesRange: [15, 34] },
+    { id: 'ic-jug-17', role: 'MEME', text: 'Los DTs tirándose flores antes del clásico: ¿estamos en el campus o en una gala? 😄', likesRange: [21, 48] },
+    { id: 'ic-jug-18', role: 'ESTUDIANTE', text: 'Con este nivel de compromiso, {sigla} va a dar que hablar seguro.', likesRange: [14, 33] },
   ],
 };
 
@@ -923,6 +1695,10 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-thk-6', text: 'Qué orgullo representar estos colores junto a una hinchada tan fiel. ¡Nos vemos en el próximo partido!' },
       { id: 'rep-thk-7', text: 'Valoramos cada mensaje de apoyo en redes y en los pasillos. ¡A seguir empujando juntos!' },
       { id: 'rep-thk-8', text: 'Gracias por estar siempre. Cuando {club} entra a jugar, jugamos todos los de la facultad.' },
+      { id: 'rep-thk-9', text: 'Muchas gracias por las buenas palabras. Seguimos con humildad y mucho trabajo en {stadium}.' },
+      { id: 'rep-thk-10', text: 'Agradecemos el reconocimiento de corazón. Es un impulso enorme para seguir creciendo en {division}.' },
+      { id: 'rep-thk-11', text: 'Qué gesto tan noble. En {sigla} valoramos muchísimo el respeto que nos llega desde afuera.' },
+      { id: 'rep-thk-12', text: 'Gracias por destacar el esfuerzo del grupo. Nada de esto sería posible sin toda esta comunidad.' },
     ],
   },
   back_squad: {
@@ -942,6 +1718,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-bck-6', text: 'Cuando el grupo cree en la idea, los resultados terminan llegando. Gran semana del plantel.' },
       { id: 'rep-bck-7', text: 'De la banca al titular, todos empujan para el mismo lado. Ese es el sello real de {sigla}.' },
       { id: 'rep-bck-8', text: 'Agradecido de dirigir a deportistas y estudiantes con tanto compromiso. ¡Seguimos firmes!' },
+      { id: 'rep-bck-9', text: 'Todo el mérito es de los jugadores y de los cabros que empujan desde la Cantera cada semana.' },
+      { id: 'rep-bck-10', text: 'Cuando un rival nos elogia, es reflejo del trabajo silencioso de todo este vestuario.' },
+      { id: 'rep-bck-11', text: 'Respaldo absoluto a cada compañero, juegue cinco minutos o el partido entero.' },
     ],
   },
   banter: {
@@ -961,6 +1740,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-bnt-6', text: '¿Ya empezaron las excusas? Mejor entrenen la marca que {sigla} llega con ganas 🔥' },
       { id: 'rep-bnt-7', text: 'Que sigan hablando de {club}, señal de que algo estamos haciendo bien esta temporada.' },
       { id: 'rep-bnt-8', text: 'Tomen nota tranquilos, el próximo duelo va a estar entretenido para la galería.' },
+      { id: 'rep-bnt-9', text: 'Se agradece la publicidad gratis para la previa en {stadium} 😉' },
+      { id: 'rep-bnt-10', text: 'Menos teoría en redes y más piernas para aguantar el ritmo de {sigla} en el segundo tiempo.' },
+      { id: 'rep-bnt-11', text: 'Si nos estudian tanto en video, ojalá hayan anotado también las rotaciones nuevas 🔥' },
     ],
   },
   deny_rumor: {
@@ -980,6 +1762,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-dny-6', text: 'No sé de dónde salió ese rumor, pero {player} está feliz entrenando con nosotros esta semana.' },
       { id: 'rep-dny-7', text: 'Mientras nosotros nos enfocamos en {playStyle}, afuera inventan novelas. Siguiente tema.' },
       { id: 'rep-dny-8', text: 'Falso de principio a fin. Nuestro foco está en la tabla de {division}, no en especulaciones.' },
+      { id: 'rep-dny-9', text: 'Hoy {player} entrenó con la misma entrega de siempre. No hay nada que aclarar.' },
+      { id: 'rep-dny-10', text: 'Cero movimientos cerrados ni en carpeta. La cabeza está puesta en el fin de semana.' },
+      { id: 'rep-dny-11', text: 'Desmiento la versión con respeto. Si hay novedades oficiales, las comunicará el club.' },
     ],
   },
   open_door: {
@@ -999,6 +1784,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-opn-6', text: 'No cierro ninguna puerta en época de movimiento, pero el listón de {sigla} es alto.' },
       { id: 'rep-opn-7', text: 'Si alguien quiere llevarse talento de {club}, tendrá que sentarse a negociar en serio.' },
       { id: 'rep-opn-8', text: 'Escuchamos todo lo que aporte al futuro financiero y deportivo de la carrera.' },
+      { id: 'rep-opn-9', text: 'Siempre tenemos la puerta abierta para dialogar con clubes serios de {division}.' },
+      { id: 'rep-opn-10', text: 'También nos interesa potenciar el Filial B, así que evaluamos cada alternativa con calma.' },
+      { id: 'rep-opn-11', text: 'Nada está cerrado en época de mercado, pero primero protegemos el equilibrio deportivo.' },
     ],
   },
   play_along: {
@@ -1018,6 +1806,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-mem-6', text: 'Prometo que en el camarín ya estamos haciendo el sticker de esto para el grupo de WhatsApp.' },
       { id: 'rep-mem-7', text: 'Qué buen ambiente tiene este campus. Salud por {fanClub} y por un buen humor entre fechas.' },
       { id: 'rep-mem-8', text: 'Acepto el reto del meme: si ganamos la próxima fecha, prometo foto épica en {stadium} 🤣' },
+      { id: 'rep-mem-9', text: 'Me reí fuerte en pleno vestuario. Que nunca falte el ingenio en esta comunidad.' },
+      { id: 'rep-mem-10', text: 'Cuando el arquero sale jugando así, yo también sudo frío desde la línea 😂' },
+      { id: 'rep-mem-11', text: 'Ojalá pongan la misma precisión para estudiar que para editar estos memes jaja.' },
     ],
   },
   defend_player: {
@@ -1037,6 +1828,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-def-6', text: 'No vamos a permitir que una jugada aislada tape el enorme semestre que viene haciendo.' },
       { id: 'rep-def-7', text: 'Que sigan las dudas afuera; adentro {player} tiene el puesto respaldado por trabajo y actitud.' },
       { id: 'rep-def-8', text: 'Blindado por el cuerpo técnico y por el camarín. A seguir demostrando en {stadium}.' },
+      { id: 'rep-def-9', text: 'Conozco el esfuerzo que hace {player} para compatibilizar estudio y cancha. Mi apoyo es total.' },
+      { id: 'rep-def-10', text: 'Cuando toca defender a un compañero, este cuerpo técnico siempre va al frente.' },
+      { id: 'rep-def-11', text: 'No juzgamos por una acción aislada; {player} aporta muchísimo más de lo que muestra un clip.' },
     ],
   },
   self_critique: {
@@ -1056,6 +1850,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-slf-6', text: 'Buen punto para reflexionar. La meta de {club} es crecer fecha a fecha sin excusas.' },
       { id: 'rep-slf-7', text: 'Los detalles defensivos nos enseñaron la lección. Volveremos más sólidos en {stadium}.' },
       { id: 'rep-slf-8', text: 'Autocrítica total en el camarín y enfoque limpio para lo que viene. Seguimos creciendo.' },
+      { id: 'rep-slf-9', text: 'Estamos puliendo las coberturas y el juego vertical para ser más consistentes.' },
+      { id: 'rep-slf-10', text: 'Tiene sentido la observación. Escuchamos y ajustamos desde la práctica de esta semana.' },
+      { id: 'rep-slf-11', text: 'Reconocer dónde fallamos es el primer paso para dar un salto de calidad en {division}.' },
     ],
   },
   play_down: {
@@ -1075,6 +1872,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-pld-6', text: 'Gracias por la consulta, pero hoy solo tenemos la cabeza en recuperar piernas y afinar la idea.' },
       { id: 'rep-pld-7', text: 'El ruido pasa rápido; el orden táctico es lo que sostiene un proceso en {division}.' },
       { id: 'rep-pld-8', text: 'Mente serena y pies en la tierra. Que el trabajo silencioso haga la diferencia.' },
+      { id: 'rep-pld-9', text: 'Agradecemos la atención, pero en {sigla} vamos partido a partido sin creernos más que nadie.' },
+      { id: 'rep-pld-10', text: 'Falta mucho semestre todavía. Conservar la calma es clave para llegar firmes al cierre.' },
+      { id: 'rep-pld-11', text: 'Sin sobresaltos ni euforia anticipada: lo mejor se demuestra corriendo en la cancha.' },
     ],
   },
   respectful: {
@@ -1094,6 +1894,11 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-rsp-6', text: 'Enfrentar a equipos bien trabajados como {rival} obliga a prepararnos al máximo. Será una linda prueba.' },
       { id: 'rep-rsp-7', text: 'Que el respeto y la competencia sana sean siempre el ejemplo en {division}. ¡Nos vemos en el campo!' },
       { id: 'rep-rsp-8', text: 'Recibimos el saludo con humildad. A dar un buen espectáculo para quienes llenan la tribuna.' },
+      { id: 'rep-rsp-9', text: 'Muchas gracias, {rivalDt}. Admiramos igual la seriedad y el juego que construyen en {rival}.' },
+      { id: 'rep-rsp-10', text: 'Palabras así enaltecen nuestro torneo universitario. Un abrazo respetuoso para todo {rivalSigla}.' },
+      { id: 'rep-rsp-11', text: 'El respeto es mutuo. Cuando se enfrentan dos proyectos trabajados, siempre gana el fútbol.' },
+      { id: 'rep-rsp-12', text: 'Se agradece de corazón la caballerosidad. Mucho éxito en la temporada, salvo cuando toque cruzarnos con humildad en cancha.' },
+      { id: 'rep-rsp-13', text: 'Totalmente recíproco el aprecio hacia el plantel y la hinchada de {rival}. Que sea una gran campaña para ambos.' },
     ],
   },
   challenge_rival: {
@@ -1113,6 +1918,9 @@ export const DT_REPLY_TONE_CATALOG: Record<FeedReplyStance, ToneConfig> = {
       { id: 'rep-chl-6', text: 'Buena charla previa. Igual acuérdense de cuidar el marcador cuando {sigla} apriete arriba.' },
       { id: 'rep-chl-7', text: 'Estos son los partidos que le dan sabor al torneo. Vamos a salir a buscar los tres puntos sin dudas.' },
       { id: 'rep-chl-8', text: 'Que quede guardado este comentario. Nos vemos en la cancha para definir quién manda en {division}.' },
+      { id: 'rep-chl-9', text: 'Bienvenido el desafío. Nosotros preparamos la presión alta y las transiciones para ir al frente.' },
+      { id: 'rep-chl-10', text: 'A hablar con goles y carácter cuando suene el silbato en {stadium}.' },
+      { id: 'rep-chl-11', text: 'Si nos quieren frenar, van a tener que correr los 40 minutos sin descanso.' },
     ],
   },
 };
@@ -1148,6 +1956,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
         { id: 'fu-thk-5', text: 'Así da gusto seguir la campaña de {club} este año.' },
         { id: 'fu-thk-6', text: 'El mejor ambiente del campus sin discusión alguna.' },
         { id: 'fu-thk-7', text: 'Ahí estaremos con el termo y el aguante firme desde la previa.' },
+        { id: 'fu-thk-8', text: 'Un cuerpo técnico cercano siempre marca diferencia en la galería.' },
+        { id: 'fu-thk-9', text: 'Humildad y cercanía total. ¡Vamos {sigla}!' },
       ],
     },
   ],
@@ -1168,6 +1978,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
       templates: [
         { id: 'fu-bck-5', text: 'Un vestuario respaldado siempre rinde más. Vamos muchachos.' },
         { id: 'fu-bck-6', text: 'Me encanta ese liderazgo, banco a muerte al equipo.' },
+        { id: 'fu-bck-7', text: 'Con esa unión no hay racha mala que dure mucho.' },
+        { id: 'fu-bck-8', text: '¡Grande profe y grande todo el plantel de {club}!' },
       ],
     },
   ],
@@ -1244,6 +2056,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
       templates: [
         { id: 'fu-mem-5', text: 'Necesitamos más DTs con este sentido del humor en {division} 😂' },
         { id: 'fu-mem-6', text: 'Me caía bien {sigla}, ahora soy fan oficial.' },
+        { id: 'fu-mem-7', text: 'El profe entendió completamente el espíritu del campus.' },
+        { id: 'fu-mem-8', text: 'Top 3 mejores respuestas de DT en la historia del torneo.' },
       ],
     },
   ],
@@ -1280,6 +2094,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
       templates: [
         { id: 'fu-slf-3', text: 'Bien dicho profe, así es como se crece fecha a fecha 👏' },
         { id: 'fu-slf-4', text: 'Cuando hay humildad los resultados terminan llegando. Vamos {sigla}.' },
+        { id: 'fu-slf-5', text: 'Me gusta cuando no se buscan excusas y se trabaja el doble.' },
+        { id: 'fu-slf-6', text: 'Se nota que el cuerpo técnico estudia cada detalle táctico.' },
       ],
     },
   ],
@@ -1296,6 +2112,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
       role: 'ESTUDIANTE',
       templates: [
         { id: 'fu-pld-3', text: 'Prudencia total. Mejor guardar energías para los 40 minutos reales.' },
+        { id: 'fu-pld-4', text: 'Cero humo y puro foco. Así me gusta que se maneje {club}.' },
+        { id: 'fu-pld-5', text: 'Perfil bajo afuera y hambre adentro de la cancha.' },
       ],
     },
   ],
@@ -1307,6 +2125,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
         { id: 'fu-rsp-1', text: 'Un abrazo colegiado, {manager}. Que gane el que juegue mejor fútbol en cancha.' },
         { id: 'fu-rsp-2', text: 'Respeto recíproco desde {rivalSigla}. Nos vemos para brindar un lindo partido.' },
         { id: 'fu-rsp-3', text: 'Da gusto competir con técnicos que cuidan el fair play del torneo.' },
+        { id: 'fu-rsp-5', text: 'Qué bueno leer esto entre colegas. ¡Éxito en todo lo que viene, {manager}!' },
+        { id: 'fu-rsp-6', text: 'Ojalá ambos planteles lleguen al cien por ciento para un gran espectáculo.' },
       ],
     },
     {
@@ -1314,6 +2134,8 @@ const FOLLOW_UP_RULES_BY_STANCE: Record<FeedReplyStance, FollowUpRule[]> = {
       useJournalist: true,
       templates: [
         { id: 'fu-rsp-4', text: 'Clima de respeto total entre ambos banquillos antes del choque.' },
+        { id: 'fu-rsp-7', text: 'Señorial intercambio entre DTs: gran ejemplo para toda la {division}.' },
+        { id: 'fu-rsp-8', text: 'Ambos cuerpos técnicos elevan la vara con respeto y competencia leal.' },
       ],
     },
   ],
@@ -1421,68 +2243,168 @@ function toToneOption(stance: FeedReplyStance, labelOverride?: string, hintOverr
   };
 }
 
+export function inferPostSentiment(post: DtNewsPost): DtNewsSentiment {
+  if (post.sentiment) return post.sentiment;
+
+  const text = `${post.tag ?? ''} ${post.title ?? ''} ${post.body ?? ''}`.toLowerCase();
+  const archetype = inferPostArchetype(post);
+
+  if (
+    text.includes('respeta') ||
+    text.includes('elogia') ||
+    text.includes('felicita') ||
+    text.includes('serios del campus') ||
+    text.includes('marca la diferencia') ||
+    text.includes('ejemplo') ||
+    text.includes('fair play') ||
+    text.includes('aplaud') ||
+    text.includes('reconocimiento') ||
+    text.includes('saludo de colega') ||
+    text.includes('atmósfera única') ||
+    text.includes('identidad real') ||
+    text.includes('más entretenido')
+  ) {
+    return 'PRAISE';
+  }
+
+  if (
+    text.includes('dardo') ||
+    text.includes('avisan') ||
+    text.includes('picante') ||
+    text.includes('chicana') ||
+    text.includes('frenarlo') ||
+    text.includes('hablan más de la prensa') ||
+    text.includes('desafía') ||
+    text.includes('se habla mucho de') ||
+    text.includes('anota mi nombre') ||
+    text.includes('previa caliente')
+  ) {
+    return 'PROVOKE';
+  }
+
+  if (
+    archetype === 'TRANSFER_RUMOR' ||
+    text.includes('rumor') ||
+    text.includes('sondeo') ||
+    text.includes('bomba de mercado') ||
+    text.includes('trueque') ||
+    text.includes('pre-contrato')
+  ) {
+    return 'RUMOR';
+  }
+
+  if (
+    archetype === 'CONTROVERSY' ||
+    text.includes('autocrítica') ||
+    text.includes('polémica') ||
+    text.includes('crítica') ||
+    text.includes('encontrón') ||
+    text.includes('lupa arbitral') ||
+    text.includes('molestia') ||
+    text.includes('reclamo') ||
+    text.includes('faltó cabeza fría')
+  ) {
+    return 'CRITIC';
+  }
+
+  if (archetype === 'CAMPUS_MEME' || text.includes('meme') || text.includes('humor')) {
+    return 'HUMOR';
+  }
+
+  if (archetype === 'FAN_CAMPUS' || archetype === 'PLAYER_VOICE') {
+    return 'SUPPORT';
+  }
+
+  return 'NEUTRAL';
+}
+
 export function getReplyToneOptionsForPost(post: DtNewsPost): FeedToneOption[] {
   const archetype = inferPostArchetype(post);
-  switch (archetype) {
-    case 'TRANSFER_RUMOR':
-      return [
-        toToneOption('deny_rumor'),
-        toToneOption('open_door'),
-        toToneOption('play_down'),
-        toToneOption('back_squad'),
-      ];
-    case 'CONTROVERSY':
-      return [
-        toToneOption('defend_player'),
-        toToneOption('self_critique'),
-        toToneOption('play_down'),
-        toToneOption('banter'),
-      ];
-    case 'CAMPUS_MEME':
-      return [
-        toToneOption('play_along'),
-        toToneOption('thank'),
-        toToneOption('back_squad'),
-      ];
-    case 'PLAYER_VOICE':
-      return [
-        toToneOption('back_squad'),
-        toToneOption('defend_player'),
-        toToneOption('thank'),
-      ];
-    case 'RIVAL_DT':
-    case 'RIVAL_BANTER':
-      return [
-        toToneOption('respectful'),
-        toToneOption('challenge_rival'),
-        toToneOption('banter', 'Responder con picardía'),
-        toToneOption('play_down'),
-      ];
-    case 'MEDIA_DEBATE':
-      return [
-        toToneOption('self_critique'),
-        toToneOption('back_squad'),
-        toToneOption('banter'),
-        toToneOption('play_down'),
-      ];
-    case 'FAN_CAMPUS':
-      return [
-        toToneOption('thank'),
-        toToneOption('back_squad'),
-        toToneOption('play_along'),
-        toToneOption('banter'),
-      ];
-    default:
-      return [
-        toToneOption('thank'),
-        toToneOption('back_squad'),
-        toToneOption(
-          'banter',
-          post.rivalClubId ? 'Responder al rival' : 'Picardía en redes',
-          post.rivalClubId ? '+3 Hinch · +1 Moral · +Rivalidad' : '+3 Hinchada · +1 Rep'
-        ),
-      ];
+  const sentiment = inferPostSentiment(post);
+
+  // Strict sentiment matching so compliments NEVER trigger hostile challenges or mockery
+  if (sentiment === 'PRAISE') {
+    const isRivalVoice = archetype === 'RIVAL_DT' || archetype === 'RIVAL_BANTER' || Boolean(post.rivalClubId);
+    return isRivalVoice
+      ? [
+          toToneOption('respectful', 'Responder con respeto', '+2 Hinchada · +1 Rep · Fair play'),
+          toToneOption('thank', 'Agradecer el gesto', '+3 Hinchada · +1 Moral'),
+          toToneOption('back_squad', 'Dar crédito al plantel', '+2 Moral · +1 Hinchada'),
+          toToneOption('play_down', 'Perfil bajo y humildad', '+2 Moral · Estabilidad'),
+        ]
+      : [
+          toToneOption('thank', 'Agradecer el elogio', '+3 Hinchada · +1 Moral'),
+          toToneOption('back_squad', 'Dar crédito al plantel', '+2 Moral · +1 Hinchada'),
+          toToneOption('respectful', 'Responder con respeto', '+2 Hinchada · +1 Rep'),
+          toToneOption('play_down', 'Mantener la humildad', '+2 Moral · Estabilidad'),
+        ];
   }
+
+  if (sentiment === 'PROVOKE') {
+    return [
+      toToneOption('challenge_rival', 'Aceptar el desafío'),
+      toToneOption('banter', 'Responder con picardía'),
+      toToneOption('respectful', 'Responder con clase'),
+      toToneOption('play_down', 'Bajar el perfil'),
+    ];
+  }
+
+  if (sentiment === 'RUMOR') {
+    return [
+      toToneOption('deny_rumor'),
+      toToneOption('open_door'),
+      toToneOption('play_down'),
+      toToneOption('back_squad'),
+    ];
+  }
+
+  if (sentiment === 'CRITIC') {
+    if (archetype === 'PLAYER_VOICE') {
+      return [
+        toToneOption('back_squad'),
+        toToneOption('defend_player'),
+        toToneOption('self_critique'),
+        toToneOption('play_down'),
+      ];
+    }
+    return [
+      toToneOption('self_critique'),
+      toToneOption('defend_player'),
+      toToneOption('play_down'),
+      ...(archetype === 'CONTROVERSY' ? [toToneOption('banter', 'Responder con picardía')] : [toToneOption('back_squad')]),
+    ];
+  }
+
+  if (sentiment === 'HUMOR') {
+    return [
+      toToneOption('play_along'),
+      toToneOption('thank'),
+      toToneOption('back_squad'),
+    ];
+  }
+
+  if (sentiment === 'SUPPORT') {
+    if (archetype === 'PLAYER_VOICE') {
+      return [
+        toToneOption('back_squad'),
+        toToneOption('defend_player'),
+        toToneOption('thank'),
+      ];
+    }
+    return [
+      toToneOption('thank'),
+      toToneOption('back_squad'),
+      toToneOption('play_along'),
+    ];
+  }
+
+  // NEUTRAL tactical/analytical debates
+  return [
+    toToneOption('respectful', 'Aportar con respeto'),
+    toToneOption('self_critique'),
+    toToneOption('back_squad'),
+    toToneOption('play_down'),
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -1711,6 +2633,7 @@ function buildPostFromTemplate(params: {
     commentsCount: Math.max(commentsCount, comments.length),
     tag: template.tag,
     archetype: template.archetype,
+    sentiment: template.sentiment,
     authorRole: template.authorRole,
     feedCategory: template.category,
     templateId: template.id,

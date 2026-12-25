@@ -49,9 +49,11 @@ import {
   pushUsedTemplateIds,
 } from './socialFeedCatalog';
 import {
+  MAX_CANTERA_SIZE,
   advanceReserveLeagueAndAcademy,
   buildRegenFreeAgentForGraduate,
   maybeGenerateLoanRequestThread,
+  playerToYouthProspect,
 } from './transfersAndAcademy';
 import {
   getPreseasonFriendlyDates,
@@ -2305,6 +2307,7 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
 
   let nextPlayers = [...state.players];
   let nextClubs = [...state.clubs];
+  let nextYouthAcademy = [...(state.youthAcademy ?? [])];
   const nextNews = [...state.newsFeed];
   const nextThreads = [...state.threads];
 
@@ -2319,39 +2322,77 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     const swapDorsals = new Set(
       nextPlayers.filter((p) => p.teamId === tr.fromClubId).map((p) => p.dorsal)
     );
-    nextPlayers = nextPlayers.map((p) => {
-      if (p.id === tr.playerId) {
-        let dorsal = p.dorsal;
-        while (existingDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
-        return {
-          ...p,
-          teamId: tr.toClubId,
-          dorsal,
-          salary: tr.salary,
-          role: tr.role,
-          contractYearsLeft: tr.contractYears ?? 2,
-          releaseClause: tr.releaseClause ?? p.releaseClause,
-          isExternal: targetClub ? p.career !== targetClub.carrera : p.isExternal,
-          transferListed: false,
-          wantToLeave: false,
-          morale: 86,
-        };
+
+    const toCantera =
+      tr.destination === 'CANTERA' && tr.toClubId === state.userClubId && Boolean(targetClub);
+    if (toCantera && targetClub) {
+      const incoming = nextPlayers.find((p) => p.id === tr.playerId);
+      if (incoming) {
+        const prospect = playerToYouthProspect(
+          {
+            ...incoming,
+            salary: tr.salary,
+            role: 'Promesa',
+            contractYearsLeft: tr.contractYears ?? 3,
+          },
+          targetClub,
+          state.currentDateISO,
+          3
+        );
+        nextYouthAcademy = [prospect, ...nextYouthAcademy];
+        nextPlayers = nextPlayers.filter((p) => p.id !== tr.playerId);
       }
-      if (tr.swapPlayerId && p.id === tr.swapPlayerId && fromClubObj) {
-        let dorsal = p.dorsal;
-        while (swapDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
-        return {
-          ...p,
-          teamId: fromClubObj.id,
-          dorsal,
-          isExternal: p.career !== fromClubObj.carrera,
-          transferListed: false,
-          wantToLeave: false,
-          morale: 78,
-        };
+      if (tr.swapPlayerId && fromClubObj) {
+        nextPlayers = nextPlayers.map((p) => {
+          if (p.id !== tr.swapPlayerId) return p;
+          let dorsal = p.dorsal;
+          while (swapDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          return {
+            ...p,
+            teamId: fromClubObj.id,
+            dorsal,
+            isExternal: p.career !== fromClubObj.carrera,
+            transferListed: false,
+            wantToLeave: false,
+            morale: 78,
+          };
+        });
       }
-      return p;
-    });
+    } else {
+      nextPlayers = nextPlayers.map((p) => {
+        if (p.id === tr.playerId) {
+          let dorsal = p.dorsal;
+          while (existingDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          return {
+            ...p,
+            teamId: tr.toClubId,
+            dorsal,
+            salary: tr.salary,
+            role: tr.role,
+            contractYearsLeft: tr.contractYears ?? 2,
+            releaseClause: tr.releaseClause ?? p.releaseClause,
+            isExternal: targetClub ? p.career !== targetClub.carrera : p.isExternal,
+            transferListed: false,
+            wantToLeave: false,
+            morale: 86,
+          };
+        }
+        if (tr.swapPlayerId && p.id === tr.swapPlayerId && fromClubObj) {
+          let dorsal = p.dorsal;
+          while (swapDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          return {
+            ...p,
+            teamId: fromClubObj.id,
+            dorsal,
+            isExternal: p.career !== fromClubObj.carrera,
+            transferListed: false,
+            wantToLeave: false,
+            morale: 78,
+          };
+        }
+        return p;
+      });
+    }
 
     const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
     nextClubs = nextClubs.map((c) => {
@@ -2372,22 +2413,33 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     const swapNote = tr.swapPlayerName
       ? ` En la operación entró ${tr.swapPlayerName} como parte de pago.`
       : '';
+    const destLabel = toCantera
+      ? targetClub && (targetClub.divisionLevel === 1 || targetClub.divisionLevel === 2)
+        ? 'al Filial B / Cantera'
+        : 'a la Cantera'
+      : `al plantel de ${tr.toClubName}`;
     nextNews.unshift({
       id: `news-tr-${tr.id}`,
       type: 'INSTAGRAM',
       handle: '@notintercarreras',
       authorLabel: 'Mercado de Pases UFRO',
-      title: `¡OFICIAL! ${tr.playerName} ya entrena en ${tr.toClubName}`,
-      body: `Con la apertura de la ventana de traspasos, ${tr.playerName} se suma oficialmente al plantel de ${tr.toClubName} por ${tr.contractYears ?? 2} temporada(s) con rol de ${tr.role}, proveniente de ${tr.fromClubName}.${swapNote}${fanBanner}`,
+      title: toCantera
+        ? `¡OFICIAL! ${tr.playerName} llega como apuesta joven a ${tr.toClubName}`
+        : `¡OFICIAL! ${tr.playerName} ya entrena en ${tr.toClubName}`,
+      body: `Con la apertura de la ventana de traspasos, ${tr.playerName} se suma oficialmente ${destLabel} por ${tr.contractYears ?? 2} temporada(s), proveniente de ${tr.fromClubName}.${swapNote}${fanBanner}`,
       dateISO: state.currentDateISO,
       likes: 164,
       commentsCount: 27,
-      tag: 'FICHAJE',
+      tag: toCantera ? 'CANTERA' : 'FICHAJE',
+      archetype: toCantera ? 'YOUTH_ACADEMY' : 'TRANSFER_RUMOR',
+      sentiment: 'SUPPORT',
       visualMeta: {
         clubSigla: targetClub?.sigla,
         clubEscudo: targetClub?.escudo,
         clubColor: targetClub?.primaryColor ?? '#707ef9',
-        statHighlight: `NUEVO REFUERZO · ${tr.toClubName.toUpperCase()}`,
+        statHighlight: toCantera
+          ? `REFUERZO CANTERA · ${tr.toClubName.toUpperCase()}`
+          : `NUEVO REFUERZO · ${tr.toClubName.toUpperCase()}`,
       },
       comments: targetClub?.fanClubName
         ? [
@@ -2405,7 +2457,9 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
         id: `thr-tr-arr-${tr.id}`,
         senderRole: 'DIRECTIVA',
         senderName: 'Directiva del Club',
-        subject: `Incorporación oficial: ${tr.playerName}`,
+        subject: toCantera
+          ? `Incorporación en Cantera: ${tr.playerName}`
+          : `Incorporación oficial: ${tr.playerName}`,
         unread: true,
         resolved: true,
         messages: [
@@ -2413,7 +2467,9 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
             id: `m-tra-${tr.id}`,
             sender: 'THEM',
             dateISO: state.currentDateISO,
-            text: `${tr.playerName} ya quedó habilitado en planilla y está disponible en tu Plantilla y Táctica.${tr.swapPlayerName ? ` ${tr.swapPlayerName} partió a ${tr.fromClubName} y tu titularidad se ajustó automáticamente.` : ''}`,
+            text: toCantera
+              ? `${tr.playerName} ya fue inscrito en tu Cantera / Filial B y puede desarrollarse antes de subir al primer equipo.`
+              : `${tr.playerName} ya quedó habilitado en planilla y está disponible en tu Plantilla y Táctica.${tr.swapPlayerName ? ` ${tr.swapPlayerName} partió a ${tr.fromClubName} y tu titularidad se ajustó automáticamente.` : ''}`,
           },
         ],
       });
@@ -2441,6 +2497,7 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     ...state,
     clubs: nextClubs,
     players: nextPlayers,
+    youthAcademy: nextYouthAcademy,
     pendingTransfers: state.pendingTransfers.map((t) =>
       completedIds.has(t.id) ? { ...t, completed: true } : t
     ),
@@ -3293,6 +3350,7 @@ export function registerTransferDeal(params: {
   titleBonus?: number;
   isPreContract?: boolean;
   swapPlayerId?: string;
+  destination?: 'FIRST_TEAM' | 'CANTERA';
 }): { state: DtCareerState; error?: string; immediate: boolean } {
   const {
     state,
@@ -3308,6 +3366,7 @@ export function registerTransferDeal(params: {
     titleBonus = 0,
     isPreContract = false,
     swapPlayerId,
+    destination = 'FIRST_TEAM',
   } = params;
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const player = state.players.find((p) => p.id === playerId);
@@ -3351,9 +3410,19 @@ export function registerTransferDeal(params: {
   const userSquad = state.players.filter(
     (p) => p.teamId === userClub.id && p.id !== swapPlayer?.id
   );
-  const validation = validateSquadAddition(state.disciplineGroup, userClub, userSquad, player);
-  if (!validation.valid) {
-    return { state, error: validation.reason, immediate: false };
+  if (destination === 'CANTERA') {
+    if ((state.youthAcademy ?? []).length >= MAX_CANTERA_SIZE) {
+      return {
+        state,
+        error: `Cantera llena (máx. ${MAX_CANTERA_SIZE} jugadores). Promueve o libera un cupo primero.`,
+        immediate: false,
+      };
+    }
+  } else {
+    const validation = validateSquadAddition(state.disciplineGroup, userClub, userSquad, player);
+    if (!validation.valid) {
+      return { state, error: validation.reason, immediate: false };
+    }
   }
 
   const fromClub = state.clubs.find((c) => c.id === player.teamId);
@@ -3387,6 +3456,7 @@ export function registerTransferDeal(params: {
     isPreContract,
     swapPlayerId: swapPlayer?.id,
     swapPlayerName: swapPlayer?.name,
+    destination,
     joinsOnDateISO,
     completed: false,
   };

@@ -52,7 +52,6 @@ import { buildInitialNewsFeed, buildInitialThreads } from '../../domain/dtCareer
 import { DtFc27CentralWidgets } from './fc27/DtFc27CentralWidgets';
 import { DtFc27ManagementPanel } from './fc27/DtFc27ManagementPanel';
 import { DtFc27SquadPanel } from './fc27/DtFc27SquadPanel';
-import { DtFc27TacticsPanel } from './fc27/DtFc27TacticsPanel';
 import { DtFc27KeyMomentsModal } from './fc27/DtFc27KeyMomentsModal';
 import { snapToUfroMatchday } from '../../domain/dtCareer/ufroCalendar';
 import {
@@ -112,6 +111,7 @@ import {
   buildCompactSlotSummary,
   type DtCompactSlotSummary,
 } from '../../domain/dtCareer/saveStorage';
+import { sendPlayerToCantera } from '../../domain/dtCareer/transfersAndAcademy';
 import {
   deleteCloudCareerSlot,
   downloadCloudCareerSlot,
@@ -1622,10 +1622,19 @@ export function DtCareerGame({
               });
               return out;
             }}
-            onSignMechon={(candidateId) => {
+            onSendToCantera={(playerId) => {
+              let out: { ok: boolean; reason?: string } = { ok: false };
+              updateCareer((prev) => {
+                const res = sendPlayerToCantera(prev, playerId);
+                out = { ok: res.ok, reason: res.reason };
+                return res.state;
+              });
+              return out;
+            }}
+            onSignMechon={(candidateId, destination) => {
               let out: { error?: string } = {};
               updateCareer((prev) => {
-                const res = signMechonCandidate(prev, candidateId);
+                const res = signMechonCandidate(prev, candidateId, destination);
                 out = { error: res.error };
                 return res.state;
               });
@@ -1692,49 +1701,36 @@ export function DtCareerGame({
         )}
 
         {career.activeTab === 'tactica' && (
-          <div className="space-y-5">
-            <DtTacticsTab
-              state={career}
-              onUpdateTactics={(nextTactics: DtTactics) =>
-                updateCareer((prev) => ({
-                  ...prev,
-                  clubs: prev.clubs.map((c) =>
-                    c.id === prev.userClubId ? { ...c, tactics: nextTactics } : c
-                  ),
-                }))
-              }
-              onAssignRole={(playerId, role) =>
-                updateCareer((prev) => ({
-                  ...prev,
-                  players: prev.players.map((p) =>
-                    p.id === playerId ? { ...p, assignedRole: role } : p
-                  ),
-                }))
-              }
-            />
-            <DtFc27TacticsPanel
-              state={career}
-              onAssignRole={(playerId, role) =>
-                updateCareer((prev) => ({
+          <DtTacticsTab
+            state={career}
+            onUpdateTactics={(nextTactics: DtTactics) =>
+              updateCareer((prev) => ({
+                ...prev,
+                clubs: prev.clubs.map((c) =>
+                  c.id === prev.userClubId ? { ...c, tactics: nextTactics } : c
+                ),
+              }))
+            }
+            onAssignRole={(playerId, role) =>
+              updateCareer((prev) => ({
+                ...prev,
+                players: prev.players.map((p) =>
+                  p.id === playerId ? { ...p, assignedRole: role } : p
+                ),
+              }))
+            }
+            onBatchAssignRoles={(assignments) =>
+              updateCareer((prev) => {
+                const map = new Map(assignments.map((a) => [a.playerId, a.role]));
+                return {
                   ...prev,
                   players: prev.players.map((p) =>
-                    p.id === playerId ? { ...p, assignedRole: role } : p
+                    map.has(p.id) ? { ...p, assignedRole: map.get(p.id)! } : p
                   ),
-                }))
-              }
-              onBatchAssignRoles={(assignments) =>
-                updateCareer((prev) => {
-                  const map = new Map(assignments.map((a) => [a.playerId, a.role]));
-                  return {
-                    ...prev,
-                    players: prev.players.map((p) =>
-                      map.has(p.id) ? { ...p, assignedRole: map.get(p.id)! } : p
-                    ),
-                  };
-                })
-              }
-            />
-          </div>
+                };
+              })
+            }
+          />
         )}
 
         {career.activeTab === 'traspasos' && (
@@ -1790,6 +1786,7 @@ export function DtCareerGame({
                   playoffsBonus: payload.playoffsBonus,
                   titleBonus: payload.titleBonus,
                   isPreContract: payload.isPreContract,
+                  destination: payload.destination,
                 });
                 out = { error: res.error, immediate: res.immediate };
                 return res.state;

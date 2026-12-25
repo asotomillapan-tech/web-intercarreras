@@ -310,11 +310,33 @@ export type DtWeatherType = 'DESPEJADO' | 'LLUVIA' | 'VIENTO_SUR' | 'CANCHA_RAPI
 
 export type DtTouchlineShout = 'PRESS_HIGH' | 'SLOW_TEMPO' | 'PLAY_WIDE';
 
+export type DtBuildUpStyleId =
+  | 'SHORT_PASSING'
+  | 'BALANCED'
+  | 'COUNTER_VERTICAL'
+  | 'DIRECT_LONG'
+  | 'WIDE_OVERLOAD';
+
+export type DtDefensiveApproachId =
+  | 'HIGH_BLOCK'
+  | 'MID_BLOCK'
+  | 'LOW_BLOCK'
+  | 'COUNTER_PRESS';
+
+export type DtPlayerFocusId =
+  | 'EQUILIBRADO'
+  | 'OFENSIVO'
+  | 'DEFENSIVO'
+  | 'APOYO'
+  | 'MOVIMIENTO_LIBRE';
+
 export interface DtTacticalPreset {
   id: string;
   name: string;
   formation: string;
   mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
+  buildUpStyle?: DtBuildUpStyleId;
+  defensiveApproach?: DtDefensiveApproachId;
   specialTasks: DtSpecialTask[];
 }
 
@@ -332,6 +354,10 @@ export interface DtTactics {
   formation: string;
   mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
   playStyleId?: DtPlayStyleId;
+  buildUpStyle?: DtBuildUpStyleId;
+  defensiveApproach?: DtDefensiveApproachId;
+  /** Per-player tactical focus ('Equilibrado', 'Ofensivo', 'Defensivo', 'Apoyo', 'Movimiento libre'). */
+  playerFocusByPlayerId?: Record<string, DtPlayerFocusId>;
   starterIds: string[];
   benchIds: string[];
   specialTasks: DtSpecialTask[];
@@ -644,6 +670,15 @@ export interface DtNewsVisualMeta {
   statHighlight?: string;
 }
 
+export type DtNewsSentiment =
+  | 'PRAISE'
+  | 'PROVOKE'
+  | 'CRITIC'
+  | 'RUMOR'
+  | 'HUMOR'
+  | 'SUPPORT'
+  | 'NEUTRAL';
+
 export interface DtNewsPost {
   id: string;
   type: 'NOTICIA' | 'INSTAGRAM' | 'COMENTARIO';
@@ -662,6 +697,7 @@ export interface DtNewsPost {
   rivalClubId?: string;
   rivalDtName?: string;
   archetype?: DtNewsArchetype;
+  sentiment?: DtNewsSentiment;
   authorRole?: DtNewsAuthorRole;
   feedCategory?: DtNewsFeedCategory;
   relatedPlayerId?: string;
@@ -687,6 +723,8 @@ export interface DtPendingTransfer {
   playoffsBonus?: number;
   titleBonus?: number;
   isPreContract?: boolean;
+  /** Target destination squad on arrival: main squad or youth academy / Filial B. */
+  destination?: 'FIRST_TEAM' | 'CANTERA';
   swapPlayerId?: string;
   swapPlayerName?: string;
   joinsOnDateISO: string;
@@ -1143,7 +1181,7 @@ export const DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] = [
     maxSquadSize: 16,
     maxExternals: 4,
     maxUfroSelected: 4,
-    formations: ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'],
+    formations: ['1-2-3-1', '1-3-2-1', '1-2-2-2', '1-3-1-2', '1-2-1-2-1', '1-3-3', '1-1-3-1'],
     periodsCount: 2,
     periodLabel: 'Tiempo',
   },
@@ -1158,7 +1196,7 @@ export const DT_DISCIPLINE_GROUPS: DtDisciplineGroupMeta[] = [
     maxSquadSize: 16,
     maxExternals: 4,
     maxUfroSelected: 4,
-    formations: ['1-2-2-2', '1-3-2-1', '1-2-3-1', '1-3-1-2'],
+    formations: ['1-2-3-1', '1-3-2-1', '1-2-2-2', '1-3-1-2', '1-2-1-2-1', '1-3-3', '1-1-3-1'],
     periodsCount: 2,
     periodLabel: 'Tiempo',
   },

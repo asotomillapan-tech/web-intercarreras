@@ -42,6 +42,7 @@ import {
   PROMISE_TYPE_META,
   type PlayerTalkTopic,
 } from '../../domain/dtCareer/interactionsEngine';
+import { isEligibleForCantera, MAX_CANTERA_SIZE } from '../../domain/dtCareer/transfersAndAcademy';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 import { ClubStars } from './ClubStars';
 
@@ -67,7 +68,11 @@ interface DtSquadTabProps {
   ) => void;
   onReleasePlayer: (playerId: string) => void;
   onLoanPlayer?: (playerId: string) => { message: string; error?: string };
-  onSignMechon: (candidateId: string) => { error?: string };
+  onSendToCantera?: (playerId: string) => { ok: boolean; reason?: string };
+  onSignMechon: (
+    candidateId: string,
+    destination?: 'FIRST_TEAM' | 'CANTERA'
+  ) => { error?: string };
   onPlayerTalk?: (
     playerId: string,
     topic: PlayerTalkTopic
@@ -118,6 +123,7 @@ export function DtSquadTab({
   onRenewContract,
   onReleasePlayer,
   onLoanPlayer,
+  onSendToCantera,
   onSignMechon,
   onPlayerTalk,
   onCreatePromise,
@@ -146,6 +152,7 @@ export function DtSquadTab({
   // Mechones trial modal state
   const [showMechonesModal, setShowMechonesModal] = useState(false);
   const [mechonFeedback, setMechonFeedback] = useState<string | null>(null);
+  const [mechonDestination, setMechonDestination] = useState<'FIRST_TEAM' | 'CANTERA'>('CANTERA');
 
   // Training form state
   const [trainingFocus, setTrainingFocus] = useState<DtTrainingFocus>('DEFINICION');
@@ -937,6 +944,42 @@ export function DtSquadTab({
                   </div>
                 )}
 
+                <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <p className="text-[11px] font-medium text-white">Destino al incorporar</p>
+                    <p className="text-[10px] text-zinc-500">
+                      Cantera {(state.youthAcademy ?? []).length}/{MAX_CANTERA_SIZE} · Elige si entran directo al primer equipo o se foguean en juveniles.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMechonDestination('CANTERA')}
+                      disabled={(state.youthAcademy ?? []).length >= MAX_CANTERA_SIZE}
+                      className={`min-h-[32px] px-3 rounded-lg text-[11px] font-medium border cursor-pointer disabled:opacity-40 ${
+                        mechonDestination === 'CANTERA'
+                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                          : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                      }`}
+                    >
+                      {userClub && (userClub.divisionLevel === 1 || userClub.divisionLevel === 2)
+                        ? 'Cantera / Filial B'
+                        : 'Cantera'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMechonDestination('FIRST_TEAM')}
+                      className={`min-h-[32px] px-3 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                        mechonDestination === 'FIRST_TEAM'
+                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                          : 'bg-[#08080c] border-white/[0.08] text-zinc-400'
+                      }`}
+                    >
+                      Plantel Principal
+                    </button>
+                  </div>
+                </div>
+
                 {trial.candidates.map((cand) => {
                   const p = cand.player;
                   const canSign = !cand.signed && trial.signedCount < trial.maxSignings;
@@ -977,16 +1020,18 @@ export function DtSquadTab({
                             id={`btn-dt-sign-mechon-${cand.id}`}
                             disabled={!canSign}
                             onClick={() => {
-                              const res = onSignMechon(cand.id);
+                              const res = onSignMechon(cand.id, mechonDestination);
                               setMechonFeedback(
                                 res.error
                                   ? res.error
-                                  : `¡${p.name} se incorporó a tu plantel sin costo de traspaso!`
+                                  : mechonDestination === 'CANTERA'
+                                    ? `¡${p.name} fue inscrito en tu Cantera sin costo de traspaso!`
+                                    : `¡${p.name} se incorporó a tu plantel principal sin costo de traspaso!`
                               );
                             }}
                             className="min-h-[36px] px-4 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-[#050507] text-xs font-medium cursor-pointer"
                           >
-                            Incorporar ($0)
+                            {mechonDestination === 'CANTERA' ? 'A Cantera ($0)' : 'Incorporar ($0)'}
                           </button>
                         )}
                       </div>
@@ -1205,6 +1250,50 @@ export function DtSquadTab({
                       </div>
                     ) : (
                       <>
+                        {onSendToCantera && (() => {
+                          const eligible = isEligibleForCantera(selectedPlayer);
+                          const academyFull = (state.youthAcademy ?? []).length >= MAX_CANTERA_SIZE;
+                          const minSquadBlocked = squad.length <= meta.startersCount;
+                          const disabled = !eligible || academyFull || minSquadBlocked;
+                          return (
+                            <button
+                              type="button"
+                              id="btn-dt-send-to-cantera"
+                              disabled={disabled}
+                              onClick={() => {
+                                const res = onSendToCantera(selectedPlayer.id);
+                                setLoanFeedback({
+                                  text:
+                                    res.reason ??
+                                    `${selectedPlayer.name} fue enviado a ${userClub && (userClub.divisionLevel === 1 || userClub.divisionLevel === 2) ? 'la Cantera / Filial B' : 'la Cantera'}.`,
+                                  isError: !res.ok,
+                                });
+                                setSelectedPlayerId(null);
+                              }}
+                              className="min-h-[46px] rounded-xl bg-[#111117] hover:bg-white/[0.06] disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-400/30 px-4 py-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2.5 text-sm text-white">
+                                <GraduationCap className="w-4 h-4 text-emerald-400" />
+                                <span>
+                                  Enviar a{' '}
+                                  {userClub && (userClub.divisionLevel === 1 || userClub.divisionLevel === 2)
+                                    ? 'Cantera / Filial B'
+                                    : 'la Cantera'}
+                                </span>
+                              </span>
+                              <span className="text-[11px] font-mono text-zinc-400">
+                                {!eligible
+                                  ? 'Solo sub-21 o Promesa'
+                                  : academyFull
+                                    ? `Llena (${MAX_CANTERA_SIZE}/${MAX_CANTERA_SIZE})`
+                                    : minSquadBlocked
+                                      ? `Mín. ${meta.startersCount}`
+                                      : `${(state.youthAcademy ?? []).length}/${MAX_CANTERA_SIZE}`}
+                              </span>
+                            </button>
+                          );
+                        })()}
+
                         {onLoanPlayer && squad.length > meta.startersCount + 1 && (
                           <button
                             type="button"

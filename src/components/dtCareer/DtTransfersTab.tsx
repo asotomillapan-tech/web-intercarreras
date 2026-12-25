@@ -64,6 +64,7 @@ interface DtTransfersTabProps {
     playoffsBonus?: number;
     titleBonus?: number;
     isPreContract?: boolean;
+    destination?: 'FIRST_TEAM' | 'CANTERA';
   }) => { error?: string; immediate: boolean };
   onStartScout?: (playerId: string) => { ok: boolean; reason?: string };
   onToggleShortlist?: (playerId: string) => void;
@@ -145,6 +146,7 @@ export function DtTransfersTab({
   const [playerPatience, setPlayerPatience] = useState(4);
   const [chatLog, setChatLog] = useState<Array<{ from: 'DT' | 'THEM'; text: string }>>([]);
   const [negStatus, setNegStatus] = useState<'active' | 'accepted' | 'rejected'>('active');
+  const [transferDestination, setTransferDestination] = useState<'FIRST_TEAM' | 'CANTERA'>('FIRST_TEAM');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
@@ -350,6 +352,7 @@ export function DtTransfersTab({
     setTitleBonus(0);
     setClauseMult(0);
     setPlayerPatience(4);
+    setTransferDestination('FIRST_TEAM');
 
     if (p.teamId === 'FREE_AGENT') {
       setNegStep('player');
@@ -521,21 +524,26 @@ export function DtTransfersTab({
         playoffsBonus,
         titleBonus,
         isPreContract: isPreContractMode,
+        destination: transferDestination,
       });
       if (result.error) {
         setErrorBanner(result.error);
         setChatLog(nextLog);
         return;
       }
+      const destMsg =
+        transferDestination === 'CANTERA'
+          ? 'en tu Cantera / Filial B'
+          : 'en tu plantel principal';
       setChatLog([
         ...nextLog,
         {
           from: 'THEM',
           text: isPreContractMode
-            ? `¡Pre-contrato $0 firmado por ${contractYears} año(s)! ${targetPlayer.name} llegará libre el ${state.seasonYear + 1}-03-08.`
+            ? `¡Pre-contrato $0 firmado por ${contractYears} año(s)! ${targetPlayer.name} llegará libre el ${state.seasonYear + 1}-03-08 (${destMsg}).`
             : result.immediate
-              ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible en tu plantel.`
-              : `Preacuerdo firmado. ${targetPlayer.name} se unirá automáticamente el ${nextWindowDateISO}.`,
+              ? `¡Fichaje oficial! ${targetPlayer.name} firmó por ${contractYears} año(s) y ya está disponible ${destMsg}.`
+              : `Preacuerdo firmado. ${targetPlayer.name} se unirá automáticamente el ${nextWindowDateISO} (${destMsg}).`,
         },
       ]);
       setNegStatus('accepted');
@@ -1607,6 +1615,42 @@ export function DtTransfersTab({
                             </button>
                           ))}
                         </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-zinc-400">Destino de inscripción</p>
+                        <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                          Cantera {(state.youthAcademy ?? []).length}/8
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setTransferDestination('FIRST_TEAM')}
+                          className={`min-h-[34px] rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                            transferDestination === 'FIRST_TEAM'
+                              ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                              : 'bg-[#08080c] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Plantel Principal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(state.youthAcademy ?? []).length >= 8}
+                          onClick={() => setTransferDestination('CANTERA')}
+                          className={`min-h-[34px] rounded-lg text-[11px] font-medium border cursor-pointer transition-colors disabled:opacity-40 ${
+                            transferDestination === 'CANTERA'
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                              : 'bg-[#08080c] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {userClub && (userClub.divisionLevel === 1 || userClub.divisionLevel === 2)
+                            ? 'Cantera / Filial B'
+                            : 'Cantera'}
+                        </button>
                       </div>
                     </div>
 

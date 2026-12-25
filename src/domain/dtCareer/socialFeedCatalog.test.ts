@@ -321,3 +321,49 @@ test('legacy posts without archetype/feedCategory classify cleanly and accept le
   const heat = res.state.interactionsMeta?.rivalHeatByClubId?.['club-b'] ?? 0;
   assert.ok(heat > 0 && heat <= 20, `Expected moderate rival heat gain, got ${heat}`);
 });
+
+test('rival DT praise posts only offer respectful, grateful, or humble tones (never challenge_rival or banter)', async () => {
+  const { inferPostSentiment } = await import('./socialFeedCatalog');
+  assert.ok(SOCIAL_POST_TEMPLATES.length >= 70, `Expected >=70 post templates, got ${SOCIAL_POST_TEMPLATES.length}`);
+
+  const totalDtReplies = Object.values(DT_REPLY_TONE_CATALOG).reduce(
+    (sum, cfg) => sum + cfg.templates.length,
+    0
+  );
+  assert.ok(totalDtReplies >= 120, `Expected >=120 DT reply phrases, got ${totalDtReplies}`);
+
+  const praisePost: DtNewsPost = {
+    id: 'rival-praise-1',
+    type: 'NOTICIA',
+    handle: '@dt.ind',
+    authorLabel: 'DT Rodrigo Vera · IND',
+    title: 'DT Rodrigo Vera respeta a INF: "Tienen uno de los procesos más serios del campus"',
+    body: 'Destacó el trabajo del cuerpo técnico y la entrega del plantel.',
+    dateISO: '2027-04-12',
+    likes: 190,
+    commentsCount: 22,
+    tag: 'FAIR PLAY',
+    archetype: 'RIVAL_DT',
+    sentiment: 'PRAISE',
+    rivalClubId: 'club-b',
+  };
+
+  assert.equal(inferPostSentiment(praisePost), 'PRAISE');
+  const tones = getReplyToneOptionsForPost(praisePost).map((t) => t.stance);
+  assert.ok(tones.includes('respectful'));
+  assert.ok(tones.includes('thank'));
+  assert.ok(!tones.includes('challenge_rival'), 'Praise must never offer challenge_rival');
+  assert.ok(!tones.includes('banter'), 'Praise must never offer banter');
+
+  // Legacy praise post without explicit sentiment field must still infer PRAISE
+  const legacyPraise: DtNewsPost = {
+    ...praisePost,
+    id: 'rival-praise-legacy',
+    sentiment: undefined,
+  };
+  assert.equal(inferPostSentiment(legacyPraise), 'PRAISE');
+  const legacyTones = getReplyToneOptionsForPost(legacyPraise).map((t) => t.stance);
+  assert.ok(!legacyTones.includes('challenge_rival'));
+  assert.ok(!legacyTones.includes('banter'));
+});
+

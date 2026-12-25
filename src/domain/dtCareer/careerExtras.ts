@@ -26,6 +26,7 @@ import {
   reconcileClubLineup,
   validateSquadAddition,
 } from './clubValuation';
+import { MAX_CANTERA_SIZE, playerToYouthProspect } from './transfersAndAcademy';
 
 function diffDays(fromISO: string, toISO: string): number {
   const [y1, m1, d1] = fromISO.split('-').map(Number);
@@ -479,7 +480,8 @@ export function generateMechonesTrial(state: DtCareerState): DtMechonesTrial {
 
 export function signMechonCandidate(
   state: DtCareerState,
-  candidateId: string
+  candidateId: string,
+  destination: 'FIRST_TEAM' | 'CANTERA' = 'FIRST_TEAM'
 ): { state: DtCareerState; error?: string } {
   const trial = state.mechonesTrial;
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -495,6 +497,64 @@ export function signMechonCandidate(
   const cand = trial.candidates.find((c) => c.id === candidateId);
   if (!cand || cand.signed) {
     return { state, error: 'Este mechón ya fue incorporado.' };
+  }
+
+  if (destination === 'CANTERA') {
+    const currentAcademy = state.youthAcademy ?? [];
+    if (currentAcademy.length >= MAX_CANTERA_SIZE) {
+      return {
+        state,
+        error: `Cantera llena (máx. ${MAX_CANTERA_SIZE} jugadores). Promueve o libera un cupo primero.`,
+      };
+    }
+    const prospect = playerToYouthProspect(
+      { ...cand.player, teamId: userClub.id, morale: 86, fitness: 95 },
+      userClub,
+      state.currentDateISO,
+      3
+    );
+    const newsItem: DtNewsPost = {
+      id: `news-mechon-cantera-${cand.player.id}`,
+      type: 'INSTAGRAM',
+      handle: `@${userClub.sigla.toLowerCase()}.ufro`,
+      authorLabel: `${userClub.nombre} · Cantera Mechona`,
+      title: `¡Nuevo talento para la Cantera! ${cand.player.name} llega ${prospect.competingInReserve ? 'al Filial B' : 'a juveniles'}`,
+      body: `Tras brillar en las pruebas mechonas de ${userClub.carrera}, ${cand.player.name} (${cand.player.position}, ${cand.player.age} años) fue inscrito en ${prospect.competingInReserve ? 'el Filial B de Tercera División' : 'la Cantera del club'} para foguearse antes de subir al primer equipo.`,
+      dateISO: state.currentDateISO,
+      likes: 118,
+      commentsCount: 16,
+      tag: 'CANTERA',
+      archetype: 'YOUTH_ACADEMY',
+      sentiment: 'SUPPORT',
+      visualMeta: {
+        clubSigla: userClub.sigla,
+        clubEscudo: userClub.escudo,
+        clubColor: userClub.primaryColor,
+        statHighlight: `POTENCIAL ${cand.potentialHint} · ${prospect.competingInReserve ? 'FILIAL B' : 'CANTERA'}`,
+      },
+      comments: [
+        {
+          handle: '@mechones.ufro27',
+          text: `¡Buena apuesta ${cand.player.name.split(' ')[0]}! A romperla en la Cantera 🔥`,
+          likes: 14,
+        },
+      ],
+    };
+
+    return {
+      state: {
+        ...state,
+        youthAcademy: [prospect, ...currentAcademy],
+        newsFeed: [newsItem, ...state.newsFeed].slice(0, 42),
+        mechonesTrial: {
+          ...trial,
+          signedCount: trial.signedCount + 1,
+          candidates: trial.candidates.map((c) =>
+            c.id === candidateId ? { ...c, signed: true } : c
+          ),
+        },
+      },
+    };
   }
 
   const userSquad = state.players.filter((p) => p.teamId === userClub.id);
@@ -545,6 +605,8 @@ export function signMechonCandidate(
     likes: 138,
     commentsCount: 22,
     tag: 'MECHÓN',
+    archetype: 'YOUTH_ACADEMY',
+    sentiment: 'SUPPORT',
     visualMeta: {
       clubSigla: userClub.sigla,
       clubEscudo: userClub.escudo,
