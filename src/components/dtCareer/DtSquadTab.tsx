@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { EditableNumberInput } from '../shared/EditableNumberInput';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -1660,12 +1661,15 @@ export function DtSquadTab({
                     <p className="text-xs text-zinc-400">
                       Elige un número disponible (1 al 99) que no pertenezca a otro compañero.
                     </p>
-                    <input
-                      type="number"
+                    <EditableNumberInput
                       min={1}
                       max={99}
+                      ariaLabel="Dorsal del jugador"
                       value={dorsalInput}
-                      onChange={(e) => setDorsalInput(Number(e.target.value))}
+                      onCommit={(raw) => {
+                        const n = Number(raw);
+                        if (raw.trim() && Number.isFinite(n)) setDorsalInput(Math.max(1, Math.min(99, Math.round(n))));
+                      }}
                       className="w-full min-h-[44px] rounded-xl bg-[#111117] border border-white/[0.1] px-4 text-sm font-mono text-white"
                     />
                     {dorsalInput !== selectedPlayer.dorsal && usedDorsals.has(dorsalInput) && (
@@ -1761,16 +1765,14 @@ export function DtSquadTab({
                               </p>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
+                              <EditableNumberInput
                                 min={15_000}
-                                step={2_500}
+                                ariaLabel="Salario ofrecido"
                                 value={offerSalary}
-                                onChange={(e) => {
-                                  const v = Number(e.target.value);
-                                  if (!Number.isNaN(v)) setOfferSalary(Math.max(15_000, v));
+                                onCommit={(raw) => {
+                                  const v = Number(raw);
+                                  if (raw.trim() && Number.isFinite(v)) setOfferSalary(Math.max(15_000, Math.round(v)));
                                 }}
-                                aria-label="Salario ofrecido"
                                 className="w-28 min-h-[36px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
                               />
                               <button

@@ -167,3 +167,23 @@ export function getWeekdayShortLabelEs(iso: string): string {
 export function isWeekendISO(iso: string): boolean {
   return !isWeekdayISO(iso);
 }
+
+/**
+ * Ventana de transferencias de inicio de año (pretemporada):
+ * abre al inicio de la temporada y cierra exactamente 1 semana antes de la Fecha 1.
+ */
+export function getOpeningTransferWindowDates(seasonYear: number): {
+  startISO: string;
+  endISO: string;
+  leagueKickoffISO: string;
+} {
+  const startISO = snapToUfroMatchday(`${seasonYear}-03-01`, 1);
+  const leagueKickoffISO = snapToUfroMatchday(`${seasonYear}-03-15`, 1);
+  const rawEnd = addCalendarDaysUTC(leagueKickoffISO, -7);
+  return {
+    startISO,
+    endISO: rawEnd >= startISO ? rawEnd : startISO,
+    leagueKickoffISO,
+  };
+}
+

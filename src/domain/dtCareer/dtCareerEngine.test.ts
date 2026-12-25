@@ -271,12 +271,13 @@ describe('DT Career Domain Engine', () => {
     assert.equal(extCheck.valid, false);
     assert.ok(extCheck.reason?.includes('externos'));
 
-    // Negotiate a mid-season club transfer -> should queue for July transfer window
-    const targetPlayer = career.players.find(
+    // Negotiate a mid-season club transfer (outside opening preseason window) -> should queue for July transfer window
+    const midSeasonCareer = { ...career, currentDateISO: '2027-04-01' };
+    const targetPlayer = midSeasonCareer.players.find(
       (p) => p.teamId === 't-d1-1' && p.career === userClub.carrera
-    ) ?? career.players.find((p) => p.teamId === 't-d1-1')!;
+    ) ?? midSeasonCareer.players.find((p) => p.teamId === 't-d1-1')!;
     const deal = registerTransferDeal({
-      state: career,
+      state: midSeasonCareer,
       playerId: targetPlayer.id,
       fee: 80_000,
       salary: 35_000,
@@ -465,7 +466,8 @@ describe('DT Career Domain Engine', () => {
     assert.ok(offerThread, 'Should generate an incoming transfer offer thread');
     assert.ok((offerThread!.transferOfferFee ?? 0) >= 25_000);
 
-    // Accept the offer outside the transfer window: player stays until window opens
+    // Accept the offer outside both transfer windows (mid-semester): player stays until July window opens
+    career = { ...career, currentDateISO: '2027-04-01' };
     career = applyChatReplyToState(career, offerThread!.id, 'offer-accept');
     const preAgreedPlayer = career.players.find((p) => p.id === userPlayer.id)!;
     const updatedClub = career.clubs.find((c) => c.id === 't-d1-0')!;
@@ -1845,6 +1847,8 @@ describe('DT Career Domain Engine', () => {
       players,
       selectedClubId: 't-f7m-mid',
     });
+    // Move past opening preseason window so deals queue in pendingTransfers
+    career = { ...career, currentDateISO: '2027-04-01' };
     const target = career.players.find((p) => p.teamId === 't-f7m-rival' && !p.isSeleccionadoUfro)!;
     const firstDeal = registerTransferDeal({
       state: career,
@@ -1983,7 +1987,7 @@ describe('DT Career Domain Engine', () => {
     const pendingPre = preDeal.state.pendingTransfers.find((t) => t.playerId === expiringPlayer.id)!;
     assert.equal(pendingPre.fee, 0);
     assert.equal(pendingPre.isPreContract, true);
-    assert.equal(pendingPre.joinsOnDateISO, `${state.seasonYear + 1}-03-08`);
+    assert.equal(pendingPre.joinsOnDateISO, `${state.seasonYear + 1}-03-01`);
     assert.equal(
       preDeal.state.clubs.find((c) => c.id === state.userClubId)!.budget,
       budgetBeforePre,

@@ -34,7 +34,7 @@ import {
   diffDaysISO,
   formatCareerDateSpanish,
   getNextUserMatch,
-  isInTransferWindow,
+  getActiveTransferWindowInfo,
 } from '../../domain/dtCareer/seasonEngine';
 import {
   AUTHOR_ROLE_LABELS,
@@ -120,7 +120,8 @@ export function DtCentralTab({
 
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   const nextMatch = getNextUserMatch(state);
-  const inWindow = isInTransferWindow(state);
+  const twInfo = getActiveTransferWindowInfo(state);
+  const inWindow = twInfo.isOpen;
 
   const standings = userClub
     ? computeStandings(state.clubs, state.matches, userClub.divisionLevel)
@@ -373,7 +374,9 @@ export function DtCentralTab({
             </span>
             {inWindow && (
               <span className="text-emerald-400 font-medium">
-                Ventana de traspasos abierta
+                {twInfo.kind === 'OPENING'
+                  ? 'Ventana pretemporada abierta'
+                  : 'Ventana mitad de año abierta'}
               </span>
             )}
           </div>

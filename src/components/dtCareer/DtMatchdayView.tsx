@@ -28,10 +28,13 @@ import {
 } from 'lucide-react';
 import { LOGO_LIGHT_SVG } from '../../data/ufroSeed';
 import { ClubStars } from './ClubStars';
+import { DtUnifiedTacticsBoard } from './DtUnifiedTacticsBoard';
 import {
   DT_DISCIPLINE_GROUP_MAP,
+  type DtBuildUpStyleId,
   type DtCareerState,
   type DtClub,
+  type DtDefensiveApproachId,
   type DtKitPattern,
   type DtMatch,
   type DtMatchBoxScore,
@@ -146,6 +149,12 @@ export function DtMatchdayView({
   const [matchOnlyMentality, setMatchOnlyMentality] = useState<
     DtClub['tactics']['mentality']
   >(userClub.tactics.mentality);
+  const [matchOnlyBuildUp, setMatchOnlyBuildUp] = useState<DtBuildUpStyleId>(
+    userClub.tactics.buildUpStyle ?? 'BALANCED'
+  );
+  const [matchOnlyDefense, setMatchOnlyDefense] = useState<DtDefensiveApproachId>(
+    userClub.tactics.defensiveApproach ?? 'MID_BLOCK'
+  );
   const [matchOnlyTasks, setMatchOnlyTasks] = useState<Record<string, string>>(() => {
     const map: Record<string, string> = {};
     for (const t of userClub.tactics.specialTasks ?? []) {
@@ -305,6 +314,8 @@ export function DtMatchdayView({
                 ...homeClub.tactics,
                 formation: matchOnlyFormation,
                 mentality: matchOnlyMentality,
+                buildUpStyle: matchOnlyBuildUp,
+                defensiveApproach: matchOnlyDefense,
                 specialTasks: matchSpecialTasks,
               },
             }
@@ -318,6 +329,8 @@ export function DtMatchdayView({
                 ...awayClub.tactics,
                 formation: matchOnlyFormation,
                 mentality: matchOnlyMentality,
+                buildUpStyle: matchOnlyBuildUp,
+                defensiveApproach: matchOnlyDefense,
                 specialTasks: matchSpecialTasks,
               },
             }
@@ -346,7 +359,12 @@ export function DtMatchdayView({
         ? {
             ...homeClub,
             primaryColor: resolvedKits.homeColor,
-            tactics: { ...homeClub.tactics, mentality: matchOnlyMentality },
+            tactics: {
+              ...homeClub.tactics,
+              mentality: matchOnlyMentality,
+              buildUpStyle: matchOnlyBuildUp,
+              defensiveApproach: matchOnlyDefense,
+            },
           }
         : { ...homeClub, primaryColor: resolvedKits.homeColor };
     const effectiveAway: DtClub =
@@ -354,7 +372,12 @@ export function DtMatchdayView({
         ? {
             ...awayClub,
             primaryColor: resolvedKits.awayColor,
-            tactics: { ...awayClub.tactics, mentality: matchOnlyMentality },
+            tactics: {
+              ...awayClub.tactics,
+              mentality: matchOnlyMentality,
+              buildUpStyle: matchOnlyBuildUp,
+              defensiveApproach: matchOnlyDefense,
+            },
           }
         : { ...awayClub, primaryColor: resolvedKits.awayColor };
 
@@ -375,6 +398,8 @@ export function DtMatchdayView({
     awayClub,
     userSide,
     matchOnlyMentality,
+    matchOnlyBuildUp,
+    matchOnlyDefense,
     simSpeed,
     resolvedKits.homeColor,
     resolvedKits.awayColor,
@@ -1250,13 +1275,16 @@ export function DtMatchdayView({
             <MatchTacticModal
               title="Pizarra táctica previa (solo para este partido)"
               sportType={meta.sportType}
-              primaryColor={userSide === 'home' ? resolvedKits.homeColor : resolvedKits.awayColor}
               formation={matchOnlyFormation}
+              buildUpStyle={matchOnlyBuildUp}
+              defensiveApproach={matchOnlyDefense}
               starters={matchOnlyStarters}
               fullSquad={userFullSquad}
               mentality={matchOnlyMentality}
               instructionsByPlayer={matchOnlyTasks}
               onChangeFormation={handleInMatchFormationChange}
+              onChangeBuildUpStyle={setMatchOnlyBuildUp}
+              onChangeDefensiveApproach={setMatchOnlyDefense}
               onChangeMentality={setMatchOnlyMentality}
               onChangeInstruction={handleInMatchInstructionChange}
               onSwapStarters={handleInMatchSwapStarters}
@@ -2338,14 +2366,17 @@ export function DtMatchdayView({
           <MatchTacticModal
             title="Pizarra táctica en vivo (no modifica tu táctica guardada)"
             sportType={meta.sportType}
-            primaryColor={userSide === 'home' ? resolvedKits.homeColor : resolvedKits.awayColor}
             formation={matchOnlyFormation}
+            buildUpStyle={matchOnlyBuildUp}
+            defensiveApproach={matchOnlyDefense}
             starters={currentStartersForModal}
             fullSquad={userFullSquad}
             mentality={matchOnlyMentality}
             liveFitnessByPlayer={liveFitnessByPlayer}
             instructionsByPlayer={liveInstructionsByPlayer}
             onChangeFormation={handleInMatchFormationChange}
+            onChangeBuildUpStyle={setMatchOnlyBuildUp}
+            onChangeDefensiveApproach={setMatchOnlyDefense}
             onChangeMentality={setMatchOnlyMentality}
             onChangeInstruction={handleInMatchInstructionChange}
             onSwapStarters={handleInMatchSwapStarters}
@@ -2360,15 +2391,18 @@ export function DtMatchdayView({
 
 interface MatchTacticModalProps {
   title: string;
-  sportType: DtClub['disciplineGroup'] extends never ? never : import('../../types/tournament').SportType;
-  primaryColor: string;
+  sportType: import('../../types/tournament').SportType;
   formation: string;
+  buildUpStyle: DtBuildUpStyleId;
+  defensiveApproach: DtDefensiveApproachId;
   starters: DtPlayer[];
   fullSquad: DtPlayer[];
   mentality: DtClub['tactics']['mentality'];
   liveFitnessByPlayer?: Record<string, number>;
   instructionsByPlayer: Record<string, string>;
   onChangeFormation: (formation: string) => void;
+  onChangeBuildUpStyle: (style: DtBuildUpStyleId) => void;
+  onChangeDefensiveApproach: (approach: DtDefensiveApproachId) => void;
   onChangeMentality: (m: DtClub['tactics']['mentality']) => void;
   onChangeInstruction: (playerId: string, instructionId: string) => void;
   onSwapStarters: (playerAId: string, playerBId: string) => void;
@@ -2379,419 +2413,74 @@ interface MatchTacticModalProps {
 function MatchTacticModal({
   title,
   sportType,
-  primaryColor,
   formation,
+  buildUpStyle,
+  defensiveApproach,
   starters,
   fullSquad,
   mentality,
   liveFitnessByPlayer,
   instructionsByPlayer,
   onChangeFormation,
+  onChangeBuildUpStyle,
+  onChangeDefensiveApproach,
   onChangeMentality,
   onChangeInstruction,
   onSwapStarters,
   onSub,
   onClose,
 }: MatchTacticModalProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const starterIds = new Set(starters.map((s) => s.id));
-  const bench = fullSquad.filter(
-    (p) => !starterIds.has(p.id) && p.injuredDaysRemaining === 0
-  );
-
-  const formations = getSportFormations(sportType);
-  const pitchCoords = getTacticalPitchLayout(sportType, formation, starters.length);
-  const allSportInstructions = PLAYER_INSTRUCTIONS_BY_SPORT[sportType] ?? [];
-
-  const getInstruction = (p: DtPlayer, idx: number) => {
-    const slotRoleGroup = pitchCoords[idx]?.roleGroup;
-    const raw =
-      instructionsByPlayer[p.id] ||
-      getDefaultInstructionForPosition(sportType, p.position, idx, slotRoleGroup);
-    return resolvePlayerInstruction(sportType, raw, p.position, slotRoleGroup, idx);
-  };
-
-  const selectedStarterIdx = selectedId
-    ? starters.findIndex((s) => s.id === selectedId)
-    : -1;
-  const selectedStarter = selectedStarterIdx >= 0 ? starters[selectedStarterIdx] : null;
-  const selectedSlot = selectedStarterIdx >= 0 ? pitchCoords[selectedStarterIdx] : undefined;
-  const selectedCategory = selectedStarter
-    ? getInstructionCategoryForPosition(
-        sportType,
-        selectedStarter.position,
-        selectedSlot?.roleGroup,
-        selectedStarterIdx
-      )
-    : null;
-  const selectedSuggested = selectedStarter
-    ? getSuggestedInstructionsForPosition(
-        sportType,
-        selectedStarter.position,
-        selectedSlot?.roleGroup,
-        selectedStarterIdx
-      )
-    : [];
-  const selectedOtherInstructions =
-    sportType === 'futbol7'
-      ? []
-      : allSportInstructions.filter(
-          (opt) => !selectedSuggested.some((s) => s.id === opt.id)
-        );
-  const selectedBench = selectedId ? bench.find((b) => b.id === selectedId) ?? null : null;
-
-  const handleClickStarter = (starterId: string) => {
-    if (!selectedId) {
-      setSelectedId(starterId);
-      return;
-    }
-    if (selectedId === starterId) {
-      setSelectedId(null);
-      return;
-    }
-    if (starterIds.has(selectedId)) {
-      onSwapStarters(selectedId, starterId);
-      setSelectedId(null);
-      return;
-    }
-    const benchPlayer = bench.find((b) => b.id === selectedId);
-    if (benchPlayer) {
-      onSub(starterId, benchPlayer);
-      setSelectedId(null);
-    }
-  };
-
-  const handleClickBench = (benchPlayer: DtPlayer) => {
-    if (selectedStarter) {
-      onSub(selectedStarter.id, benchPlayer);
-      setSelectedId(null);
-      return;
-    }
-    setSelectedId((prev) => (prev === benchPlayer.id ? null : benchPlayer.id));
-  };
-
-  const pitchBg =
-    sportType === 'futbol7'
-      ? '#0f3f2a'
-      : sportType === 'voleibol'
-        ? '#1a2b44'
-        : '#3d2817';
-
-  const inkOnPrimary = getContrastTextColor(primaryColor);
+  const bench = fullSquad.filter((p) => !starterIds.has(p.id));
 
   return (
-    <ModalBackdrop onClose={onClose} className="z-50 p-3 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl rounded-2xl bg-[#0c0c10] border border-white/[0.14] overflow-hidden shadow-2xl my-auto">
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#a5b0ff]">
-              Dirección Técnica en Vivo · NOT F.C
+    <ModalBackdrop onClose={onClose} className="z-50 p-3 sm:p-5">
+      <div className="obsidian-card rounded-2xl max-w-6xl w-full max-h-[92vh] overflow-y-auto border border-white/[0.12] bg-[#08080c] p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div>
+            <h3 className="text-sm sm:text-base font-semibold text-white">{title}</h3>
+            <p className="text-[11px] text-zinc-400">
+              Misma pizarra táctica de NOT F.C · Toca titular y suplente para cambiar en un clic.
             </p>
-            <h3 className="text-sm font-semibold text-white truncate">{title}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Cerrar pizarra táctica"
-            className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4 max-h-[82vh] overflow-y-auto">
-          {/* Top Bar: Formation + Mentality + Interaction Hint */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#111117] border border-white/[0.08] p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div>
-                <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-                  Formación
-                </label>
-                <select
-                  value={formation}
-                  onChange={(e) => onChangeFormation(e.target.value)}
-                  className="min-h-[38px] rounded-lg bg-[#09090d] border border-white/[0.12] px-3 text-xs font-semibold text-white"
-                >
-                  {formations.map((f) => (
-                    <option key={f} value={f} className="bg-[#09090d]">
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <span className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-                  Mentalidad
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {(['Defensiva', 'Equilibrada', 'Ofensiva'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => onChangeMentality(m)}
-                      className={`min-h-[38px] px-3 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
-                        mentality === m
-                          ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
-                          : 'bg-[#09090d] border-white/[0.08] text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="text-[11px] text-zinc-300 flex items-center gap-2">
-              <ArrowLeftRight className="w-3.5 h-3.5 text-[#a5b0ff] shrink-0" />
-              <span>
-                {selectedStarter
-                  ? `Seleccionado #${selectedStarter.dorsal} (${selectedStarter.position}): toca otro titular para permutar, un suplente para sustituir, o edita su rol abajo.`
-                  : selectedBench
-                    ? `Suplente #${selectedBench.dorsal} listo: toca un titular en la cancha para realizar el cambio.`
-                    : 'Toca un jugador en la cancha para ver su rol, permutar zona o hacer un cambio.'}
-              </span>
-            </div>
-          </div>
-
-          {/* Main 2D Pitch + Right Sidebar (Instruction Editor + Bench) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* LEFT: Interactive 2D Pitch */}
-            <div className="lg:col-span-7">
-              <div
-                className="relative w-full aspect-[4/4.6] sm:aspect-[5/4] rounded-xl overflow-hidden border border-white/[0.14]"
-                style={{ backgroundColor: pitchBg }}
-              >
-                <svg
-                  viewBox="0 0 100 100"
-                  preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full opacity-35 pointer-events-none"
-                >
-                  <rect x="4" y="4" width="92" height="92" fill="none" stroke="#ffffff" strokeWidth="0.7" />
-                  <line x1="4" y1="50" x2="96" y2="50" stroke="#ffffff" strokeWidth="0.6" />
-                  {sportType === 'futbol7' && (
-                    <>
-                      <circle cx="50" cy="50" r="10" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                      <rect x="26" y="4" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                      <rect x="26" y="82" width="48" height="14" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                    </>
-                  )}
-                  {(sportType === 'basquetbol' || sportType === 'basquetbol3x3') && (
-                    <>
-                      <circle cx="50" cy="50" r="9" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                      <rect x="34" y="4" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                      <rect x="34" y="78" width="32" height="18" fill="none" stroke="#ffffff" strokeWidth="0.6" />
-                    </>
-                  )}
-                  {sportType === 'voleibol' && (
-                    <>
-                      <line x1="4" y1="34" x2="96" y2="34" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
-                      <line x1="4" y1="66" x2="96" y2="66" stroke="#ffffff" strokeWidth="0.5" strokeDasharray="2 2" />
-                    </>
-                  )}
-                </svg>
-
-                {/* Direction indicator */}
-                <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-black/55 text-[9px] font-bold uppercase tracking-widest text-white/80 pointer-events-none">
-                  Ataque ↑
-                </span>
-
-                {starters.map((p, idx) => {
-                  const coord = pitchCoords[idx] ?? { x: 50, y: 50, label: p.position };
-                  const isSelected = selectedId === p.id;
-                  const fit = liveFitnessByPlayer?.[p.id] ?? p.fitness;
-                  const inst = getInstruction(p, idx);
-                  const fitColor =
-                    fit >= 65 ? 'bg-emerald-400' : fit >= 45 ? 'bg-amber-400' : 'bg-rose-400';
-
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleClickStarter(p.id)}
-                      style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 group cursor-pointer"
-                    >
-                      <div className="relative">
-                        <div
-                          style={{
-                            backgroundColor: isSelected ? '#ffffff' : primaryColor,
-                            color: isSelected ? '#050507' : inkOnPrimary,
-                          }}
-                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 flex flex-col items-center justify-center shadow-lg transition-transform ${
-                            isSelected
-                              ? 'border-[#c8ceff] scale-110 ring-2 ring-[#707ef9]'
-                              : 'border-white/85 group-hover:scale-105'
-                          }`}
-                        >
-                          <span className="text-xs font-mono font-bold leading-none tabular-nums">
-                            {p.dorsal}
-                          </span>
-                          <span className="text-[9px] font-mono opacity-90 leading-none mt-0.5 tabular-nums">
-                            {p.ovr}
-                          </span>
-                        </div>
-                        <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded bg-black/90 border border-white/25 text-[8px] font-black text-amber-300 uppercase leading-none">
-                          {p.position}
-                        </span>
-                      </div>
-
-                      {/* Name + Slot */}
-                      <span className="px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-semibold text-white max-w-[106px] truncate leading-tight">
-                        {p.name.split(' ')[0]} · {coord.label ?? p.position}
-                      </span>
-
-                      {/* Live Fitness Bar */}
-                      <div className="w-12 h-1 rounded-full bg-black/70 overflow-hidden">
-                        <div className={`h-full ${fitColor}`} style={{ width: `${Math.max(10, Math.min(100, fit))}%` }} />
-                      </div>
-
-                      {/* Instruction Badge */}
-                      <span className="px-1.5 py-0.5 rounded bg-[#707ef9]/35 border border-[#707ef9]/60 text-[8px] font-bold text-[#e2e6ff] max-w-[104px] truncate leading-tight">
-                        {inst.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* RIGHT: Selected Starter Instruction Picker + Bench */}
-            <div className="lg:col-span-5 space-y-3.5">
-              {/* Inline Custom Instruction Panel for Selected Starter */}
-              {selectedStarter ? (
-                <div className="rounded-xl bg-[#121426] border border-[#707ef9]/50 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">
-                        #{selectedStarter.dorsal} {selectedStarter.name}
-                      </p>
-                      <p className="text-[11px] text-zinc-300 tabular-nums">
-                        Posición: <strong className="text-amber-300">{selectedStarter.position}</strong> · OVR {selectedStarter.ovr} · Físico {liveFitnessByPlayer?.[selectedStarter.id] ?? selectedStarter.fitness}%
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(null)}
-                      className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded bg-white/5 cursor-pointer"
-                    >
-                      Quitar sel.
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-[#a5b0ff] mb-1">
-                      {selectedCategory
-                        ? `Instrucción de ${getCategoryDisplayLabel(sportType, selectedCategory)} (${selectedSuggested.length})`
-                        : 'Instrucción individual en cancha'}
-                    </label>
-                    <select
-                      value={getInstruction(selectedStarter, selectedStarterIdx).id}
-                      onChange={(e) =>
-                        onChangeInstruction(selectedStarter.id, e.target.value)
-                      }
-                      className="w-full min-h-[38px] rounded-lg bg-[#09090d] border border-white/[0.15] px-3 text-xs text-white"
-                    >
-                      <optgroup
-                        label={
-                          selectedCategory
-                            ? `${getCategoryDisplayLabel(sportType, selectedCategory)} (${selectedSuggested.length} roles)`
-                            : `Recomendadas (${selectedSlot?.label ?? selectedStarter.position})`
-                        }
-                        className="bg-[#09090d]"
-                      >
-                        {selectedSuggested.map((opt) => (
-                          <option key={opt.id} value={opt.id} className="bg-[#09090d]">
-                            {opt.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                      {selectedOtherInstructions.length > 0 && (
-                        <optgroup label="Otras instrucciones" className="bg-[#09090d]">
-                          {selectedOtherInstructions.map((opt) => (
-                            <option key={opt.id} value={opt.id} className="bg-[#09090d]">
-                              {opt.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                    <p className="text-[11px] text-zinc-400 mt-1.5 leading-snug">
-                      {getInstruction(selectedStarter, selectedStarterIdx).description}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 text-xs text-zinc-400">
-                  Toca cualquier jugador en la cancha para cambiar su instrucción táctica, permutar su posición con un compañero o reemplazarlo por un suplente.
-                </div>
-              )}
-
-              {/* Bench Panel */}
-              <div className="rounded-xl bg-[#111117] border border-white/[0.08] overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
-                  <p className="text-xs font-semibold text-white">Banca de Suplentes</p>
-                  <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                    {bench.length} disp.
-                  </span>
-                </div>
-                <div className="divide-y divide-white/[0.06] max-h-[280px] overflow-y-auto">
-                  {bench.length === 0 ? (
-                    <p className="text-xs text-zinc-500 p-4">Sin suplentes disponibles.</p>
-                  ) : (
-                    bench.map((p) => {
-                      const isSel = selectedId === p.id;
-                      const readyToSub = Boolean(selectedStarter);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => handleClickBench(p)}
-                          className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                            isSel
-                              ? 'bg-[#707ef9]/25 text-white'
-                              : readyToSub
-                                ? 'hover:bg-emerald-500/15 text-zinc-100'
-                                : 'hover:bg-white/[0.04] text-zinc-200'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-black text-amber-300 uppercase shrink-0">
-                              {p.position}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="font-medium text-white truncate">
-                                #{p.dorsal} {p.name}
-                              </p>
-                              <p className="text-[10px] text-zinc-400 tabular-nums">
-                                Físico {p.fitness}%{readyToSub ? ' · Toca para ingresar' : ''}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
-                            {p.ovr}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-2 border-t border-white/[0.08]">
+        <DtUnifiedTacticsBoard
+          mode="live"
+          sportType={sportType}
+          formation={formation}
+          buildUpStyle={buildUpStyle}
+          defensiveApproach={defensiveApproach}
+          mentality={mentality}
+          starters={starters}
+          bench={bench}
+          liveFitnessByPlayer={liveFitnessByPlayer}
+          instructionsByPlayer={instructionsByPlayer}
+          onChangeFormation={onChangeFormation}
+          onChangeBuildUpStyle={onChangeBuildUpStyle}
+          onChangeDefensiveApproach={onChangeDefensiveApproach}
+          onChangeMentality={onChangeMentality}
+          onSwapStarters={onSwapStarters}
+          onSubPlayer={onSub}
+          onChangeInstruction={onChangeInstruction}
+          leftFooter={
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] px-6 rounded-full bg-white hover:bg-zinc-200 text-[#050507] text-xs font-bold cursor-pointer"
+              className="w-full min-h-[40px] rounded-xl bg-[#707ef9] hover:bg-[#5e6cf0] text-white text-xs font-semibold cursor-pointer transition-colors"
             >
-              Aplicar y reanudar partido
+              Aplicar y reanudar
             </button>
-          </div>
-        </div>
+          }
+        />
       </div>
     </ModalBackdrop>
   );

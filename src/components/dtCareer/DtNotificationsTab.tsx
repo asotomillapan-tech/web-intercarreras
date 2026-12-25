@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { EditableNumberInput } from '../shared/EditableNumberInput';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -406,24 +407,22 @@ export function DtNotificationsTab({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="number"
+                          <EditableNumberInput
                             min={activeThread.transferOfferFee + 5_000}
-                            step={5_000}
+                            ariaLabel="Monto de contraoferta en pesos chilenos"
                             value={currentCustomCounter}
-                            onChange={(e) => {
-                              const parsed = Number(e.target.value);
-                              if (!Number.isNaN(parsed)) {
+                            onCommit={(raw) => {
+                              const parsed = Number(raw);
+                              if (raw.trim() && Number.isFinite(parsed)) {
                                 setCustomCounterByThread((prev) => ({
                                   ...prev,
                                   [activeThread.id]: Math.max(
                                     activeThread.transferOfferFee! + 5_000,
-                                    parsed
+                                    Math.round(parsed)
                                   ),
                                 }));
                               }
                             }}
-                            aria-label="Monto de contraoferta en pesos chilenos"
                             className="w-36 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-3 text-xs font-mono text-white tabular-nums"
                           />
                           {[10_000, 25_000, 50_000].map((inc) => (

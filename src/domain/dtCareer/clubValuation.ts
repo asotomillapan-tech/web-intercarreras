@@ -1483,10 +1483,7 @@ export function generateFreshmanPlayer(params: {
   const seed = hashSeed(params.seedKey);
   const positions = getSportPositions(params.sportType);
   const position = params.position ?? positions[seed % positions.length];
-  let dorsal = 1 + (seed % 32);
-  while (params.usedDorsals.has(dorsal)) {
-    dorsal = (dorsal % 99) + 1;
-  }
+  const dorsal = pickRealisticDorsal(position, params.usedDorsals);
   params.usedDorsals.add(dorsal);
 
   const divBase = params.divisionLevel === 1 ? 68 : params.divisionLevel === 2 ? 65 : 62;
@@ -2210,8 +2207,7 @@ export function buildDisciplineUniverse(
           ? Math.max(ovr, Math.min(99, Math.round(manualOverride.potential)))
           : computedPotential;
 
-      let dorsal = raw.dorsal || idx + 1;
-      while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+      const dorsal = pickRealisticDorsal(pos, usedDorsals, raw.dorsal || undefined);
       usedDorsals.add(dorsal);
 
       const marketValue = computePlayerMarketValue(ovr, age, potential);
@@ -2277,10 +2273,6 @@ export function buildDisciplineUniverse(
     const synthFloor = divLevel === 1 ? 66 : divLevel === 2 ? 63 : 60;
     const synthCeil = divLevel === 1 ? 80 : divLevel === 2 ? 76 : 73;
     while (clubSquad.length < minPlayable) {
-      let dorsal = 1 + synthIdx;
-      while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
-      usedDorsals.add(dorsal);
-
       const gkCount = clubSquad.filter((p) => p.position === 'POR').length;
       const needPos =
         meta.sportType === 'futbol7'
@@ -2290,6 +2282,8 @@ export function buildDisciplineUniverse(
               ? 'POR'
               : f7OutfieldCycle[synthIdx % f7OutfieldCycle.length]
           : positions[synthIdx % positions.length];
+      const dorsal = pickRealisticDorsal(needPos, usedDorsals);
+      usedDorsals.add(dorsal);
       const seed = hashSeed(`${team.id}-synth-${synthIdx}`);
       // Spread synthetic starters/rotation players across a cohesive -5 .. +2 curve
       const tierOffset =
@@ -2817,6 +2811,159 @@ export function getReigningTotyYear(
   }
   return null;
 }
+
+export const CURRENT_DORSAL_MIGRATION_VERSION = 1;
+
+export const DORSAL_POOLS_BY_ROLE: Record<'GK' | 'DEF' | 'MED' | 'FWD', number[]> = {
+  GK: [1, 13, 25],
+  DEF: [2, 3, 4, 12, 14],
+  MED: [5, 6, 8, 16, 18, 21],
+  FWD: [7, 9, 10, 11, 17, 19, 20],
+};
+
+const SECONDARY_DORSAL_POOL = [
+  15, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+];
+
+export function getDorsalRoleForPosition(position: string): 'GK' | 'DEF' | 'MED' | 'FWD' {
+  const pos = (position || '').trim().toUpperCase();
+  if (pos === 'POR' || pos === 'ARQ' || pos === 'GK' || pos.includes('ARQUER') || pos.includes('PORTER')) {
+    return 'GK';
+  }
+  if (
+    pos === 'DEF' ||
+    pos === 'DFC' ||
+    pos === 'LI' ||
+    pos === 'LD' ||
+    pos === 'LAT' ||
+    pos === 'LTI' ||
+    pos === 'LTD' ||
+    pos === 'CAR' ||
+    pos === 'CI' ||
+    pos === 'CD' ||
+    pos === 'CIE' ||
+    pos.includes('DEF') ||
+    pos.includes('LATERAL')
+  ) {
+    return 'DEF';
+  }
+  if (
+    pos === 'DEL' ||
+    pos === 'DC' ||
+    pos === 'SD' ||
+    pos === 'EI' ||
+    pos === 'ED' ||
+    pos === 'EXT' ||
+    pos === 'ATA' ||
+    pos === 'PIV' ||
+    pos === 'MP' ||
+    pos.includes('DELAN') ||
+    pos.includes('EXTREM')
+  ) {
+    return 'FWD';
+  }
+  return 'MED';
+}
+
+export function getDorsalPoolForPosition(position: string): number[] {
+  return DORSAL_POOLS_BY_ROLE[getDorsalRoleForPosition(position)];
+}
+
+/**
+ * Picks a realistic dorsal number for `position` without colliding with `usedDorsals`.
+ * Preserves `preferredDorsal` only if it is available and belongs to the player's position pool.
+ */
+export function pickRealisticDorsal(
+  position: string,
+  usedDorsals: Set<number>,
+  preferredDorsal?: number
+): number {
+  const pool = getDorsalPoolForPosition(position);
+  if (
+    preferredDorsal !== undefined &&
+    Number.isInteger(preferredDorsal) &&
+    preferredDorsal >= 1 &&
+    preferredDorsal <= 99 &&
+    pool.includes(preferredDorsal) &&
+    !usedDorsals.has(preferredDorsal)
+  ) {
+    return preferredDorsal;
+  }
+  for (const num of pool) {
+    if (!usedDorsals.has(num)) return num;
+  }
+  for (const num of SECONDARY_DORSAL_POOL) {
+    if (!usedDorsals.has(num)) return num;
+  }
+  for (let num = 1; num <= 99; num += 1) {
+    if (!usedDorsals.has(num)) return num;
+  }
+  return 99;
+}
+
+const DORSAL_ROLE_PRIORITY: Record<DtPlayerRole, number> = {
+  Estrella: 0,
+  Titular: 1,
+  Rotación: 2,
+  Promesa: 3,
+};
+
+/**
+ * Reassigns realistic unique dorsals for a single club squad grouped by position priority.
+ * Higher-hierarchy / higher-OVR players receive primary numbers first.
+ */
+export function reassignClubDorsalsByPosition(clubPlayers: DtPlayer[]): DtPlayer[] {
+  const ordered = [...clubPlayers].sort((a, b) => {
+    const rDiff = (DORSAL_ROLE_PRIORITY[a.role] ?? 9) - (DORSAL_ROLE_PRIORITY[b.role] ?? 9);
+    if (rDiff !== 0) return rDiff;
+    if (b.ovr !== a.ovr) return b.ovr - a.ovr;
+    return a.id.localeCompare(b.id);
+  });
+  const used = new Set<number>();
+  const assignedById = new Map<string, number>();
+
+  for (const p of ordered) {
+    const dorsal = pickRealisticDorsal(p.position, used, p.dorsal);
+    used.add(dorsal);
+    assignedById.set(p.id, dorsal);
+  }
+
+  return clubPlayers.map((p) => {
+    const next = assignedById.get(p.id);
+    return next !== undefined && next !== p.dorsal ? { ...p, dorsal: next } : p;
+  });
+}
+
+/**
+ * Reassigns realistic unique dorsals for every club in `players` (leaves `FREE_AGENT` untouched).
+ */
+export function reassignAllClubDorsals(players: DtPlayer[]): DtPlayer[] {
+  const byTeam = new Map<string, DtPlayer[]>();
+  for (const p of players) {
+    if (!p.teamId || p.teamId === 'FREE_AGENT') continue;
+    const list = byTeam.get(p.teamId);
+    if (list) list.push(p);
+    else byTeam.set(p.teamId, [p]);
+  }
+
+  const nextDorsalById = new Map<string, number>();
+  for (const squad of byTeam.values()) {
+    const updated = reassignClubDorsalsByPosition(squad);
+    for (const p of updated) nextDorsalById.set(p.id, p.dorsal);
+  }
+
+  let changed = false;
+  const result = players.map((p) => {
+    const next = nextDorsalById.get(p.id);
+    if (next !== undefined && next !== p.dorsal) {
+      changed = true;
+      return { ...p, dorsal: next };
+    }
+    return p;
+  });
+  return changed ? result : players;
+}
+
 
 
 

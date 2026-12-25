@@ -17,9 +17,11 @@ import {
   formatClp,
   getClubAverageOvr,
   getDivisionLabel,
+  pickRealisticDorsal,
   reconcileClubLineup,
 } from './clubValuation';
 import { computeExpectedPlayerRole } from './playStyles';
+import { getOpeningTransferWindowDates } from './ufroCalendar';
 import {
   buildDtCareerSummaryText,
   buildDtScoreBreakdown,
@@ -1220,15 +1222,23 @@ export function applyChatReplyToState(
 
     if (targetPlayer && buyerClub && !alreadyPendingSale) {
       const completeSale = (finalFee: number): { immediate: boolean; joinsOnDateISO: string } => {
-        const inWindow =
+        const openingWin = getOpeningTransferWindowDates(state.seasonYear);
+        const openingStart = state.openingTransferWindowStartISO ?? openingWin.startISO;
+        const openingEnd = state.openingTransferWindowEndISO ?? openingWin.endISO;
+        const inOpening =
+          state.currentDateISO >= openingStart && state.currentDateISO <= openingEnd;
+        const inMidYear =
           state.currentDateISO >= state.transferWindowStartISO &&
           state.currentDateISO <= state.transferWindowEndISO;
+        const inWindow = inOpening || inMidYear;
 
         if (!inWindow) {
           const joinsOnDateISO =
-            state.currentDateISO < state.transferWindowStartISO
-              ? state.transferWindowStartISO
-              : `${state.seasonYear + 1}-03-08`;
+            state.currentDateISO < openingStart
+              ? openingStart
+              : state.currentDateISO < state.transferWindowStartISO
+                ? state.transferWindowStartISO
+                : getOpeningTransferWindowDates(state.seasonYear + 1).startISO;
 
           // Clear transferListed/wantToLeave while keeping player in squad until window opens
           nextPlayers = nextPlayers.map((p) =>
@@ -1303,8 +1313,7 @@ export function applyChatReplyToState(
         const buyerDorsals = new Set(
           nextPlayers.filter((p) => p.teamId === buyerClub.id).map((p) => p.dorsal)
         );
-        let nextDorsal = targetPlayer.dorsal;
-        while (buyerDorsals.has(nextDorsal)) nextDorsal = (nextDorsal % 99) + 1;
+        const nextDorsal = pickRealisticDorsal(targetPlayer.position, buyerDorsals, targetPlayer.dorsal);
 
         nextPlayers = nextPlayers.map((p) =>
           p.id === targetPlayer.id

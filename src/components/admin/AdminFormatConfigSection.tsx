@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { EditableNumberInput } from '../shared/EditableNumberInput';
 import { CheckCircle2, Power, RefreshCw, Sliders } from 'lucide-react';
 import { DISCIPLINES, DISCIPLINE_MAP } from '../../data/ufroSeed';
 import type {
@@ -277,18 +278,17 @@ export function AdminFormatConfigSection({
               <label htmlFor="cfg-cupos" className="block text-xs text-zinc-400 mb-1.5">
                 Cupos máximos
               </label>
-              <input
+              <EditableNumberInput
                 id="cfg-cupos"
-                type="number"
                 min={4}
                 max={80}
                 value={draftConfig.maxCupos}
-                onChange={(e) =>
-                  setDraftConfig((c) => ({
-                    ...c,
-                    maxCupos: Math.max(4, Number(e.target.value) || 4),
-                  }))
-                }
+                onCommit={(raw) => {
+                  const n = Number(raw);
+                  if (raw.trim() && Number.isFinite(n)) {
+                    setDraftConfig((c) => ({ ...c, maxCupos: Math.max(4, Math.min(80, Math.round(n))) }));
+                  }
+                }}
                 className="w-full rounded-xl bg-[#101016] border border-white/[0.1] px-3 py-2 text-sm text-white tabular-nums focus:outline-none focus:border-[#707ef9]"
               />
             </div>
@@ -297,18 +297,17 @@ export function AdminFormatConfigSection({
               <label htmlFor="cfg-grupos" className="block text-xs text-zinc-400 mb-1.5">
                 Grupos equitativos
               </label>
-              <input
+              <EditableNumberInput
                 id="cfg-grupos"
-                type="number"
                 min={1}
                 max={12}
                 value={draftConfig.numGrupos}
-                onChange={(e) =>
-                  setDraftConfig((c) => ({
-                    ...c,
-                    numGrupos: Math.max(1, Math.min(12, Number(e.target.value) || 1)),
-                  }))
-                }
+                onCommit={(raw) => {
+                  const n = Number(raw);
+                  if (raw.trim() && Number.isFinite(n)) {
+                    setDraftConfig((c) => ({ ...c, numGrupos: Math.max(1, Math.min(12, Math.round(n))) }));
+                  }
+                }}
                 className="w-full rounded-xl bg-[#101016] border border-white/[0.1] px-3 py-2 text-sm text-white tabular-nums focus:outline-none focus:border-[#707ef9]"
               />
             </div>
@@ -317,21 +316,20 @@ export function AdminFormatConfigSection({
               <label htmlFor="cfg-clasif" className="block text-xs text-zinc-400 mb-1.5">
                 Clasificados por grupo
               </label>
-              <input
+              <EditableNumberInput
                 id="cfg-clasif"
-                type="number"
                 min={1}
                 max={4}
                 value={draftConfig.clasificadosPorGrupo}
-                onChange={(e) =>
-                  setDraftConfig((c) => ({
-                    ...c,
-                    clasificadosPorGrupo: Math.max(
-                      1,
-                      Math.min(4, Number(e.target.value) || 1)
-                    ),
-                  }))
-                }
+                onCommit={(raw) => {
+                  const n = Number(raw);
+                  if (raw.trim() && Number.isFinite(n)) {
+                    setDraftConfig((c) => ({
+                      ...c,
+                      clasificadosPorGrupo: Math.max(1, Math.min(4, Math.round(n))),
+                    }));
+                  }
+                }}
                 className="w-full rounded-xl bg-[#101016] border border-white/[0.1] px-3 py-2 text-sm text-white tabular-nums focus:outline-none focus:border-[#707ef9]"
               />
             </div>
@@ -383,18 +381,20 @@ export function AdminFormatConfigSection({
               <label htmlFor="cfg-max-tr" className="block text-xs text-zinc-400 mb-1.5">
                 Máx. transferencias
               </label>
-              <input
+              <EditableNumberInput
                 id="cfg-max-tr"
-                type="number"
                 min={0}
                 max={5}
                 value={draftConfig.maxTransferenciasPorEquipo}
-                onChange={(e) =>
-                  setDraftConfig((c) => ({
-                    ...c,
-                    maxTransferenciasPorEquipo: Math.max(0, Number(e.target.value) || 0),
-                  }))
-                }
+                onCommit={(raw) => {
+                  const n = Number(raw);
+                  if (raw.trim() && Number.isFinite(n)) {
+                    setDraftConfig((c) => ({
+                      ...c,
+                      maxTransferenciasPorEquipo: Math.max(0, Math.min(5, Math.round(n))),
+                    }));
+                  }
+                }}
                 className="w-full rounded-xl bg-[#101016] border border-white/[0.1] px-3 py-2 text-sm text-white tabular-nums focus:outline-none focus:border-[#707ef9]"
               />
             </div>

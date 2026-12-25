@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EditableNumberInput } from '../shared/EditableNumberInput';
 import {
   AlertCircle,
   CheckCircle2,
@@ -95,6 +96,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   );
 
   const [draft, setDraft] = useState<OvrCalibrationConfig>(persistedConfig);
+  const draftRef = useRef<OvrCalibrationConfig>(persistedConfig);
   const [valuationPlayers, setValuationPlayers] = useState<Player[] | null>(null);
   const [awardsSummary, setAwardsSummary] = useState<DtValuationAwardsSummary | null>(null);
   const [loadingContext, setLoadingContext] = useState(true);
@@ -110,8 +112,17 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   const [clearOverridesOnAuto, setClearOverridesOnAuto] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
+  draftRef.current = draft;
+
+  const updateDraft = (updater: (prev: OvrCalibrationConfig) => OvrCalibrationConfig) => {
+    const next = updater(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+  };
+
   // Sync draft when server-saved config changes externally
   useEffect(() => {
+    draftRef.current = persistedConfig;
     setDraft(persistedConfig);
   }, [persistedConfig]);
 
@@ -295,8 +306,8 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
 
   const updateDivBound = (divKey: DivKey, field: keyof OvrDivisionBounds, rawVal: string) => {
     const parsed = Number(rawVal);
-    if (!Number.isFinite(parsed)) return;
-    setDraft((prev) =>
+    if (!rawVal.trim() || !Number.isFinite(parsed)) return;
+    updateDraft((prev) =>
       normalizeOvrCalibrationConfig({
         ...prev,
         divisions: {
@@ -354,7 +365,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
 
   const handleSetManualOvr = (playerId: string, nextOvr: number) => {
     const clampedOvr = Math.max(40, Math.min(99, Math.round(nextOvr)));
-    setDraft((prev) => {
+    updateDraft((prev) => {
       const existing = prev.manualOverrides[playerId];
       return {
         ...prev,
@@ -375,7 +386,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
 
   const handleSetManualPotential = (playerId: string, rawVal: string, currentOvr: number) => {
     const trimmed = rawVal.trim();
-    setDraft((prev) => {
+    updateDraft((prev) => {
       const existing = prev.manualOverrides[playerId];
       if (!trimmed) {
         if (!existing) return prev;
@@ -410,7 +421,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
 
   const handleSetManualAge = (playerId: string, rawVal: string, currentOvr: number) => {
     const trimmed = rawVal.trim();
-    setDraft((prev) => {
+    updateDraft((prev) => {
       const existing = prev.manualOverrides[playerId];
       if (!trimmed) {
         if (!existing) return prev;
@@ -445,7 +456,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   };
 
   const handleResetPlayer = (playerId: string) => {
-    setDraft((prev) => {
+    updateDraft((prev) => {
       if (!prev.manualOverrides[playerId]) return prev;
       const nextOverrides = { ...prev.manualOverrides };
       delete nextOverrides[playerId];
@@ -455,7 +466,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   };
 
   const handleClearAllOverrides = () => {
-    setDraft((prev) => ({ ...prev, manualOverrides: {} }));
+    updateDraft((prev) => ({ ...prev, manualOverrides: {} }));
     setBanner({
       kind: 'ok',
       text: 'Todos los ajustes manuales fueron revertidos en vista previa. Guarda para aplicar.',
@@ -463,11 +474,11 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   };
 
   const handleResetDefaults = () => {
-    setDraft({
+    updateDraft((prev) => ({
       ...DEFAULT_OVR_CALIBRATION_CONFIG,
-      revision: draft.revision,
+      revision: prev.revision,
       manualOverrides: {},
-    });
+    }));
     setBanner({
       kind: 'ok',
       text: 'Valores por defecto restaurados en vista previa. Guarda para aplicar.',
@@ -478,7 +489,8 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
     setSaving(true);
     setBanner(null);
     try {
-      const saved = await onSaveOvrConfig(draft);
+      const saved = await onSaveOvrConfig(draftRef.current);
+      draftRef.current = saved;
       setDraft(saved);
       setBanner({
         kind: 'ok',
@@ -736,12 +748,12 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                     {BOUND_FIELDS.map((field) => (
                       <label key={field.key} className="space-y-1">
                         <span className="block text-[10px] text-zinc-400">{field.label}</span>
-                        <input
-                          type="number"
+                        <EditableNumberInput
                           min={40}
                           max={99}
+                          ariaLabel={`${div.label} - ${field.label}`}
                           value={bounds[field.key]}
-                          onChange={(e) => updateDivBound(div.key, field.key, e.target.value)}
+                          onCommit={(raw) => updateDivBound(div.key, field.key, raw)}
                           className="w-full rounded-lg bg-[#0c0c10] border border-white/[0.1] px-2.5 py-1.5 text-xs text-white tabular-nums font-semibold focus:outline-none focus:border-[#707ef9]"
                         />
                       </label>
@@ -953,14 +965,14 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                           >
                             <Minus className="w-3 h-3" />
                           </button>
-                          <input
-                            type="number"
+                          <EditableNumberInput
                             min={40}
                             max={99}
+                            ariaLabel={`OVR de ${player.name}`}
                             value={player.ovr}
-                            onChange={(e) => {
-                              const n = Number(e.target.value);
-                              if (Number.isFinite(n)) handleSetManualOvr(player.id, n);
+                            onCommit={(raw) => {
+                              const n = Number(raw);
+                              if (raw.trim() && Number.isFinite(n)) handleSetManualOvr(player.id, n);
                             }}
                             className="w-12 rounded-lg bg-[#101016] border border-white/[0.1] py-1 text-center text-xs text-white font-semibold tabular-nums focus:outline-none focus:border-[#707ef9]"
                           />
@@ -976,14 +988,15 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="flex items-center justify-center">
-                          <input
-                            type="number"
+                          <EditableNumberInput
                             min={player.ovr}
                             max={99}
+                            allowEmpty
+                            ariaLabel={`Potencial manual de ${player.name}`}
                             placeholder={String(autoPot)}
                             value={manual?.potential ?? ''}
-                            onChange={(e) =>
-                              handleSetManualPotential(player.id, e.target.value, player.ovr)
+                            onCommit={(raw) =>
+                              handleSetManualPotential(player.id, raw, player.ovr)
                             }
                             className="w-14 rounded-lg bg-[#101016] border border-white/[0.1] py-1 text-center text-xs text-zinc-200 placeholder:text-zinc-500 tabular-nums focus:outline-none focus:border-[#707ef9]"
                           />
@@ -1009,15 +1022,15 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
                               >
                                 <Minus className="w-3 h-3" />
                               </button>
-                              <input
-                                type="number"
+                              <EditableNumberInput
                                 min={15}
                                 max={45}
-                                aria-label={`Edad manual de ${player.name}`}
+                                allowEmpty
+                                ariaLabel={`Edad manual de ${player.name}`}
                                 placeholder={String(autoP?.age ?? player.age)}
                                 value={manual?.age ?? ''}
-                                onChange={(e) =>
-                                  handleSetManualAge(player.id, e.target.value, player.ovr)
+                                onCommit={(raw) =>
+                                  handleSetManualAge(player.id, raw, player.ovr)
                                 }
                                 className={`w-12 rounded-lg border py-1 text-center text-xs tabular-nums focus:outline-none focus:border-[#707ef9] ${
                                   manual?.age !== undefined

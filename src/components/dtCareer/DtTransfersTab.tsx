@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { EditableNumberInput } from '../shared/EditableNumberInput';
 import {
   ArrowDown,
   ArrowUp,
@@ -30,7 +31,7 @@ import {
   evaluateClubTransferOffer,
   evaluatePlayerContractOffer,
 } from '../../domain/dtCareer/narrativeEngine';
-import { isInTransferWindow } from '../../domain/dtCareer/seasonEngine';
+import { getActiveTransferWindowInfo } from '../../domain/dtCareer/seasonEngine';
 import {
   getPlayerScoutDisplay,
   getPlayerScoutLevel,
@@ -296,11 +297,9 @@ export function DtTransfersTab({
   ]);
 
   const positions = getSportPositions(meta.sportType);
-  const inWindow = isInTransferWindow(state);
-  const nextWindowDateISO =
-    state.currentDateISO < state.transferWindowStartISO
-      ? state.transferWindowStartISO
-      : `${state.seasonYear + 1}-03-08`;
+  const twInfo = getActiveTransferWindowInfo(state);
+  const inWindow = twInfo.isOpen;
+  const nextWindowDateISO = twInfo.nextOpenISO;
 
   const triggerNotice = (text: string, isError = false) => {
     setNotice({ text, isError });
@@ -724,7 +723,9 @@ export function DtTransfersTab({
           </div>
           <div className="hidden md:block text-xs text-zinc-400">
             {inWindow ? (
-              <span className="text-emerald-400">Ventana abierta · Llegada inmediata</span>
+              <span className="text-emerald-400">
+                {twInfo.kind === 'OPENING' ? 'Ventana inicio de año' : 'Ventana mitad de año'} abierta · Cierra {twInfo.endISO}
+              </span>
             ) : (
               <span>Próxima ventana: {nextWindowDateISO} · Libres al instante</span>
             )}
@@ -916,24 +917,34 @@ export function DtTransfersTab({
 
                 <label className="space-y-1">
                   <span className="text-[11px] text-zinc-400">Edad mín.</span>
-                  <input
-                    type="number"
+                  <EditableNumberInput
                     min={16}
                     max={activeInstructions.maxAge}
+                    ariaLabel="Edad mínima de ojeo"
                     value={activeInstructions.minAge}
-                    onChange={(e) => updateInstruction({ minAge: Math.max(16, Number(e.target.value) || 17) })}
+                    onCommit={(raw) => {
+                      const n = Number(raw);
+                      if (raw.trim() && Number.isFinite(n)) {
+                        updateInstruction({ minAge: Math.max(16, Math.min(activeInstructions.maxAge, Math.round(n))) });
+                      }
+                    }}
                     className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 font-mono text-xs text-white tabular-nums"
                   />
                 </label>
 
                 <label className="space-y-1">
                   <span className="text-[11px] text-zinc-400">Edad máx.</span>
-                  <input
-                    type="number"
+                  <EditableNumberInput
                     min={activeInstructions.minAge}
                     max={35}
+                    ariaLabel="Edad máxima de ojeo"
                     value={activeInstructions.maxAge}
-                    onChange={(e) => updateInstruction({ maxAge: Math.min(35, Number(e.target.value) || 26) })}
+                    onCommit={(raw) => {
+                      const n = Number(raw);
+                      if (raw.trim() && Number.isFinite(n)) {
+                        updateInstruction({ maxAge: Math.max(activeInstructions.minAge, Math.min(35, Math.round(n))) });
+                      }
+                    }}
                     className="w-full min-h-[36px] rounded-lg bg-[#111117] border border-white/[0.1] px-2.5 font-mono text-xs text-white tabular-nums"
                   />
                 </label>
@@ -1104,23 +1115,31 @@ export function DtTransfersTab({
                   ))}
               </select>
               <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
+                <EditableNumberInput
                   min={16}
                   max={maxAge}
+                  ariaLabel="Edad mínima"
                   value={minAge}
-                  onChange={(e) => setMinAge(Math.max(16, Number(e.target.value) || 17))}
-                  aria-label="Edad mínima"
+                  onCommit={(raw) => {
+                    const n = Number(raw);
+                    if (raw.trim() && Number.isFinite(n)) {
+                      setMinAge(Math.max(16, Math.min(maxAge, Math.round(n))));
+                    }
+                  }}
                   className="w-full min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2 font-mono text-xs text-white tabular-nums"
                 />
                 <span className="text-zinc-500 text-xs">–</span>
-                <input
-                  type="number"
+                <EditableNumberInput
                   min={minAge}
                   max={35}
+                  ariaLabel="Edad máxima"
                   value={maxAge}
-                  onChange={(e) => setMaxAge(Math.min(35, Number(e.target.value) || 26))}
-                  aria-label="Edad máxima"
+                  onCommit={(raw) => {
+                    const n = Number(raw);
+                    if (raw.trim() && Number.isFinite(n)) {
+                      setMaxAge(Math.max(minAge, Math.min(35, Math.round(n))));
+                    }
+                  }}
                   className="w-full min-h-[38px] rounded-lg bg-[#111117] border border-white/[0.1] px-2 font-mono text-xs text-white tabular-nums"
                 />
               </div>
@@ -1325,16 +1344,14 @@ export function DtTransfersTab({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
+                          <EditableNumberInput
                             min={10_000}
-                            step={5_000}
+                            ariaLabel="Monto fijo de traspaso"
                             value={offerFee}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              if (!Number.isNaN(val)) setOfferFee(Math.max(10_000, val));
+                            onCommit={(raw) => {
+                              const val = Number(raw);
+                              if (raw.trim() && Number.isFinite(val)) setOfferFee(Math.max(10_000, Math.round(val)));
                             }}
-                            aria-label="Monto fijo de traspaso"
                             className="w-32 min-h-[38px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
                           />
                           <button
@@ -1470,16 +1487,14 @@ export function DtTransfersTab({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
+                          <EditableNumberInput
                             min={15_000}
-                            step={2_500}
+                            ariaLabel="Salario semestral"
                             value={offerSalary}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              if (!Number.isNaN(val)) setOfferSalary(Math.max(15_000, val));
+                            onCommit={(raw) => {
+                              const val = Number(raw);
+                              if (raw.trim() && Number.isFinite(val)) setOfferSalary(Math.max(15_000, Math.round(val)));
                             }}
-                            aria-label="Salario semestral"
                             className="w-28 min-h-[36px] rounded-lg bg-[#08080c] border border-white/[0.12] px-2.5 text-xs font-mono text-white tabular-nums"
                           />
                           <button

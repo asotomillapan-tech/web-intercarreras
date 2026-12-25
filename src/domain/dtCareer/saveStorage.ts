@@ -7,12 +7,15 @@ import {
   type DtPlayer,
 } from './types';
 import {
+  CURRENT_DORSAL_MIGRATION_VERSION,
   buildDefaultTacticalPresets,
   pickContrastingAwayColor,
+  reassignAllClubDorsals,
   reconcileClubLineup,
 } from './clubValuation';
 import { formatCareerDateSpanish } from './seasonEngine';
 import { generateMechonesTrial } from './careerExtras';
+import { getOpeningTransferWindowDates } from './ufroCalendar';
 
 export type DtSaveSlotNumber = 1 | 2 | 3;
 
@@ -230,10 +233,21 @@ export function hydrateCareerState(
 
     const uClub =
       hydratedClubs.find((c) => c.id === parsed.userClubId) ?? hydratedClubs[0];
+    const shouldMigrateDorsals =
+      (parsed.dorsalMigrationVersion ?? 0) < CURRENT_DORSAL_MIGRATION_VERSION;
+    const migratedPlayers = shouldMigrateDorsals
+      ? reassignAllClubDorsals(parsedPlayers)
+      : parsedPlayers;
+    const openingWin = getOpeningTransferWindowDates(parsed.seasonYear || 2027);
     const hydrated: DtCareerState = {
       ...parsed,
+      openingTransferWindowStartISO:
+        parsed.openingTransferWindowStartISO ?? openingWin.startISO,
+      openingTransferWindowEndISO:
+        parsed.openingTransferWindowEndISO ?? openingWin.endISO,
+      dorsalMigrationVersion: CURRENT_DORSAL_MIGRATION_VERSION,
       clubs: hydratedClubs,
-      players: parsedPlayers,
+      players: migratedPlayers,
       matches: Array.isArray(parsed.matches) ? parsed.matches : [],
       threads: Array.isArray(parsed.threads) ? parsed.threads : [],
       newsFeed: Array.isArray(parsed.newsFeed) ? parsed.newsFeed : [],

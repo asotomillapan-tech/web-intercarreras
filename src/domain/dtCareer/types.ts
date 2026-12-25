@@ -956,6 +956,11 @@ export interface DtCareerState {
   seasonStage: DtSeasonStage;
   transferWindowStartISO: string;
   transferWindowEndISO: string;
+  /** Preseason opening transfer window (start of season until 1 week before Fecha 1). */
+  openingTransferWindowStartISO?: string;
+  openingTransferWindowEndISO?: string;
+  /** One-time migration version for realistic position-based player dorsals. */
+  dorsalMigrationVersion?: number;
   manager: DtManagerProfile;
   userClubId: string;
   clubs: DtClub[];

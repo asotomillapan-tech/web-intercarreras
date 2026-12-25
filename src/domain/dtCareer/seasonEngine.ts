@@ -32,6 +32,7 @@ import {
   getCareerYearsTotal,
   getClubAverageOvr,
   getDivisionLabel,
+  pickRealisticDorsal,
   reconcileClubLineup,
   validateSquadAddition,
 } from './clubValuation';
@@ -56,6 +57,7 @@ import {
   playerToYouthProspect,
 } from './transfersAndAcademy';
 import {
+  getOpeningTransferWindowDates,
   getPreseasonFriendlyDates,
   getUfroRecessPeriods,
   snapToUfroMatchday,
@@ -419,8 +421,23 @@ export function buildSeasonCalendarEvents(
     detail: r.detail,
   }));
 
+  const openingWin = getOpeningTransferWindowDates(seasonYear);
   const events: DtCalendarEvent[] = [
     ...recessEvents,
+    {
+      id: `ev-tw-pre-open-${seasonYear}`,
+      dateISO: openingWin.startISO,
+      title: 'Apertura Ventana Inicio de Año (Pretemporada)',
+      type: 'TRANSFER_WINDOW',
+      detail: 'Mercado abierto durante la pretemporada hasta 1 semana antes del inicio del campeonato intercarreras.',
+    },
+    {
+      id: `ev-tw-pre-close-${seasonYear}`,
+      dateISO: openingWin.endISO,
+      title: 'Cierre Ventana Inicio de Año',
+      type: 'TRANSFER_WINDOW',
+      detail: 'Último día para incorporar refuerzos antes de la Fecha 1 (1 semana previa al torneo).',
+    },
     {
       id: `ev-fenaude-clas-${seasonYear}`,
       dateISO: snapToUfroMatchday(`${seasonYear}-04-15`, 1),
@@ -438,14 +455,14 @@ export function buildSeasonCalendarEvents(
     {
       id: `ev-tw-open-${seasonYear}`,
       dateISO: snapToUfroMatchday(`${seasonYear}-07-20`, 1),
-      title: 'Apertura Ventana de Traspasos (1 semana)',
+      title: 'Apertura Ventana de Mitad de Año (1 semana)',
       type: 'TRANSFER_WINDOW',
       detail: 'Llegan los fichajes pactados y puedes inscribir refuerzos inmediatos antes de Playoffs.',
     },
     {
       id: `ev-tw-close-${seasonYear}`,
       dateISO: snapToUfroMatchday(`${seasonYear}-07-27`, 1),
-      title: 'Cierre Ventana de Traspasos',
+      title: 'Cierre Ventana de Mitad de Año',
       type: 'TRANSFER_WINDOW',
       detail: 'Último día para reforzar planteles de cara al segundo semestre.',
     },
@@ -926,6 +943,9 @@ export function createNewCareerState(params: {
     currentDateISO: startDateISO,
     transferWindowStartISO: `${seasonYear}-07-20`,
     transferWindowEndISO: `${seasonYear}-07-27`,
+    openingTransferWindowStartISO: getOpeningTransferWindowDates(seasonYear).startISO,
+    openingTransferWindowEndISO: getOpeningTransferWindowDates(seasonYear).endISO,
+    dorsalMigrationVersion: 1,
     manager,
     userClubId: userClub.id,
     clubs,
@@ -1006,11 +1026,59 @@ export function getNextUserMatch(state: DtCareerState): DtMatch | null {
   return upcoming[0] ?? null;
 }
 
+export interface ActiveTransferWindowInfo {
+  isOpen: boolean;
+  kind: 'OPENING' | 'MID_YEAR' | null;
+  startISO: string | null;
+  endISO: string | null;
+  nextOpenISO: string;
+}
+
+export function getActiveTransferWindowInfo(state: DtCareerState): ActiveTransferWindowInfo {
+  const defaultOpening = getOpeningTransferWindowDates(state.seasonYear);
+  const openingStart = state.openingTransferWindowStartISO ?? defaultOpening.startISO;
+  const openingEnd = state.openingTransferWindowEndISO ?? defaultOpening.endISO;
+  const midStart = state.transferWindowStartISO;
+  const midEnd = state.transferWindowEndISO;
+  const today = state.currentDateISO;
+
+  if (today >= openingStart && today <= openingEnd) {
+    return {
+      isOpen: true,
+      kind: 'OPENING',
+      startISO: openingStart,
+      endISO: openingEnd,
+      nextOpenISO: midStart,
+    };
+  }
+  if (today >= midStart && today <= midEnd) {
+    return {
+      isOpen: true,
+      kind: 'MID_YEAR',
+      startISO: midStart,
+      endISO: midEnd,
+      nextOpenISO: getOpeningTransferWindowDates(state.seasonYear + 1).startISO,
+    };
+  }
+
+  const nextOpenISO =
+    today < openingStart
+      ? openingStart
+      : today < midStart
+        ? midStart
+        : getOpeningTransferWindowDates(state.seasonYear + 1).startISO;
+
+  return {
+    isOpen: false,
+    kind: null,
+    startISO: null,
+    endISO: null,
+    nextOpenISO,
+  };
+}
+
 export function isInTransferWindow(state: DtCareerState): boolean {
-  return (
-    state.currentDateISO >= state.transferWindowStartISO &&
-    state.currentDateISO <= state.transferWindowEndISO
-  );
+  return getActiveTransferWindowInfo(state).isOpen;
 }
 
 function getClubStarters(club: DtClub, players: DtPlayer[], count: number): DtPlayer[] {
@@ -2345,8 +2413,7 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
       if (tr.swapPlayerId && fromClubObj) {
         nextPlayers = nextPlayers.map((p) => {
           if (p.id !== tr.swapPlayerId) return p;
-          let dorsal = p.dorsal;
-          while (swapDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          const dorsal = pickRealisticDorsal(p.position, swapDorsals, p.dorsal);
           return {
             ...p,
             teamId: fromClubObj.id,
@@ -2361,8 +2428,7 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
     } else {
       nextPlayers = nextPlayers.map((p) => {
         if (p.id === tr.playerId) {
-          let dorsal = p.dorsal;
-          while (existingDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          const dorsal = pickRealisticDorsal(p.position, existingDorsals, p.dorsal);
           return {
             ...p,
             teamId: tr.toClubId,
@@ -2378,8 +2444,7 @@ function executeDueTransfers(state: DtCareerState): DtCareerState {
           };
         }
         if (tr.swapPlayerId && p.id === tr.swapPlayerId && fromClubObj) {
-          let dorsal = p.dorsal;
-          while (swapDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+          const dorsal = pickRealisticDorsal(p.position, swapDorsals, p.dorsal);
           return {
             ...p,
             teamId: fromClubObj.id,
@@ -3426,15 +3491,14 @@ export function registerTransferDeal(params: {
   }
 
   const fromClub = state.clubs.find((c) => c.id === player.teamId);
-  const immediate =
-    !isPreContract && (isInTransferWindow(state) || player.teamId === 'FREE_AGENT');
+  const twInfo = getActiveTransferWindowInfo(state);
+  const immediate = !isPreContract && (twInfo.isOpen || player.teamId === 'FREE_AGENT');
+  const nextOpeningStart = getOpeningTransferWindowDates(state.seasonYear + 1).startISO;
   const joinsOnDateISO = isPreContract
-    ? `${state.seasonYear + 1}-03-08`
+    ? nextOpeningStart
     : immediate
       ? state.currentDateISO
-      : state.currentDateISO < state.transferWindowStartISO
-        ? state.transferWindowStartISO
-        : `${state.seasonYear + 1}-03-08`;
+      : twInfo.nextOpenISO;
 
   const deal: DtPendingTransfer = {
     id: `tr-${Date.now()}-${player.id}`,
@@ -3812,6 +3876,9 @@ export function startNextSeason(
     currentDateISO: startDateISO,
     transferWindowStartISO: `${nextYear}-07-20`,
     transferWindowEndISO: `${nextYear}-07-27`,
+    openingTransferWindowStartISO: getOpeningTransferWindowDates(nextYear).startISO,
+    openingTransferWindowEndISO: getOpeningTransferWindowDates(nextYear).endISO,
+    dorsalMigrationVersion: 1,
     manager: nextManager,
     userClubId: userClub.id,
     clubs: nextClubs,

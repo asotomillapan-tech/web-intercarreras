@@ -6,9 +6,23 @@ import {
   F7_FORMATION_PROFILES,
   getFormationSlotsForPhase,
 } from './tacticsCatalog';
-import { buildDisciplineUniverse, getReigningTotyYear, getSportFormations } from './clubValuation';
+import {
+  buildDisciplineUniverse,
+  DORSAL_POOLS_BY_ROLE,
+  getDorsalPoolForPosition,
+  getReigningTotyYear,
+  getSportFormations,
+  pickRealisticDorsal,
+  reassignAllClubDorsals,
+} from './clubValuation';
 import { createLiveMatchSim, scoreF7PassCandidate, stepLiveMatchSim } from './matchSimEngine';
-import { createNewCareerState, registerTransferDeal } from './seasonEngine';
+import {
+  createNewCareerState,
+  getActiveTransferWindowInfo,
+  isInTransferWindow,
+  registerTransferDeal,
+} from './seasonEngine';
+import { getOpeningTransferWindowDates } from './ufroCalendar';
 import { signMechonCandidate } from './careerExtras';
 import { isEligibleForCantera, sendPlayerToCantera } from './transfersAndAcademy';
 import type { Match, Player, Team } from '../../types/tournament';
@@ -356,4 +370,78 @@ test('getReigningTotyYear marks only reigning TOTY winners per season and ignore
   // During 2028 without 2027 awardsHistory: old 2026 tag must not stick
   assert.equal(getReigningTotyYear(toty26, 2028, []), null);
 });
+
+test('opening preseason transfer window opens at start of year and closes 1 week before Fecha 1', () => {
+  const win2027 = getOpeningTransferWindowDates(2027);
+  assert.equal(win2027.startISO, '2027-03-01');
+  assert.equal(win2027.leagueKickoffISO, '2027-03-15');
+  assert.equal(win2027.endISO, '2027-03-08');
+
+  const career = createSampleF7Career();
+  // On day 1 of preseason (2027-03-01), window is OPEN and club deals execute immediately
+  assert.equal(isInTransferWindow(career), true);
+  assert.equal(getActiveTransferWindowInfo(career).kind, 'OPENING');
+
+  const rival = career.clubs.find((c) => c.id !== career.userClubId)!;
+  const target = career.players.find((p) => p.teamId === rival.id)!;
+  const userClub = career.clubs.find((c) => c.id === career.userClubId)!;
+  const richCareer = {
+    ...career,
+    clubs: career.clubs.map((c) => (c.id === userClub.id ? { ...c, budget: 900_000 } : c)),
+  };
+  const immediateDeal = registerTransferDeal({
+    state: richCareer,
+    playerId: target.id,
+    fee: 40_000,
+    salary: 20_000,
+    role: 'Rotación',
+  });
+  assert.equal(immediateDeal.error, undefined);
+  assert.equal(immediateDeal.immediate, true);
+
+  // Day after opening window closes (2027-03-09): CLOSED until mid-year July window
+  const closedState = { ...career, currentDateISO: '2027-03-09' };
+  assert.equal(isInTransferWindow(closedState), false);
+  assert.equal(getActiveTransferWindowInfo(closedState).nextOpenISO, career.transferWindowStartISO);
+
+  // Mid-year window (2027-07-20 .. 2027-07-27): OPEN
+  const midYearState = { ...career, currentDateISO: '2027-07-22' };
+  assert.equal(isInTransferWindow(midYearState), true);
+  assert.equal(getActiveTransferWindowInfo(midYearState).kind, 'MID_YEAR');
+});
+
+test('realistic position-based dorsal pools assign unique iconic numbers and migrate saved squads', () => {
+  assert.deepEqual(DORSAL_POOLS_BY_ROLE.GK, [1, 13, 25]);
+  assert.deepEqual(DORSAL_POOLS_BY_ROLE.DEF, [2, 3, 4, 12, 14]);
+  assert.deepEqual(DORSAL_POOLS_BY_ROLE.MED, [5, 6, 8, 16, 18, 21]);
+  assert.deepEqual(DORSAL_POOLS_BY_ROLE.FWD, [7, 9, 10, 11, 17, 19, 20]);
+
+  const used = new Set<number>();
+  assert.equal(pickRealisticDorsal('POR', used, 9), 1); // wrong pool ignored -> #1
+  used.add(1);
+  assert.equal(pickRealisticDorsal('POR', used, 13), 13);
+  used.add(13);
+  assert.equal(pickRealisticDorsal('POR', used, 99), 25);
+
+  const career = createSampleF7Career();
+  // Scramble dorsals like a legacy save (e.g., GK wearing #9, FWD wearing #1)
+  const scrambled = career.players.map((p) => {
+    if (p.teamId !== career.userClubId) return p;
+    if (p.position === 'POR') return { ...p, dorsal: 9 };
+    if (p.position === 'DEL') return { ...p, dorsal: 1 };
+    if (p.position === 'DEF') return { ...p, dorsal: 10 };
+    return { ...p, dorsal: 2 };
+  });
+  const migrated = reassignAllClubDorsals(scrambled);
+  const migratedUserSquad = migrated.filter((p) => p.teamId === career.userClubId);
+
+  const seen = new Set<number>();
+  for (const p of migratedUserSquad) {
+    assert.ok(!seen.has(p.dorsal), `Duplicate dorsal #${p.dorsal}`);
+    seen.add(p.dorsal);
+    const pool = getDorsalPoolForPosition(p.position);
+    assert.ok(pool.includes(p.dorsal), `Player ${p.name} (${p.position}) got #${p.dorsal}, expected in [${pool.join(',')}]`);
+  }
+});
+
 

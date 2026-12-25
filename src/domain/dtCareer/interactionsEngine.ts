@@ -16,6 +16,7 @@ import {
   formatClp,
   getClubAverageOvr,
   getPlayerFormInfo,
+  pickRealisticDorsal,
   reconcileClubLineup,
 } from './clubValuation';
 
@@ -2544,11 +2545,9 @@ export function resolveDeadlineDayDeal(
 
   let nextPlayers = [...state.players];
   let nextClubs = [...state.clubs];
-  const pickFreeDorsal = (clubId: string, preferred: number) => {
+  const pickFreeDorsal = (clubId: string, position: string, preferred: number) => {
     const used = new Set(nextPlayers.filter((p) => p.teamId === clubId).map((p) => p.dorsal));
-    let d = preferred;
-    while (used.has(d)) d = (d % 99) + 1;
-    return d;
+    return pickRealisticDorsal(position, used, preferred);
   };
 
   const otherClub = nextClubs.find((c) => c.id === deal.otherClubId);
@@ -2560,7 +2559,7 @@ export function resolveDeadlineDayDeal(
       (p) => p.id === deal.outgoingPlayerId && p.teamId === userClub.id
     );
     if (!outP) return { state, error: 'El jugador ya no pertenece a tu plantel.' };
-    const nextDorsal = pickFreeDorsal(otherClub.id, outP.dorsal);
+    const nextDorsal = pickFreeDorsal(otherClub.id, outP.position, outP.dorsal);
     nextPlayers = nextPlayers.map((p) =>
       p.id === outP.id
         ? {
@@ -2591,8 +2590,8 @@ export function resolveDeadlineDayDeal(
     if (!outP || !inP) {
       return { state, error: 'Uno de los jugadores del trueque ya no está disponible.' };
     }
-    const outDorsal = pickFreeDorsal(otherClub.id, outP.dorsal);
-    const inDorsal = pickFreeDorsal(userClub.id, inP.dorsal);
+    const outDorsal = pickFreeDorsal(otherClub.id, outP.position, outP.dorsal);
+    const inDorsal = pickFreeDorsal(userClub.id, inP.position, inP.dorsal);
     nextPlayers = nextPlayers.map((p) => {
       if (p.id === outP.id) {
         return {
@@ -2629,7 +2628,7 @@ export function resolveDeadlineDayDeal(
     if (currentUserSquad.length >= meta.maxSquadSize) {
       return { state, error: `Tu plantel ya alcanzó el cupo máximo (${meta.maxSquadSize}).` };
     }
-    const inDorsal = pickFreeDorsal(userClub.id, inP.dorsal);
+    const inDorsal = pickFreeDorsal(userClub.id, inP.position, inP.dorsal);
     nextPlayers = nextPlayers.map((p) =>
       p.id === inP.id
         ? {

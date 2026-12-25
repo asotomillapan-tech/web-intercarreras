@@ -23,6 +23,7 @@ import {
   getClubAverageOvr,
   getDivisionLabel,
   getSportPositions,
+  pickRealisticDorsal,
   reconcileClubLineup,
   validateSquadAddition,
 } from './clubValuation';
@@ -569,8 +570,7 @@ export function signMechonCandidate(
   }
 
   const usedDorsals = new Set(userSquad.map((p) => p.dorsal));
-  let dorsal = cand.player.dorsal;
-  while (usedDorsals.has(dorsal)) dorsal = (dorsal % 99) + 1;
+  const dorsal = pickRealisticDorsal(cand.player.position, usedDorsals, cand.player.dorsal);
 
   const signedPlayer: DtPlayer = {
     ...cand.player,
@@ -2236,8 +2236,7 @@ export function loanPlayerToLowerDivision(
   const destDorsals = new Set(
     state.players.filter((p) => p.teamId === destClub.id).map((p) => p.dorsal)
   );
-  let nextDorsal = player.dorsal;
-  while (destDorsals.has(nextDorsal)) nextDorsal = (nextDorsal % 99) + 1;
+  const nextDorsal = pickRealisticDorsal(player.position, destDorsals, player.dorsal);
 
   const nextPlayers = state.players.map((p) =>
     p.id === player.id
