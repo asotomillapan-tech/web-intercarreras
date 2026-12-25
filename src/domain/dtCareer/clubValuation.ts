@@ -27,6 +27,7 @@ import {
   type DtPlayer,
   type DtPlayerAttributes,
   type DtPlayerRole,
+  type DtSeasonAwards,
   type DtSpecialTask,
   type DtTacticalPreset,
   type DtTactics,
@@ -2791,5 +2792,31 @@ export function syncCareerRealPlayerAges(
     players: nextPlayers,
   };
 }
+
+/**
+ * Returns the TOTY edition year if the player is a reigning TOTY winner for `seasonYear`
+ * (e.g., TOTY 2026 winners are highlighted during 2027; TOTY 2027 winners during 2028).
+ * Non-TOTY award tags such as "Premiado 2026" or "Finalista TOTY" always return `null`.
+ */
+export function getReigningTotyYear(
+  player: Pick<DtPlayer, 'id' | 'toty2026Tag'>,
+  seasonYear: number,
+  awardsHistory?: DtSeasonAwards[]
+): number | null {
+  const targetTotyYear = seasonYear - 1;
+  if (awardsHistory && awardsHistory.length > 0) {
+    const edition = awardsHistory.find((a) => a.seasonYear === targetTotyYear);
+    if (edition) {
+      return edition.toty.some((entry) => entry.playerId === player.id)
+        ? targetTotyYear
+        : null;
+    }
+  }
+  if (targetTotyYear === 2026 && player.toty2026Tag === 'TOTY 2026') {
+    return 2026;
+  }
+  return null;
+}
+
 
 

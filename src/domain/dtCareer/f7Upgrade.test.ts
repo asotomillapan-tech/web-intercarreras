@@ -6,7 +6,7 @@ import {
   F7_FORMATION_PROFILES,
   getFormationSlotsForPhase,
 } from './tacticsCatalog';
-import { buildDisciplineUniverse, getSportFormations } from './clubValuation';
+import { buildDisciplineUniverse, getReigningTotyYear, getSportFormations } from './clubValuation';
 import { createLiveMatchSim, scoreF7PassCandidate, stepLiveMatchSim } from './matchSimEngine';
 import { createNewCareerState, registerTransferDeal } from './seasonEngine';
 import { signMechonCandidate } from './careerExtras';
@@ -305,3 +305,55 @@ test('bidirectional Cantera: enforces sub-21 / Promesa rule, Mechones destinatio
     assert.ok((trRes.state.youthAcademy ?? []).some((y) => y.name === targetFA.name));
   }
 });
+
+test('getReigningTotyYear marks only reigning TOTY winners per season and ignores non-TOTY tags', () => {
+  const toty26 = { id: 'p-toty-26', toty2026Tag: 'TOTY 2026' };
+  const premiado26 = { id: 'p-prem-26', toty2026Tag: 'Premiado 2026' };
+  const finalist26 = { id: 'p-fin-26', toty2026Tag: 'Finalista TOTY' };
+  const toty27 = { id: 'p-toty-27', toty2026Tag: undefined };
+
+  // During 2027 with no awardsHistory: only TOTY 2026 winners are crowned
+  assert.equal(getReigningTotyYear(toty26, 2027, []), 2026);
+  assert.equal(getReigningTotyYear(premiado26, 2027, []), null);
+  assert.equal(getReigningTotyYear(finalist26, 2027, []), null);
+  assert.equal(getReigningTotyYear(toty27, 2027, []), null);
+
+  // During 2028 with 2027 Gala recorded: only 2027 TOTY winners are crowned
+  const awardsHistory = [
+    {
+      seasonYear: 2027,
+      toty: [
+        {
+          playerId: 'p-toty-27',
+          playerName: 'Nuevo Crack',
+          dorsal: 9,
+          clubId: 'c1',
+          clubName: 'Nuevo Club',
+          clubSigla: 'NC',
+          position: 'DEL',
+          slotLabel: 'DEL',
+          ovr: 82,
+          pj: 14,
+          avgRating: 7.9,
+          goalsOrPoints: 18,
+          assistsOrRebounds: 6,
+          isUserClub: true,
+        },
+      ],
+      mvp: null,
+      topScorer: null,
+      bestDefender: null,
+      bestYoungster: null,
+      bestManagerName: 'DT Test',
+      bestManagerClub: 'NC',
+      userAwardBonusPoints: 10,
+    },
+  ];
+  assert.equal(getReigningTotyYear(toty27, 2028, awardsHistory), 2027);
+  assert.equal(getReigningTotyYear(toty26, 2028, awardsHistory), null);
+  assert.equal(getReigningTotyYear(premiado26, 2028, awardsHistory), null);
+
+  // During 2028 without 2027 awardsHistory: old 2026 tag must not stick
+  assert.equal(getReigningTotyYear(toty26, 2028, []), null);
+});
+

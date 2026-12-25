@@ -32,6 +32,7 @@ import {
   formatClp,
   getClubAverageOvr,
   getPlayerFormInfo,
+  getReigningTotyYear,
   getSportPositions,
 } from '../../domain/dtCareer/clubValuation';
 import { evaluatePlayerContractOffer } from '../../domain/dtCareer/narrativeEngine';
@@ -45,6 +46,34 @@ import {
 import { isEligibleForCantera, MAX_CANTERA_SIZE } from '../../domain/dtCareer/transfersAndAcademy';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 import { ClubStars } from './ClubStars';
+
+function TotyCrownIcon({ year }: { year: number }) {
+  return (
+    <span
+      className="inline-flex items-center shrink-0"
+      title={`TOTY ${year}`}
+      aria-label={`TOTY ${year}`}
+    >
+      <svg
+        width="13"
+        height="13"
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className="drop-shadow-[0_0_4px_rgba(251,191,36,0.45)]"
+      >
+        <path
+          d="M3 17.5L2 7L7.5 11.5L12 5L16.5 11.5L22 7L21 17.5H3Z"
+          fill="#fbbf24"
+          stroke="#fde68a"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <rect x="3" y="19" width="18" height="2" rx="1" fill="#f59e0b" />
+      </svg>
+    </span>
+  );
+}
 
 interface DtSquadTabProps {
   state: DtCareerState;
@@ -684,11 +713,10 @@ export function DtSquadTab({
                     <td className="py-3.5 px-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-white">{p.name}</span>
-                        {p.toty2026Tag && (
-                          <span className="text-[9px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300">
-                            {p.toty2026Tag}
-                          </span>
-                        )}
+                        {(() => {
+                          const totyYear = getReigningTotyYear(p, state.seasonYear, state.awardsHistory);
+                          return totyYear !== null ? <TotyCrownIcon year={totyYear} /> : null;
+                        })()}
                         {p.isSeleccionadoUfro && (
                           <span className="text-[10px] font-mono text-sky-300">UFRO</span>
                         )}
