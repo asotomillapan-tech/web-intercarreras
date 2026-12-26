@@ -703,6 +703,24 @@ export interface DtNewsVisualMeta {
   rivalEscudo?: string;
   scoreLabel?: string;
   statHighlight?: string;
+  badgeKind?: 'RESULT' | 'STREAK' | 'TRANSFER' | 'CLASSIC' | 'TOTY' | 'POLL' | 'RUMOR';
+  metricLabel?: string;
+  metricValue?: string;
+}
+
+export interface DtNewsPollOption {
+  id: string;
+  label: string;
+  votes: number;
+  fanDelta?: number;
+  moraleDelta?: number;
+  effectHint?: string;
+}
+
+export interface DtNewsPoll {
+  question: string;
+  options: DtNewsPollOption[];
+  userVotedOptionId?: string;
 }
 
 export type DtNewsSentiment =
@@ -726,6 +744,7 @@ export interface DtNewsPost {
   commentsCount: number;
   tag: string;
   visualMeta?: DtNewsVisualMeta;
+  poll?: DtNewsPoll;
   comments?: DtNewsComment[];
   likedByDt?: boolean;
   dtReplied?: boolean;

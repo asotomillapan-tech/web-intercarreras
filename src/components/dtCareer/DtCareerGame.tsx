@@ -106,6 +106,7 @@ import {
   toggleNewsCommentLike,
   toggleNewsPostLike,
 } from '../../domain/dtCareer/interactionsEngine';
+import { voteNewsPoll } from '../../domain/dtCareer/feedEnhancements';
 import { quickSimMatch, type LiveMatchSimState } from '../../domain/dtCareer/matchSimEngine';
 import {
   buildCompactSlotSummary,
@@ -1461,6 +1462,15 @@ export function DtCareerGame({
               onSetPreseasonPlan={(planId) =>
                 updateCareer((prev) => ({ ...prev, preseasonPlanId: planId }))
               }
+              onVotePoll={(postId, optionId) => {
+                let out: { summary?: string; error?: string } = {};
+                updateCareer((prev) => {
+                  const res = voteNewsPoll(prev, postId, optionId);
+                  out = { summary: res.summary, error: res.error };
+                  return res.state;
+                });
+                return out;
+              }}
               onResolveDeadlineDeal={(dealId, accept) => {
                 let out: { message?: string; error?: string } = {};
                 updateCareer((prev) => {

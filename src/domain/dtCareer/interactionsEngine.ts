@@ -25,6 +25,7 @@ import {
   resolveDtFeedReply,
   type FeedReplyStance,
 } from './socialFeedCatalog';
+import { buildAuthorCounterReply, getDisplayNewsFeed } from './feedEnhancements';
 
 export { type FeedReplyStance } from './socialFeedCatalog';
 export {
@@ -1514,11 +1515,14 @@ export function applyPlayerOneOnOneTalk(
 // ---------------------------------------------------------------------------
 
 export function toggleNewsPostLike(state: DtCareerState, postId: string): DtCareerState {
-  const exists = state.newsFeed.some((p) => p.id === postId);
+  const baseFeed = state.newsFeed.some((p) => p.id === postId)
+    ? state.newsFeed
+    : getDisplayNewsFeed(state);
+  const exists = baseFeed.some((p) => p.id === postId);
   if (!exists) return state;
   return {
     ...state,
-    newsFeed: state.newsFeed.map((p) => {
+    newsFeed: baseFeed.map((p) => {
       if (p.id !== postId) return p;
       const nextLiked = !p.likedByDt;
       return {
@@ -1535,13 +1539,16 @@ export function toggleNewsCommentLike(
   postId: string,
   commentIndex: number
 ): DtCareerState {
-  const post = state.newsFeed.find((p) => p.id === postId);
+  const baseFeed = state.newsFeed.some((p) => p.id === postId)
+    ? state.newsFeed
+    : getDisplayNewsFeed(state);
+  const post = baseFeed.find((p) => p.id === postId);
   if (!post || !post.comments || commentIndex < 0 || commentIndex >= post.comments.length) {
     return state;
   }
   return {
     ...state,
-    newsFeed: state.newsFeed.map((p) => {
+    newsFeed: baseFeed.map((p) => {
       if (p.id !== postId || !p.comments) return p;
       const nextComments = p.comments.map((cm, idx) => {
         if (idx !== commentIndex) return cm;
@@ -1562,7 +1569,10 @@ export function replyToNewsPostAsDt(
   postId: string,
   stance: FeedReplyStance
 ): { state: DtCareerState; effectLabel?: string; error?: string } {
-  const post = state.newsFeed.find((p) => p.id === postId);
+  const baseFeed = state.newsFeed.some((p) => p.id === postId)
+    ? state.newsFeed
+    : getDisplayNewsFeed(state);
+  const post = baseFeed.find((p) => p.id === postId);
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
   if (!post || !userClub) return { state, error: 'Publicación no encontrada.' };
   if (post.dtReplied) return { state, error: 'Ya comentaste esta publicación.' };
@@ -1581,9 +1591,19 @@ export function replyToNewsPostAsDt(
     rivalDt,
   });
 
-  const added = [resolved.dtComment, ...resolved.followUpComments];
+  const alreadyHasAuthorReply = resolved.followUpComments.some(
+    (cm) => cm.handle.toLowerCase() === post.handle.toLowerCase()
+  );
+  const authorCounterReply = alreadyHasAuthorReply
+    ? null
+    : buildAuthorCounterReply(state, post, stance);
+  const added = [
+    resolved.dtComment,
+    ...(authorCounterReply ? [authorCounterReply] : []),
+    ...resolved.followUpComments,
+  ];
 
-  const nextFeed: DtNewsPost[] = state.newsFeed.map((p) => {
+  const nextFeed: DtNewsPost[] = baseFeed.map((p) => {
     if (p.id !== postId) return p;
     return {
       ...p,

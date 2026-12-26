@@ -3,22 +3,26 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
   FastForward,
   Flame,
   Handshake,
+  Hash,
   Heart,
   HeartPulse,
   Megaphone,
   MessageCircle,
   Mic,
   Play,
+  Search,
   Shield,
   SkipForward,
   Smile,
   Sparkles,
+  TrendingUp,
   Trophy,
   Users,
   X,
@@ -59,6 +63,14 @@ import {
   PRESEASON_PLANS,
   type PreseasonPlanId,
 } from '../../domain/dtCareer/campusHistory';
+import {
+  computeCampusTrendingTopics,
+  deriveMilestoneVisualCard,
+  getDisplayNewsFeed,
+  matchesClubMention,
+  postMatchesSearchQuery,
+  postMatchesTrendingTopic,
+} from '../../domain/dtCareer/feedEnhancements';
 
 interface DtCentralTabProps {
   state: DtCareerState;
@@ -84,6 +96,7 @@ interface DtCentralTabProps {
   ) => { effectLabel?: string; error?: string };
   onSetWeeklyLoad?: (load: DtWeeklyTrainingLoad) => void;
   onSetPreseasonPlan?: (planId: PreseasonPlanId) => void;
+  onVotePoll?: (postId: string, optionId: string) => { summary?: string; error?: string };
   onResolveDeadlineDeal?: (
     dealId: string,
     accept: boolean
@@ -91,7 +104,7 @@ interface DtCentralTabProps {
   onDismissDeadlineDay?: () => void;
 }
 
-type FeedFilter = 'ALL' | DtNewsPost['type'] | DtNewsFeedCategory;
+type FeedFilter = 'ALL' | 'MENTIONS' | DtNewsPost['type'] | DtNewsFeedCategory;
 
 export function DtCentralTab({
   state,
@@ -107,10 +120,14 @@ export function DtCentralTab({
   onReplyNewsPost,
   onSetWeeklyLoad,
   onSetPreseasonPlan,
+  onVotePoll,
   onResolveDeadlineDeal,
   onDismissDeadlineDay,
 }: DtCentralTabProps) {
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('ALL');
+  const [feedSearchQuery, setFeedSearchQuery] = useState('');
+  const [activeTrendId, setActiveTrendId] = useState<string | null>(null);
+  const [pollFeedback, setPollFeedback] = useState<string | null>(null);
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
   const [showMeetingOptions, setShowMeetingOptions] = useState(false);
@@ -167,17 +184,40 @@ export function DtCentralTab({
     return { tired, critical };
   }, [state.players, userClub]);
 
+  const displayFeed = useMemo(() => getDisplayNewsFeed(state), [state]);
+
+  const trendingTopics = useMemo(
+    () => computeCampusTrendingTopics(displayFeed, state),
+    [displayFeed, state]
+  );
+
   const filteredNews = useMemo(() => {
-    if (feedFilter === 'ALL') return state.newsFeed;
-    if (
+    let base = displayFeed;
+    if (feedFilter === 'MENTIONS') {
+      base = base.filter((n) => matchesClubMention(n, state));
+    } else if (
       feedFilter === 'RUMORES' ||
       feedFilter === 'MEMES_HINCHADA' ||
       feedFilter === 'JUGADORES_DTS'
     ) {
-      return state.newsFeed.filter((n) => classifyFeedCategory(n) === feedFilter);
+      base = base.filter((n) => classifyFeedCategory(n) === feedFilter);
+    } else if (feedFilter !== 'ALL') {
+      base = base.filter((n) => n.type === feedFilter);
     }
-    return state.newsFeed.filter((n) => n.type === feedFilter);
-  }, [state.newsFeed, feedFilter]);
+
+    if (activeTrendId) {
+      const trend = trendingTopics.find((t) => t.id === activeTrendId);
+      if (trend) {
+        base = base.filter((n) => postMatchesTrendingTopic(n, trend));
+      }
+    }
+
+    if (feedSearchQuery.trim()) {
+      base = base.filter((n) => postMatchesSearchQuery(n, feedSearchQuery));
+    }
+
+    return base;
+  }, [displayFeed, feedFilter, activeTrendId, trendingTopics, feedSearchQuery, state]);
 
   const feedFilterCounts = useMemo(() => {
     let noticias = 0;
@@ -185,23 +225,26 @@ export function DtCentralTab({
     let rumores = 0;
     let memes = 0;
     let jugadores = 0;
-    for (const n of state.newsFeed) {
+    let mentions = 0;
+    for (const n of displayFeed) {
       if (n.type === 'NOTICIA') noticias++;
       if (n.type === 'INSTAGRAM') instagram++;
+      if (matchesClubMention(n, state)) mentions++;
       const cat = classifyFeedCategory(n);
       if (cat === 'RUMORES') rumores++;
       else if (cat === 'MEMES_HINCHADA') memes++;
       else if (cat === 'JUGADORES_DTS') jugadores++;
     }
     return {
-      ALL: state.newsFeed.length,
+      ALL: displayFeed.length,
+      MENTIONS: mentions,
       NOTICIA: noticias,
       INSTAGRAM: instagram,
       RUMORES: rumores,
       MEMES_HINCHADA: memes,
       JUGADORES_DTS: jugadores,
     };
-  }, [state.newsFeed]);
+  }, [displayFeed, state]);
 
   const safeNewsIdx =
     filteredNews.length > 0
@@ -1036,6 +1079,7 @@ export function DtCentralTab({
           {(
             [
               ['ALL', 'Todo', feedFilterCounts.ALL],
+              ['MENTIONS', 'Mi club', feedFilterCounts.MENTIONS],
               ['NOTICIA', 'Noticias', feedFilterCounts.NOTICIA],
               ['INSTAGRAM', 'Instagram', feedFilterCounts.INSTAGRAM],
               ['RUMORES', 'Rumores', feedFilterCounts.RUMORES],
@@ -1054,6 +1098,7 @@ export function DtCentralTab({
                   setFeedFilter(id);
                   setCarouselIdx(0);
                   setShowReplyPickerForId(null);
+                  setPollFeedback(null);
                 }}
                 className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                   active
@@ -1065,6 +1110,66 @@ export function DtCentralTab({
               </button>
             );
           })}
+        </div>
+
+        {/* Weekly Campus Trending Topics & Search */}
+        <div className="px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#0a0a0f] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.08em] text-zinc-500 shrink-0 mr-1">
+              <TrendingUp className="w-3 h-3 text-[#a5b0ff]" />
+              Tendencias
+            </span>
+            {trendingTopics.map((topic) => {
+              const active = activeTrendId === topic.id;
+              return (
+                <button
+                  key={topic.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTrendId((prev) => (prev === topic.id ? null : topic.id));
+                    setCarouselIdx(0);
+                  }}
+                  className={`shrink-0 px-2.5 py-1 rounded-md border text-[11px] font-mono transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                    active
+                      ? 'bg-[#707ef9]/25 border-[#707ef9] text-white'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.2]'
+                  }`}
+                >
+                  <Hash className="w-2.5 h-2.5 text-[#a5b0ff]" />
+                  <span>{topic.tag.replace(/^#/, '')}</span>
+                  <span className="text-[10px] text-zinc-500 tabular-nums">{topic.count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full md:w-60 shrink-0">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={feedSearchQuery}
+              onChange={(e) => {
+                setFeedSearchQuery(e.target.value);
+                setCarouselIdx(0);
+              }}
+              placeholder="Buscar club, jugador o tema..."
+              aria-label="Buscar en el feed de noticias"
+              className="w-full min-h-[32px] rounded-lg bg-[#111117] border border-white/[0.08] pl-8 pr-7 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#707ef9]"
+            />
+            {feedSearchQuery && (
+              <button
+                type="button"
+                aria-label="Limpiar búsqueda"
+                onClick={() => {
+                  setFeedSearchQuery('');
+                  setCarouselIdx(0);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Visual Featured Post Card */}
@@ -1174,6 +1279,124 @@ export function DtCentralTab({
                   <p className="text-sm text-zinc-300 leading-relaxed">{activePost.body}</p>
                 </div>
 
+                {/* Automatic Milestone Visual Card (results, streaks, transfers, classics, TOTY) */}
+                {(() => {
+                  const hasBigBanner =
+                    activePost.type === 'INSTAGRAM' ||
+                    Boolean(activePost.visualMeta?.scoreLabel) ||
+                    Boolean(activePost.visualMeta?.statHighlight);
+                  if (hasBigBanner || activePost.poll) return null;
+                  const card = deriveMilestoneVisualCard(activePost, state);
+                  if (!card) return null;
+                  return (
+                    <div
+                      className={`rounded-xl border bg-gradient-to-r px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${card.accentClass}`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono uppercase tracking-[0.1em] text-zinc-400">
+                          {card.kicker}
+                        </p>
+                        <p className="text-xs font-semibold text-white truncate mt-0.5">
+                          {card.headline}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 font-mono">
+                        {card.secondaryStat && (
+                          <span className="text-[10px] text-zinc-300">{card.secondaryStat}</span>
+                        )}
+                        {card.primaryStat && (
+                          <span className="px-2 py-0.5 rounded-md bg-black/40 border border-white/[0.1] text-xs font-bold text-white">
+                            {card.primaryStat}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Interactive Fan Poll Card */}
+                {activePost.poll && (() => {
+                  const poll = activePost.poll;
+                  const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
+                  const hasVoted = Boolean(poll.userVotedOptionId);
+                  return (
+                    <div className="rounded-2xl bg-[#111117] border border-[#707ef9]/35 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff] inline-flex items-center gap-1.5">
+                          <BarChart3 className="w-3.5 h-3.5" />
+                          <span>Encuesta interactiva</span>
+                        </p>
+                        <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                          {totalVotes} votos
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-white">{poll.question}</p>
+                      <div className="space-y-2">
+                        {poll.options.map((opt) => {
+                          const pct =
+                            totalVotes > 0 ? Math.round((opt.votes / totalVotes) * 100) : 0;
+                          const isUserChoice = poll.userVotedOptionId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={hasVoted || !onVotePoll}
+                              onClick={() => {
+                                if (!onVotePoll) return;
+                                const res = onVotePoll(activePost.id, opt.id);
+                                if (res.summary) setPollFeedback(res.summary);
+                              }}
+                              className={`w-full relative overflow-hidden rounded-xl border px-3 py-2 text-left transition-colors ${
+                                isUserChoice
+                                  ? 'border-[#707ef9] bg-[#707ef9]/15'
+                                  : hasVoted
+                                    ? 'border-white/[0.08] bg-[#0c0c10]'
+                                    : 'border-white/[0.1] bg-[#0c0c10] hover:border-[#707ef9]/55 cursor-pointer'
+                              }`}
+                            >
+                              {hasVoted && (
+                                <motion.div
+                                  initial={{ width: 0 }}
+                                  animate={{ width: `${pct}%` }}
+                                  transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
+                                  className={`absolute inset-y-0 left-0 ${
+                                    isUserChoice ? 'bg-[#707ef9]/25' : 'bg-white/[0.06]'
+                                  }`}
+                                />
+                              )}
+                              <div className="relative flex items-center justify-between gap-2 text-xs">
+                                <span
+                                  className={
+                                    isUserChoice
+                                      ? 'font-semibold text-white'
+                                      : 'text-zinc-200'
+                                  }
+                                >
+                                  {opt.label}
+                                </span>
+                                {hasVoted ? (
+                                  <span className="font-mono text-[11px] text-[#c8ceff] tabular-nums shrink-0">
+                                    {pct}%
+                                  </span>
+                                ) : opt.effectHint ? (
+                                  <span className="text-[10px] font-mono text-zinc-500 shrink-0 hidden sm:inline">
+                                    {opt.effectHint}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {(pollFeedback || hasVoted) && (
+                        <p className="text-[11px] font-mono text-emerald-300">
+                          {pollFeedback ?? 'Tu voto ya fue registrado en la encuesta de la tribuna.'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* Campus Comments Thread */}
                 {activePost.comments && activePost.comments.length > 0 && (
                   <div className="border-t border-white/[0.08] pt-3.5 space-y-2.5">
@@ -1208,7 +1431,11 @@ export function DtCentralTab({
                                 </span>
                                 {roleText && <span>· {roleText}</span>}
                                 {cm.isFollowUp && (
-                                  <span className="text-[#a5b0ff]">· Respuesta al DT</span>
+                                  <span className="text-[#a5b0ff]">
+                                    {cm.handle.toLowerCase() === activePost.handle.toLowerCase()
+                                      ? '· Respuesta del autor'
+                                      : '· Respuesta al DT'}
+                                  </span>
                                 )}
                               </p>
                               <p className="text-zinc-200 leading-relaxed">{cm.text}</p>
@@ -1358,11 +1585,13 @@ export function DtCentralTab({
                   type="button"
                   onClick={() => {
                     setFeedFilter('ALL');
+                    setActiveTrendId(null);
+                    setFeedSearchQuery('');
                     setCarouselIdx(0);
                   }}
                   className="text-xs text-[#a5b0ff] hover:text-white underline cursor-pointer"
                 >
-                  Ver todas las publicaciones
+                  Restablecer filtros y ver todo
                 </button>
               </div>
             )}
