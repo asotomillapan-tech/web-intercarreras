@@ -111,6 +111,24 @@ export interface DtPlayer {
   assignedRole?: DtFcIqRole;
   /** Scouting visibility level for external players (0 = unseen fog-of-war, 1 = partial, 2 = full). */
   scoutedLevel?: 0 | 1 | 2;
+  /** End-of-season historical snapshots for tracking OVR and performance evolution across years. */
+  seasonHistory?: DtPlayerSeasonSnapshot[];
+}
+
+export interface DtPlayerSeasonSnapshot {
+  seasonYear: number;
+  clubId: string;
+  clubName: string;
+  clubSigla: string;
+  ovr: number;
+  potential: number;
+  pj: number;
+  goalsOrPoints: number;
+  assistsOrRebounds: number;
+  avgRating: number;
+  wonLeague?: boolean;
+  wonCup?: boolean;
+  toty?: boolean;
 }
 
 export type DtFcIqRole =
@@ -482,6 +500,23 @@ export interface DtTeamBoxScore {
   redCards: number;
   /** Expected goals accumulated during the match (Fútbol 7). */
   xg?: number;
+  /** Passes moving the ball significantly closer to the opponent's goal. */
+  progressivePasses?: number;
+  /** Ball recoveries won inside the opponent's half. */
+  highRecoveries?: number;
+  /** Attacking entries / actions grouped by lane and final-box danger zone. */
+  dangerZones?: {
+    left: number;
+    center: number;
+    right: number;
+    box: number;
+  };
+  /** Time/action distribution across defensive, middle, and attacking thirds. */
+  fieldThirds?: {
+    def: number;
+    mid: number;
+    att: number;
+  };
 }
 
 export interface DtMatchBoxScore {
@@ -1045,6 +1080,8 @@ export interface DtCareerState {
   sackedReason?: string;
   /** Optional pre-season friendlies count completed this year. */
   preseasonFriendliesPlayed?: number;
+  /** Selected pre-season physical intensity plan applied during friendlies. */
+  preseasonPlanId?: 'SUAVE' | 'EQUILIBRADO' | 'EXIGENTE';
   /** Whether the user is launching the current match in interactive Key Moments mode. */
   pendingMatchMode?: '2D' | 'KEY_MOMENTS';
 }

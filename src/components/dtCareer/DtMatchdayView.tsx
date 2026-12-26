@@ -511,6 +511,37 @@ export function DtMatchdayView({
     }
   };
 
+  const handleInMatchBatchSub = (
+    swaps: Array<{ starterId: string; benchPlayer: DtPlayer }>
+  ) => {
+    if (swaps.length === 0) return;
+    if (stage === 'pre') {
+      const swapMap = new Map(swaps.map((s) => [s.starterId, s.benchPlayer]));
+      const nextStarters = matchOnlyStarters.map((p) => swapMap.get(p.id) ?? p);
+      setMatchOnlyStarters(nextStarters);
+      setMatchOnlyTasks((prev) =>
+        reconcilePreMatchTasks(nextStarters, matchOnlyFormation, prev)
+      );
+      return;
+    }
+    if (sim) {
+      setSim((prev) => {
+        if (!prev) return prev;
+        let next = prev;
+        for (const sw of swaps) {
+          next = applyLiveSubstitution(
+            next,
+            userSide,
+            sw.starterId,
+            sw.benchPlayer,
+            matchOnlyTasks[sw.benchPlayer.id]
+          );
+        }
+        return next;
+      });
+    }
+  };
+
   const handleInMatchSwapStarters = (playerAId: string, playerBId: string) => {
     if (stage === 'pre') {
       const nextStarters = [...matchOnlyStarters];
@@ -590,23 +621,49 @@ export function DtMatchdayView({
     const hXg = Number((stats.home.xg ?? stats.home.shotsOnTarget * 0.28 + Math.max(0, stats.home.shots - stats.home.shotsOnTarget) * 0.08).toFixed(2));
     const aXg = Number((stats.away.xg ?? stats.away.shotsOnTarget * 0.28 + Math.max(0, stats.away.shots - stats.away.shotsOnTarget) * 0.08).toFixed(2));
     const momentum = stats.momentumTimeline ?? [];
+    const hProg = stats.home.progressivePasses ?? 0;
+    const aProg = stats.away.progressivePasses ?? 0;
+    const hHighRec = stats.home.highRecoveries ?? 0;
+    const aHighRec = stats.away.highRecoveries ?? 0;
     const rows = [
       { label: 'Goles esperados (xG)', h: hXg.toFixed(2), a: aXg.toFixed(2), hVal: hXg, aVal: aXg },
       { label: 'Posesión', h: `${stats.home.possessionPct}%`, a: `${stats.away.possessionPct}%`, hVal: stats.home.possessionPct, aVal: stats.away.possessionPct },
       { label: 'Remates (al arco)', h: `${stats.home.shots} (${stats.home.shotsOnTarget})`, a: `${stats.away.shots} (${stats.away.shotsOnTarget})`, hVal: stats.home.shots, aVal: stats.away.shots },
-      { label: 'Atajadas', h: String(stats.home.saves), a: String(stats.away.saves), hVal: stats.home.saves, aVal: stats.away.saves },
-      { label: 'Pases completados', h: String(stats.home.passesCompleted), a: String(stats.away.passesCompleted), hVal: stats.home.passesCompleted, aVal: stats.away.passesCompleted },
+      { label: 'Pases (progresivos)', h: `${stats.home.passesCompleted} (${hProg})`, a: `${stats.away.passesCompleted} (${aProg})`, hVal: stats.home.passesCompleted, aVal: stats.away.passesCompleted },
+      { label: 'Recup. en campo rival', h: String(hHighRec), a: String(aHighRec), hVal: hHighRec, aVal: aHighRec },
       { label: 'Intercepciones', h: String(stats.home.interceptions), a: String(stats.away.interceptions), hVal: stats.home.interceptions, aVal: stats.away.interceptions },
+      { label: 'Atajadas', h: String(stats.home.saves), a: String(stats.away.saves), hVal: stats.home.saves, aVal: stats.away.saves },
       { label: 'Córners', h: String(stats.home.corners), a: String(stats.away.corners), hVal: stats.home.corners, aVal: stats.away.corners },
       { label: 'Tarjetas (A / R)', h: `${stats.home.yellowCards} / ${stats.home.redCards}`, a: `${stats.away.yellowCards} / ${stats.away.redCards}`, hVal: stats.home.yellowCards + stats.home.redCards * 3, aVal: stats.away.yellowCards + stats.away.redCards * 3 },
     ];
+    const hDz = stats.home.dangerZones ?? { left: 0, center: 0, right: 0, box: 0 };
+    const aDz = stats.away.dangerZones ?? { left: 0, center: 0, right: 0, box: 0 };
+    const hDzTotal = hDz.left + hDz.center + hDz.right;
+    const aDzTotal = aDz.left + aDz.center + aDz.right;
+    const hThirds = stats.home.fieldThirds;
+    const aThirds = stats.away.fieldThirds;
+    const toThirdPcts = (t?: { def: number; mid: number; att: number }) => {
+      if (!t) return null;
+      const tot = t.def + t.mid + t.att;
+      if (tot <= 0) return null;
+      const def = Math.round((t.def / tot) * 100);
+      const mid = Math.round((t.mid / tot) * 100);
+      return { def, mid, att: Math.max(0, 100 - def - mid) };
+    };
+    const hThirdPct = toThirdPcts(hThirds);
+    const aThirdPct = toThirdPcts(aThirds);
+    const laneOpacity = (val: number, max: number) =>
+      max <= 0 ? 0.08 : Number((0.12 + (val / max) * 0.58).toFixed(2));
+    const hMaxLane = Math.max(1, hDz.left, hDz.center, hDz.right, hDz.box);
+    const aMaxLane = Math.max(1, aDz.left, aDz.center, aDz.right, aDz.box);
+
     return (
-      <div className={`rounded-2xl bg-[#111117] border border-white/[0.08] ${compact ? 'p-3.5' : 'p-4 sm:p-5'} space-y-2.5`}>
+      <div className={`rounded-2xl bg-[#111117] border border-white/[0.08] ${compact ? 'p-3.5' : 'p-4 sm:p-5'} space-y-3`}>
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2">
           <span className="text-[11px] font-mono font-semibold text-white">{homeClub.sigla}</span>
           <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-400 inline-flex items-center gap-1.5">
             <BarChart3 className="w-3.5 h-3.5 text-[#a5b0ff]" />
-            <span>{compact ? 'Box Score en vivo' : 'Estadísticas del partido'}</span>
+            <span>{compact ? 'Box Score en vivo' : 'Análisis táctico postpartido'}</span>
           </span>
           <span className="text-[11px] font-mono font-semibold text-white">{awayClub.sigla}</span>
         </div>
@@ -617,9 +674,9 @@ export function DtMatchdayView({
             return (
               <div key={r.label} className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
-                  <span className="text-zinc-200 w-16 text-left">{r.h}</span>
+                  <span className="text-zinc-200 w-20 text-left">{r.h}</span>
                   <span className="text-zinc-500 font-sans text-[11px] text-center">{r.label}</span>
-                  <span className="text-zinc-200 w-16 text-right">{r.a}</span>
+                  <span className="text-zinc-200 w-20 text-right">{r.a}</span>
                 </div>
                 <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden flex">
                   <div
@@ -635,6 +692,72 @@ export function DtMatchdayView({
             );
           })}
         </div>
+
+        {/* Tactical F7 Danger-Zone Heatmap & Thirds (shown in full post-match view) */}
+        {!compact && meta.sportType === 'futbol7' && (hDzTotal > 0 || aDzTotal > 0 || hThirdPct || aThirdPct) && (
+          <div className="pt-3 border-t border-white/[0.07] space-y-3">
+            <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-400">
+              Mapa de zonas de peligro · Fútbol 7
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                { label: homeClub.sigla, color: resolvedKits.homeColor, dz: hDz, total: hDzTotal, max: hMaxLane, third: hThirdPct },
+                { label: awayClub.sigla, color: resolvedKits.awayColor, dz: aDz, total: aDzTotal, max: aMaxLane, third: aThirdPct },
+              ].map((side) => (
+                <div
+                  key={side.label}
+                  className="rounded-xl bg-[#08080c] border border-white/[0.06] p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-white">{side.label} →</span>
+                    <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                      {side.total} llegadas · {side.dz.box} en área
+                    </span>
+                  </div>
+                  <svg viewBox="0 0 180 96" className="w-full h-24 rounded-lg border border-white/10 bg-[#0b1713]">
+                    {/* Attacking lane heat rectangles (left -> right attack direction) */}
+                    <rect x="6" y="4" width="114" height="28" fill={side.color} fillOpacity={laneOpacity(side.dz.left, side.max)} rx="3" />
+                    <rect x="6" y="34" width="114" height="28" fill={side.color} fillOpacity={laneOpacity(side.dz.center, side.max)} rx="3" />
+                    <rect x="6" y="64" width="114" height="28" fill={side.color} fillOpacity={laneOpacity(side.dz.right, side.max)} rx="3" />
+                    <rect x="122" y="16" width="52" height="64" fill={side.color} fillOpacity={laneOpacity(side.dz.box, side.max)} rx="4" />
+                    {/* Pitch markings */}
+                    <line x1="90" y1="0" x2="90" y2="96" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+                    <circle cx="90" cy="48" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                    <rect x="122" y="16" width="56" height="64" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1" />
+                    {/* Counts */}
+                    <text x="64" y="21" textAnchor="middle" fill="#fff" fontSize="10" fontFamily="monospace" fontWeight="600">
+                      Izq {side.dz.left}
+                    </text>
+                    <text x="64" y="51" textAnchor="middle" fill="#fff" fontSize="10" fontFamily="monospace" fontWeight="600">
+                      Ctr {side.dz.center}
+                    </text>
+                    <text x="64" y="81" textAnchor="middle" fill="#fff" fontSize="10" fontFamily="monospace" fontWeight="600">
+                      Der {side.dz.right}
+                    </text>
+                    <text x="148" y="51" textAnchor="middle" fill="#fff" fontSize="10" fontFamily="monospace" fontWeight="700">
+                      Área {side.dz.box}
+                    </text>
+                  </svg>
+                  {side.third && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-400 tabular-nums">
+                        <span>Def {side.third.def}%</span>
+                        <span>Med {side.third.mid}%</span>
+                        <span>Atq {side.third.att}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full overflow-hidden flex bg-white/[0.06]">
+                        <div style={{ width: `${side.third.def}%` }} className="bg-zinc-600" />
+                        <div style={{ width: `${side.third.mid}%`, backgroundColor: side.color, opacity: 0.55 }} />
+                        <div style={{ width: `${side.third.att}%`, backgroundColor: side.color }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {momentum.length > 0 && (
           <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
             <div className="flex items-center justify-between text-[10px] text-zinc-500">
@@ -1289,6 +1412,7 @@ export function DtMatchdayView({
               onChangeInstruction={handleInMatchInstructionChange}
               onSwapStarters={handleInMatchSwapStarters}
               onSub={handleInMatchSub}
+              onBatchSub={handleInMatchBatchSub}
               onClose={() => setShowTacticModal(false)}
             />
           )}
@@ -2381,6 +2505,7 @@ export function DtMatchdayView({
             onChangeInstruction={handleInMatchInstructionChange}
             onSwapStarters={handleInMatchSwapStarters}
             onSub={handleInMatchSub}
+            onBatchSub={handleInMatchBatchSub}
             onClose={() => setShowTacticModal(false)}
           />
         )}
@@ -2407,6 +2532,7 @@ interface MatchTacticModalProps {
   onChangeInstruction: (playerId: string, instructionId: string) => void;
   onSwapStarters: (playerAId: string, playerBId: string) => void;
   onSub: (outId: string, inPlayer: DtPlayer) => void;
+  onBatchSub?: (swaps: Array<{ starterId: string; benchPlayer: DtPlayer }>) => void;
   onClose: () => void;
 }
 
@@ -2428,6 +2554,7 @@ function MatchTacticModal({
   onChangeInstruction,
   onSwapStarters,
   onSub,
+  onBatchSub,
   onClose,
 }: MatchTacticModalProps) {
   const starterIds = new Set(starters.map((s) => s.id));
@@ -2470,6 +2597,7 @@ function MatchTacticModal({
           onChangeMentality={onChangeMentality}
           onSwapStarters={onSwapStarters}
           onSubPlayer={onSub}
+          onBatchSubPlayers={onBatchSub}
           onChangeInstruction={onChangeInstruction}
           leftFooter={
             <button

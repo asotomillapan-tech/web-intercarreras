@@ -840,6 +840,10 @@ export function createLiveMatchSim(params: {
     yellowCards: 0,
     redCards: 0,
     xg: 0,
+    progressivePasses: 0,
+    highRecoveries: 0,
+    dangerZones: { left: 0, center: 0, right: 0, box: 0 },
+    fieldThirds: { def: 0, mid: 0, att: 0 },
   });
 
   return {
@@ -1247,9 +1251,29 @@ export function stepLiveMatchSim(
   const nextElapsed = isCelebrating ? sim.elapsedInPeriod : sim.elapsedInPeriod + dtSeconds;
 
   const weatherMeta = WEATHER_META[sim.weather ?? 'DESPEJADO'];
+  const cloneTeamBox = (raw: DtMatchBoxScore['home'] | undefined): DtMatchBoxScore['home'] => ({
+    possessionPct: raw?.possessionPct ?? 50,
+    shots: raw?.shots ?? 0,
+    shotsOnTarget: raw?.shotsOnTarget ?? 0,
+    saves: raw?.saves ?? 0,
+    passesCompleted: raw?.passesCompleted ?? 0,
+    interceptions: raw?.interceptions ?? 0,
+    corners: raw?.corners ?? 0,
+    yellowCards: raw?.yellowCards ?? 0,
+    redCards: raw?.redCards ?? 0,
+    xg: raw?.xg ?? 0,
+    progressivePasses: raw?.progressivePasses ?? 0,
+    highRecoveries: raw?.highRecoveries ?? 0,
+    dangerZones: raw?.dangerZones
+      ? { ...raw.dangerZones }
+      : { left: 0, center: 0, right: 0, box: 0 },
+    fieldThirds: raw?.fieldThirds
+      ? { ...raw.fieldThirds }
+      : { def: 0, mid: 0, att: 0 },
+  });
   const stats: DtMatchBoxScore = {
-    home: { ...(sim.stats?.home ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0, xg: 0 }) },
-    away: { ...(sim.stats?.away ?? { possessionPct: 50, shots: 0, shotsOnTarget: 0, saves: 0, passesCompleted: 0, interceptions: 0, corners: 0, yellowCards: 0, redCards: 0, xg: 0 }) },
+    home: cloneTeamBox(sim.stats?.home),
+    away: cloneTeamBox(sim.stats?.away),
     momentumTimeline: [...(sim.stats?.momentumTimeline ?? [])],
   };
   const possessionTicks = {
@@ -1259,6 +1283,17 @@ export function stepLiveMatchSim(
   const totalPossTicks = Math.max(1, possessionTicks.home + possessionTicks.away);
   stats.home.possessionPct = Math.round((possessionTicks.home / totalPossTicks) * 100);
   stats.away.possessionPct = 100 - stats.home.possessionPct;
+
+  if (sim.sportType === 'futbol7' && stats[possessionSide].fieldThirds) {
+    const attackingProgressX = possessionSide === 'home' ? ballX : 100 - ballX;
+    if (attackingProgressX < 34) {
+      stats[possessionSide].fieldThirds!.def += 1;
+    } else if (attackingProgressX < 67) {
+      stats[possessionSide].fieldThirds!.mid += 1;
+    } else {
+      stats[possessionSide].fieldThirds!.att += 1;
+    }
+  }
 
   const activeShout = {
     home:
@@ -1696,8 +1731,23 @@ export function stepLiveMatchSim(
       stats[possessionSide].shots += 1;
       if (sim.sportType === 'futbol7') {
         const prevXg = stats[possessionSide].xg ?? 0;
-        const shotXg = pendingShotSuccess ? 0.34 : 0.11;
+        const shotDist = Math.hypot(
+          (possessionSide === 'home' ? 98 - ballStartX : ballStartX - 2),
+          (ballStartY - 50) * 0.72
+        );
+        const isInBox = possessionSide === 'home' ? ballStartX >= 76 : ballStartX <= 24;
+        const baseXg = isInBox
+          ? clamp(0.46 - shotDist * 0.0085, 0.14, 0.44)
+          : clamp(0.24 - shotDist * 0.0045, 0.04, 0.18);
+        const shotXg = pendingShotSuccess ? Math.max(baseXg, 0.22) : baseXg * 0.75;
         stats[possessionSide].xg = Number((prevXg + shotXg).toFixed(2));
+        if (stats[possessionSide].dangerZones) {
+          const dz = stats[possessionSide].dangerZones!;
+          if (ballStartY < 36) dz.left += 1;
+          else if (ballStartY > 64) dz.right += 1;
+          else dz.center += 1;
+          if (isInBox) dz.box += 1;
+        }
         const shift = possessionSide === 'home' ? (pendingShotSuccess ? 38 : 14) : (pendingShotSuccess ? -38 : -14);
         const tl = stats.momentumTimeline ?? [];
         const prevMom = tl.length ? tl[tl.length - 1] : 0;
@@ -2360,6 +2410,10 @@ export function stepLiveMatchSim(
         } else {
           // Clean interception!
           stats[defendSide].interceptions += 1;
+          const isOppHalf = defendSide === 'home' ? ballX >= 50 : ballX <= 50;
+          if (sim.sportType === 'futbol7' && isOppHalf) {
+            stats[defendSide].highRecoveries = (stats[defendSide].highRecoveries ?? 0) + 1;
+          }
           const interFx = resolvedByPlayer.get(interceptor.playerId)?.effects;
           interceptor.rating = Math.min(10, Number((interceptor.rating + 0.14).toFixed(1)));
           possessionSide = defendSide;
@@ -2483,6 +2537,21 @@ export function stepLiveMatchSim(
           const isVerticalBreak =
             sim.sportType === 'futbol7' &&
             (possessionSide === 'home' ? receiver.x - owner.x >= 12 : owner.x - receiver.x >= 12);
+          if (isVerticalBreak) {
+            stats[possessionSide].progressivePasses =
+              (stats[possessionSide].progressivePasses ?? 0) + 1;
+            const targetInFinalThird =
+              possessionSide === 'home' ? receiver.x >= 66 : receiver.x <= 34;
+            if (targetInFinalThird && stats[possessionSide].dangerZones) {
+              const dz = stats[possessionSide].dangerZones!;
+              if (receiver.y < 36) dz.left += 1;
+              else if (receiver.y > 64) dz.right += 1;
+              else dz.center += 1;
+              if (possessionSide === 'home' ? receiver.x >= 78 : receiver.x <= 22) {
+                dz.box += 1;
+              }
+            }
+          }
           lastBanner = preferLongBall
             ? `Lanzamiento largo de ${owner.name.split(' ')[0]} buscando a ${receiver.name.split(' ')[0]} (${attackClub.sigla}).`
             : isCounterTransition && isVerticalBreak

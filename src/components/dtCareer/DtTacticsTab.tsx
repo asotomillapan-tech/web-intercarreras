@@ -5,7 +5,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crown,
+  Download,
   Save,
   Sparkles,
 } from 'lucide-react';
@@ -31,6 +33,8 @@ import {
   isPlayerSuspended,
 } from '../../domain/dtCareer/fc27Features';
 import {
+  decodeTacticalCode,
+  encodeTacticalCode,
   getBuildUpStyleMeta,
   getDefaultFocusForSlot,
   getDefensiveApproachMeta,
@@ -56,24 +60,6 @@ interface DtTacticsTabProps {
 
 type TacticsModeTab = 'equipo' | 'roles';
 
-function buildTacticalCode(clubSigla: string, tactics: DtTactics): string {
-  const seedStr = `${clubSigla}-${tactics.formation}-${tactics.buildUpStyle ?? 'BALANCED'}-${tactics.defensiveApproach ?? 'MID_BLOCK'}-${tactics.playStyleId ?? 'BALANCED_CONTROL'}`;
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  let h = 2166136261;
-  for (let i = 0; i < seedStr.length; i += 1) {
-    h ^= seedStr.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const abs = Math.abs(h);
-  let out = '';
-  let cur = abs;
-  for (let i = 0; i < 8; i += 1) {
-    out += alphabet[cur % alphabet.length];
-    cur = Math.floor(cur / 7) + (i + 3) * 19;
-  }
-  return `${clubSigla.slice(0, 3).toUpperCase()}#${out}`;
-}
-
 export function DtTacticsTab({
   state,
   onUpdateTactics,
@@ -83,6 +69,12 @@ export function DtTacticsTab({
   const [modeTab, setModeTab] = useState<TacticsModeTab>('equipo');
   const [showExtras, setShowExtras] = useState(false);
   const [presetSavedNotice, setPresetSavedNotice] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [showImportCode, setShowImportCode] = useState(false);
+  const [importCodeInput, setImportCodeInput] = useState('');
+  const [codeFeedback, setCodeFeedback] = useState<{ text: string; isError?: boolean } | null>(
+    null
+  );
 
   const meta = DT_DISCIPLINE_GROUP_MAP[state.disciplineGroup];
   const userClub = state.clubs.find((c) => c.id === state.userClubId);
@@ -133,7 +125,7 @@ export function DtTacticsTab({
   );
   const injuredStarters = starters.filter((p) => p.injuredDaysRemaining > 0);
   const suspendedStarters = starters.filter((p) => isPlayerSuspended(p));
-  const tacticalCode = buildTacticalCode(userClub.sigla, effectiveTactics);
+  const tacticalCode = encodeTacticalCode(userClub.sigla, effectiveTactics);
 
   const instructionsByPlayer: Record<string, string> = {};
   for (const t of effectiveTactics.specialTasks ?? []) {
@@ -270,6 +262,24 @@ export function DtTacticsTab({
     });
   };
 
+  const handleBatchSubPlayers = (swaps: Array<{ starterId: string; benchPlayer: DtPlayer }>) => {
+    if (swaps.length === 0) return;
+    const sIds = [...effectiveTactics.starterIds];
+    for (const sw of swaps) {
+      const idx = sIds.indexOf(sw.starterId);
+      if (idx >= 0 && !sIds.includes(sw.benchPlayer.id)) {
+        sIds[idx] = sw.benchPlayer.id;
+      }
+    }
+    const nextBench = squad.filter((p) => !sIds.includes(p.id)).map((p) => p.id);
+    onUpdateTactics({
+      ...effectiveTactics,
+      starterIds: sIds,
+      benchIds: nextBench,
+      specialTasks: reconcileSpecialTasks(sIds, effectiveTactics.formation, effectiveTactics.specialTasks),
+    });
+  };
+
   const handleSavePresetChanges = () => {
     const updatedPresets = presets.map((pr) =>
       pr.id === activePresetId
@@ -332,7 +342,39 @@ export function DtTacticsTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
-            <span className="font-mono text-zinc-500">{tacticalCode}</span>
+            <span className="font-mono text-zinc-300">{tacticalCode}</span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(tacticalCode).catch(() => {});
+                setCopiedCode(true);
+                setCodeFeedback({ text: 'Código copiado al portapapeles.' });
+                window.setTimeout(() => {
+                  setCopiedCode(false);
+                  setCodeFeedback(null);
+                }, 2200);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[10px] font-medium text-zinc-200 cursor-pointer transition-colors"
+              title="Copiar código táctico"
+            >
+              {copiedCode ? (
+                <Check className="w-3 h-3 text-emerald-400" />
+              ) : (
+                <Copy className="w-3 h-3 text-zinc-400" />
+              )}
+              <span>{copiedCode ? 'Copiado' : 'Copiar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowImportCode((v) => !v);
+                setCodeFeedback(null);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#707ef9]/15 hover:bg-[#707ef9]/25 border border-[#707ef9]/35 text-[10px] font-medium text-[#c8ceff] cursor-pointer transition-colors"
+            >
+              <Download className="w-3 h-3" />
+              <span>Importar</span>
+            </button>
             <span className="text-zinc-700">·</span>
             <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
               <Check className="w-3 h-3" />
@@ -355,6 +397,56 @@ export function DtTacticsTab({
               Fam. {familiarity}%
             </span>
           </div>
+          {showImportCode && (
+            <div className="pt-2 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={importCodeInput}
+                onChange={(e) => setImportCodeInput(e.target.value)}
+                placeholder="Pega código NFC1-..."
+                aria-label="Código táctico a importar"
+                className="min-h-[34px] w-full sm:w-72 rounded-lg bg-[#08080c] border border-white/[0.12] px-3 font-mono text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#707ef9]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const res = decodeTacticalCode(importCodeInput, meta.formations);
+                  if (!res.ok) {
+                    setCodeFeedback({ text: res.error, isError: true });
+                    return;
+                  }
+                  onUpdateTactics({
+                    ...effectiveTactics,
+                    formation: res.data.formation,
+                    buildUpStyle: res.data.buildUpStyle,
+                    defensiveApproach: res.data.defensiveApproach,
+                    mentality: res.data.mentality,
+                    ...(res.data.playStyleId
+                      ? { playStyleId: res.data.playStyleId as DtTactics['playStyleId'] }
+                      : {}),
+                  });
+                  setImportCodeInput('');
+                  setShowImportCode(false);
+                  setCodeFeedback({
+                    text: `Táctica importada: ${res.data.formation} · ${res.data.mentality}.`,
+                  });
+                  window.setTimeout(() => setCodeFeedback(null), 3200);
+                }}
+                className="min-h-[34px] px-3 rounded-lg bg-[#707ef9] hover:bg-[#5e6cf0] text-xs font-semibold text-white cursor-pointer"
+              >
+                Aplicar código
+              </button>
+            </div>
+          )}
+          {codeFeedback && (
+            <p
+              className={`text-[11px] ${
+                codeFeedback.isError ? 'text-rose-400' : 'text-emerald-400'
+              }`}
+            >
+              {codeFeedback.text}
+            </p>
+          )}
         </div>
 
         <button
@@ -398,6 +490,7 @@ export function DtTacticsTab({
           onChangeMentality={handleSelectMentality}
           onSwapStarters={handleSwapStarters}
           onSubPlayer={handleSubPlayer}
+          onBatchSubPlayers={handleBatchSubPlayers}
           onChangeRole={onAssignRole}
           onChangeFocus={handleSetPlayerFocus}
           onChangeInstruction={handleSetPlayerInstruction}

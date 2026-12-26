@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
 import type { SportType } from '../../types/tournament';
 import type {
   DtBuildUpStyleId,
@@ -29,6 +29,7 @@ import {
   getSuggestedInstructionsForPosition,
   PLAYER_FOCUS_OPTIONS,
   resolvePlayerInstruction,
+  type SlotRoleGroup,
   type TacticalPitchPhase,
 } from '../../domain/dtCareer/tacticsCatalog';
 
@@ -71,6 +72,64 @@ function getFitnessTextClass(fitness: number): string {
   return 'text-rose-400';
 }
 
+export const FATIGUE_WARN_THRESHOLD = 78;
+export const FATIGUE_CRIT_THRESHOLD = 65;
+
+export function buildFatigueRotationSwaps(params: {
+  sportType: SportType;
+  starters: DtPlayer[];
+  bench: DtPlayer[];
+  slotRoleGroups: Array<SlotRoleGroup | undefined>;
+  getFitness: (p: DtPlayer) => number;
+  threshold?: number;
+}): Array<{ starterId: string; benchPlayer: DtPlayer }> {
+  const { sportType, starters, bench, slotRoleGroups, getFitness, threshold = FATIGUE_WARN_THRESHOLD } = params;
+  const availableBench = bench.filter((b) => b.injuredDaysRemaining <= 0 && !isPlayerSuspended(b));
+  const usedBenchIds = new Set<string>();
+  const swaps: Array<{ starterId: string; benchPlayer: DtPlayer }> = [];
+
+  const isGkPos = (pos: string) => {
+    const up = pos.trim().toUpperCase();
+    return up === 'POR' || up === 'ARQ' || up === 'GK';
+  };
+
+  // Prioritize rotating the most fatigued starters first
+  const candidates = starters
+    .map((p, idx) => ({ p, idx, fit: getFitness(p) }))
+    .filter(({ p, fit }) => fit < threshold || p.injuredDaysRemaining > 0 || isPlayerSuspended(p))
+    .sort((a, b) => a.fit - b.fit);
+
+  for (const { p: starter, idx, fit: starterFit } of candidates) {
+    const starterIsGk = isGkPos(starter.position);
+    const roleGroup = slotRoleGroups[idx];
+    let bestBench: DtPlayer | null = null;
+    let bestScore = -Infinity;
+
+    for (const b of availableBench) {
+      if (usedBenchIds.has(b.id)) continue;
+      const bFit = getFitness(b);
+      if (starter.injuredDaysRemaining <= 0 && !isPlayerSuspended(starter) && bFit <= starterFit + 5) {
+        continue;
+      }
+      const bIsGk = isGkPos(b.position);
+      if (starterIsGk !== bIsGk) continue;
+      const posMult = getPositionAffinity(sportType, b.position, roleGroup).multiplier;
+      const score = bFit * 1.4 + posMult * 40 + b.ovr * 0.45;
+      if (score > bestScore) {
+        bestScore = score;
+        bestBench = b;
+      }
+    }
+
+    if (bestBench) {
+      usedBenchIds.add(bestBench.id);
+      swaps.push({ starterId: starter.id, benchPlayer: bestBench });
+    }
+  }
+
+  return swaps;
+}
+
 export interface DtUnifiedTacticsBoardProps {
   mode: 'prematch' | 'live';
   sportType: SportType;
@@ -91,6 +150,7 @@ export interface DtUnifiedTacticsBoardProps {
   onChangeMentality: (mentality: DtTactics['mentality']) => void;
   onSwapStarters: (playerAId: string, playerBId: string) => void;
   onSubPlayer: (starterId: string, benchPlayer: DtPlayer) => void;
+  onBatchSubPlayers?: (swaps: Array<{ starterId: string; benchPlayer: DtPlayer }>) => void;
   onChangeRole?: (playerId: string, role: DtFcIqRole) => void;
   onChangeFocus?: (playerId: string, focus: DtPlayerFocusId) => void;
   onChangeInstruction?: (playerId: string, instructionId: string) => void;
@@ -118,6 +178,7 @@ export function DtUnifiedTacticsBoard({
   onChangeMentality,
   onSwapStarters,
   onSubPlayer,
+  onBatchSubPlayers,
   onChangeRole,
   onChangeFocus,
   onChangeInstruction,
@@ -286,9 +347,77 @@ export function DtUnifiedTacticsBoard({
         )?.id ?? ''
       : '';
 
+  const fatiguedStarters = starters.filter(
+    (p) => getFitness(p) < FATIGUE_WARN_THRESHOLD && p.injuredDaysRemaining <= 0 && !isPlayerSuspended(p)
+  );
+  const criticalStarters = fatiguedStarters.filter((p) => getFitness(p) < FATIGUE_CRIT_THRESHOLD);
+  const rotationSwaps = buildFatigueRotationSwaps({
+    sportType,
+    starters,
+    bench,
+    slotRoleGroups: phaseSlots.map((s) => s.roleGroup),
+    getFitness,
+  });
+
+  const handleRotateTired = () => {
+    if (rotationSwaps.length === 0) return;
+    if (onBatchSubPlayers) {
+      onBatchSubPlayers(rotationSwaps);
+    } else {
+      for (const sw of rotationSwaps) {
+        onSubPlayer(sw.starterId, sw.benchPlayer);
+      }
+    }
+    setSelectedId(null);
+  };
+
   return (
     <div className="space-y-3">
       {headerBanner}
+
+      {(fatiguedStarters.length > 0 || rotationSwaps.length > 0) && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+            criticalStarters.length > 0
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 ${
+                criticalStarters.length > 0 ? 'text-rose-400' : 'text-amber-300'
+              }`}
+            />
+            <span className="leading-snug">
+              {fatiguedStarters.length > 0 ? (
+                <>
+                  <strong>{fatiguedStarters.length}</strong> titular(es) con fatiga (&lt;{FATIGUE_WARN_THRESHOLD}%)
+                  {criticalStarters.length > 0 ? ` · ${criticalStarters.length} en riesgo (<${FATIGUE_CRIT_THRESHOLD}%)` : ''}:{' '}
+                  {fatiguedStarters
+                    .slice(0, 3)
+                    .map((p) => `${getShortDisplayName(p.name)} (${getFitness(p)}%)`)
+                    .join(', ')}
+                  {fatiguedStarters.length > 3 ? '…' : ''}
+                </>
+              ) : (
+                'Hay suplentes frescos listos para cubrir bajas en tu alineación.'
+              )}
+            </span>
+          </div>
+          {rotationSwaps.length > 0 && (
+            <button
+              type="button"
+              id="btn-dt-rotate-tired"
+              onClick={handleRotateTired}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-[#050507] hover:bg-[#c8ceff] text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Rotar cansados ({rotationSwaps.length})</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)_256px] gap-4 items-start">
         {/* LEFT COLUMN: Compact direct tactical steppers */}

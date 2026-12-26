@@ -44,6 +44,7 @@ import {
   buildInitialThreads,
   buildPostMatchNews,
 } from './narrativeEngine';
+import { PRESEASON_PLANS } from './campusHistory';
 import {
   buildInitialRichCampusPosts,
   buildRichCampusPulsePosts,
@@ -2014,9 +2015,27 @@ export function applyMatchResultToState(
     ],
   }));
 
+  const activePreseasonPlan = isFriendly
+    ? PRESEASON_PLANS.find((pl) => pl.id === (withPlayoffs.preseasonPlanId ?? 'EQUILIBRADO'))
+    : undefined;
+  const preseasonAdjustedPlayers = activePreseasonPlan
+    ? discRes.players.map((p) => {
+        if (p.teamId !== state.userClubId) return p;
+        const baseSharp = p.sharpness ?? 70;
+        const baseFit = p.fitness ?? 100;
+        const deltaSharp = Math.round(activePreseasonPlan.sharpnessGain * 0.45);
+        const deltaFit = Math.round(activePreseasonPlan.fitnessDelta * 0.5);
+        return {
+          ...p,
+          sharpness: Math.max(40, Math.min(100, baseSharp + deltaSharp)),
+          fitness: Math.max(45, Math.min(100, baseFit + deltaFit)),
+        };
+      })
+    : discRes.players;
+
   const withFc27: DtCareerState = {
     ...withPlayoffs,
-    players: discRes.players,
+    players: preseasonAdjustedPlayers,
     threads: discThreads.length
       ? [...discThreads, ...withPlayoffs.threads].slice(0, 45)
       : withPlayoffs.threads,
@@ -3660,7 +3679,18 @@ export function startNextSeason(
     };
   });
 
-  // 2. Age players, return loaned players with OVR/attribute growth, graduate seniors, convert expired contracts to free agents
+  // 2. Snapshot ending season history, age players, return loaned players with OVR/attribute growth, graduate seniors, convert expired contracts to free agents
+  const clubByIdBefore = new Map(state.clubs.map((c) => [c.id, c]));
+  const leagueChampionsByDiv = new Set<string>();
+  const divLevels: Array<1 | 2 | 3> = meta.hasDivisions ? [1, 2, 3] : [1];
+  for (const div of divLevels) {
+    const standings = computeStandings(state.clubs, state.matches, div);
+    if (standings[0]?.clubId) leagueChampionsByDiv.add(standings[0].clubId);
+  }
+  const cupChampionId = state.copaFacultadChampionId ?? null;
+  const endingAwards = (state.awardsHistory ?? []).find((a) => a.seasonYear === state.seasonYear);
+  const endingTotyIds = new Set((endingAwards?.toty ?? []).map((t) => t.playerId));
+
   const carryOverPendingIds = new Set(
     state.pendingTransfers
       .filter((t) => !t.completed)
@@ -3677,6 +3707,29 @@ export function startNextSeason(
       continue;
     }
     const nextGrad = Math.max(1, rawGrad);
+
+    // Record end-of-season snapshot prior to resetting stats / moving club
+    const prevClub = clubByIdBefore.get(p.teamId);
+    const avgRating = p.stats.pj > 0 ? Number((p.stats.ratingSum / p.stats.pj).toFixed(1)) : 0;
+    const snapshot = {
+      seasonYear: state.seasonYear,
+      clubId: p.teamId,
+      clubName: prevClub?.nombre ?? (p.teamId === 'FREE_AGENT' ? 'Agente libre' : p.teamId),
+      clubSigla: prevClub?.sigla ?? (p.teamId === 'FREE_AGENT' ? 'LIB' : '---'),
+      ovr: p.ovr,
+      potential: p.potential,
+      pj: p.stats.pj,
+      goalsOrPoints: p.stats.goalsOrPoints,
+      assistsOrRebounds: p.stats.assistsOrRebounds,
+      avgRating,
+      ...(leagueChampionsByDiv.has(p.teamId) ? { wonLeague: true } : {}),
+      ...(cupChampionId && p.teamId === cupChampionId ? { wonCup: true } : {}),
+      ...(endingTotyIds.has(p.id) ? { toty: true } : {}),
+    };
+    const prevHistory = p.seasonHistory ?? [];
+    const nextSeasonHistory = prevHistory.some((h) => h.seasonYear === state.seasonYear)
+      ? prevHistory.map((h) => (h.seasonYear === state.seasonYear ? snapshot : h))
+      : [...prevHistory, snapshot];
 
     const returningFromLoan = Boolean(p.loanOriginClubId && (p.loanSeasonsLeft ?? 1) <= 1);
     const nextContract = returningFromLoan
@@ -3716,6 +3769,7 @@ export function startNextSeason(
       ovr: nextOvr,
       attributes: nextAttributes,
       recentRatings: [],
+      seasonHistory: nextSeasonHistory,
       loanOriginClubId: returningFromLoan ? undefined : p.loanOriginClubId,
       loanedToClubId: returningFromLoan ? undefined : p.loanedToClubId,
       loanSeasonsLeft: returningFromLoan

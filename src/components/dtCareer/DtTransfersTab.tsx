@@ -10,6 +10,7 @@ import {
   Handshake,
   Minus,
   Plus,
+  Scale,
   Search,
   Shield,
   SlidersHorizontal,
@@ -49,6 +50,8 @@ import {
 } from '../../domain/dtCareer/playStyles';
 import { ClubStars } from './ClubStars';
 import { DtYouthAcademyPanel } from './DtYouthAcademyPanel';
+import { DtPlayerCompareModal } from './DtPlayerCompareModal';
+import { computeMarketOpportunity } from '../../domain/dtCareer/campusHistory';
 
 interface DtTransfersTabProps {
   state: DtCareerState;
@@ -105,6 +108,9 @@ export function DtTransfersTab({
   const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
   const [onlyPreContract, setOnlyPreContract] = useState(false);
   const [onlyUfroSelected, setOnlyUfroSelected] = useState(false);
+  const [onlyBargains, setOnlyBargains] = useState(false);
+  const [onlyCanteraEligible, setOnlyCanteraEligible] = useState(false);
+  const [compareTargetId, setCompareTargetId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<TransferSortKey>('fit');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -261,13 +267,37 @@ export function DtTransfersTab({
     [marketPool, shortlistIds]
   );
 
+  const quickFilterCounts = useMemo(() => {
+    let free = 0;
+    let expiring = 0;
+    let ufro = 0;
+    let bargains = 0;
+    let cantera = 0;
+    for (const p of marketPool) {
+      if (p.teamId === 'FREE_AGENT') free += 1;
+      if (p.isSeleccionadoUfro) ufro += 1;
+      const opp = computeMarketOpportunity(p);
+      if (opp.isExpiring) expiring += 1;
+      if (opp.isCanteraEligible) cantera += 1;
+      const s = getPlayerScoutDisplay(state, p);
+      if (s.exact && opp.isBargain) bargains += 1;
+    }
+    return { free, expiring, ufro, bargains, cantera };
+  }, [marketPool, state]);
+
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = marketPool.filter((p) => {
       if (p.age < minAge || p.age > maxAge) return false;
+      const opp = computeMarketOpportunity(p);
       if (onlyFreeAgents && p.teamId !== 'FREE_AGENT') return false;
-      if (onlyPreContract && (p.teamId === 'FREE_AGENT' || p.contractYearsLeft > 1)) return false;
+      if (onlyPreContract && !opp.isExpiring) return false;
       if (onlyUfroSelected && !p.isSeleccionadoUfro) return false;
+      if (onlyBargains) {
+        const s = getPlayerScoutDisplay(state, p);
+        if (!s.exact || !opp.isBargain) return false;
+      }
+      if (onlyCanteraEligible && !opp.isCanteraEligible) return false;
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
       if (careerFilter !== 'ALL' && p.career !== careerFilter) return false;
       if (teamFilter !== 'ALL' && p.teamId !== teamFilter) return false;
@@ -291,9 +321,12 @@ export function DtTransfersTab({
     onlyFreeAgents,
     onlyPreContract,
     onlyUfroSelected,
+    onlyBargains,
+    onlyCanteraEligible,
     clubMap,
     sortKey,
     sortDir,
+    state,
   ]);
 
   const positions = getSportPositions(meta.sportType);
@@ -566,6 +599,7 @@ export function DtTransfersTab({
     const scoutInfo = getPlayerScoutDisplay(state, p);
     const isShortlisted = shortlistIds.has(p.id);
     const fit = computePlayerPlayStyleFit(p, userClub?.tactics.playStyleId);
+    const opp = computeMarketOpportunity(p);
 
     return (
       <div
@@ -584,6 +618,19 @@ export function DtTransfersTab({
             )}
             {eligiblePreContract && (
               <span className="text-[11px] text-emerald-300">Últ. año</span>
+            )}
+            {scoutInfo.exact && opp.isBargain && (
+              <span
+                className="text-[10px] font-mono text-amber-200 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30"
+                title={`Valor estimado: ${formatClp(opp.fairValue)}`}
+              >
+                Ganga
+              </span>
+            )}
+            {opp.isCanteraEligible && (
+              <span className="text-[10px] font-mono text-violet-200 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30">
+                Sub-21
+              </span>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
@@ -636,6 +683,15 @@ export function DtTransfersTab({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCompareTargetId(p.id)}
+              title={`Comparar a ${p.name}`}
+              aria-label={`Comparar a ${p.name}`}
+              className="min-h-[34px] w-9 rounded-lg border bg-[#111117] border-white/[0.08] text-zinc-400 hover:text-[#c8ceff] hover:border-[#707ef9]/40 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Scale className="w-3.5 h-3.5" />
+            </button>
             {onToggleShortlist && (
               <button
                 type="button"
@@ -1159,7 +1215,7 @@ export function DtTransfersTab({
                       : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
                 >
-                  Libres
+                  Libres ({quickFilterCounts.free})
                 </button>
                 <button
                   type="button"
@@ -1173,7 +1229,30 @@ export function DtTransfersTab({
                       : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
                 >
-                  Pre-contrato $0
+                  Último año ({quickFilterCounts.expiring})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyBargains((v) => !v)}
+                  className={`min-h-[30px] px-3 rounded-md border cursor-pointer ${
+                    onlyBargains
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
+                  title="Ojeados con valor de mercado por debajo del 82% de su valor estimado"
+                >
+                  Ganga ({quickFilterCounts.bargains})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyCanteraEligible((v) => !v)}
+                  className={`min-h-[30px] px-3 rounded-md border cursor-pointer ${
+                    onlyCanteraEligible
+                      ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
+                      : 'bg-[#111117] border-white/[0.08] text-zinc-400'
+                  }`}
+                >
+                  Sub-21 / Cantera ({quickFilterCounts.cantera})
                 </button>
                 <button
                   type="button"
@@ -1184,7 +1263,7 @@ export function DtTransfersTab({
                       : 'bg-[#111117] border-white/[0.08] text-zinc-400'
                   }`}
                 >
-                  Sel. UFRO
+                  Sel. UFRO ({quickFilterCounts.ufro})
                 </button>
               </div>
 
@@ -1703,6 +1782,19 @@ export function DtTransfersTab({
           </div>
         );
       })()}
+
+      {compareTargetId && (
+        <DtPlayerCompareModal
+          players={state.players}
+          clubs={state.clubs}
+          userClubId={state.userClubId}
+          initialPlayerAId={compareTargetId}
+          initialPlayerBId={
+            state.players.find((pl) => pl.teamId === state.userClubId)?.id
+          }
+          onClose={() => setCompareTargetId(null)}
+        />
+      )}
     </div>
   );
 }

@@ -51,6 +51,10 @@ import {
 import { TeamCrest } from '../TeamCrest';
 import { ClubStars } from './ClubStars';
 import { EDITORIAL_EASE, SectionKicker } from '../MotionPrimitives';
+import {
+  computeCampusTrophyCabinet,
+  computeHeadToHead,
+} from '../../domain/dtCareer/campusHistory';
 
 interface DtManagementTabProps {
   state: DtCareerState;
@@ -88,6 +92,7 @@ export function DtManagementTab({
     userClub?.divisionLevel ?? 1
   );
   const [viewMode, setViewMode] = useState<CompetitionViewMode>('standings');
+  const [selectedRivalId, setSelectedRivalId] = useState<string>('');
 
   const clubMap = useMemo(
     () => new Map<string, DtClub>(state.clubs.map((c) => [c.id, c])),
@@ -1821,6 +1826,167 @@ export function DtManagementTab({
                     </div>
                   </div>
                 </div>
+
+                {/* Campus Rivalries H2H Explorer + All-Time Club Trophy Cabinet */}
+                {(() => {
+                  const otherClubs = state.clubs
+                    .filter((c) => c.id !== userClub.id)
+                    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+                  const activeRivalId =
+                    selectedRivalId && otherClubs.some((c) => c.id === selectedRivalId)
+                      ? selectedRivalId
+                      : rivalClub?.id ?? otherClubs[0]?.id ?? '';
+                  const rivalObj = otherClubs.find((c) => c.id === activeRivalId) ?? null;
+                  const h2h = activeRivalId
+                    ? computeHeadToHead(userClub.id, activeRivalId, state.matches)
+                    : null;
+                  const trophyCabinet = computeCampusTrophyCabinet(state).slice(0, 10);
+
+                  return (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="rounded-2xl bg-[#111117] border border-white/[0.08] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#a5b0ff]">
+                            Rivalidades Cara a Cara (H2H)
+                          </p>
+                          <select
+                            value={activeRivalId}
+                            onChange={(e) => setSelectedRivalId(e.target.value)}
+                            aria-label="Seleccionar rival para comparar historial"
+                            className="min-h-[30px] rounded-lg bg-[#0c0c10] border border-white/[0.12] px-2.5 text-xs text-white max-w-[200px]"
+                          >
+                            {otherClubs.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.nombre}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {h2h && (
+                          <>
+                            <div className="grid grid-cols-4 gap-2 text-center">
+                              <div className="rounded-xl bg-[#0c0c10] p-2">
+                                <p className="text-base font-mono font-bold text-white tabular-nums">
+                                  {h2h.played}
+                                </p>
+                                <p className="text-[10px] text-zinc-500">PJ</p>
+                              </div>
+                              <div className="rounded-xl bg-[#0c0c10] p-2">
+                                <p className="text-base font-mono font-bold text-emerald-400 tabular-nums">
+                                  {h2h.winsA}
+                                </p>
+                                <p className="text-[10px] text-zinc-500">Vict.</p>
+                              </div>
+                              <div className="rounded-xl bg-[#0c0c10] p-2">
+                                <p className="text-base font-mono font-bold text-zinc-300 tabular-nums">
+                                  {h2h.draws}
+                                </p>
+                                <p className="text-[10px] text-zinc-500">Emp.</p>
+                              </div>
+                              <div className="rounded-xl bg-[#0c0c10] p-2">
+                                <p className="text-base font-mono font-bold text-rose-400 tabular-nums">
+                                  {h2h.winsB}
+                                </p>
+                                <p className="text-[10px] text-zinc-500">Derr.</p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 font-mono pt-1 border-t border-white/[0.06]">
+                              <span>
+                                {userClub.sigla} {h2h.goalsA}–{h2h.goalsB} {rivalObj?.sigla ?? 'RIV'}
+                              </span>
+                              <span>{h2h.streakText}</span>
+                            </div>
+
+                            {h2h.biggestWin && (
+                              <p className="text-[11px] text-zinc-400">
+                                Mayor resultado:{' '}
+                                <strong className="text-white font-mono">
+                                  {h2h.biggestWin.scoreText}
+                                </strong>{' '}
+                                ({h2h.biggestWin.roundLabel})
+                                {h2h.classicsPlayed > 0
+                                  ? ` · ${h2h.classicsPlayed} clásico(s)`
+                                  : ''}
+                              </p>
+                            )}
+
+                            {h2h.recentMatches.length > 0 ? (
+                              <div className="space-y-1 pt-1">
+                                {h2h.recentMatches.slice(0, 4).map((m) => (
+                                  <div
+                                    key={m.id}
+                                    className="flex items-center justify-between text-[11px] rounded-lg bg-[#0c0c10] px-2.5 py-1.5"
+                                  >
+                                    <span className="text-zinc-400 truncate">{m.roundLabel}</span>
+                                    <span className="font-mono text-white tabular-nums shrink-0">
+                                      {clubMap.get(m.homeClubId)?.sigla ?? 'LOC'} {m.homeScore}–{m.awayScore}{' '}
+                                      {clubMap.get(m.awayClubId)?.sigla ?? 'VIS'}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-zinc-500">
+                                Aún no hay duelos oficiales registrados frente a este club.
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      <div className="rounded-2xl bg-[#111117] border border-white/[0.08] overflow-hidden">
+                        <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0c0c10] flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                            <Trophy className="w-3.5 h-3.5" />
+                            <span>Palmarés Histórico del Campus</span>
+                          </p>
+                          <span className="text-[10px] font-mono text-zinc-500">Top 10</span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="text-[10px] font-mono uppercase text-zinc-500 border-b border-white/[0.06]">
+                              <tr>
+                                <th className="text-left px-4 py-2">Club</th>
+                                <th className="text-center px-2 py-2">Liga</th>
+                                <th className="text-center px-2 py-2">Copa</th>
+                                <th className="text-center px-2 py-2">TOTY</th>
+                                <th className="text-right px-4 py-2">Total</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/[0.05]">
+                              {trophyCabinet.map((row) => (
+                                <tr
+                                  key={row.clubId}
+                                  className={
+                                    row.clubId === userClub.id ? 'bg-[#707ef9]/10' : ''
+                                  }
+                                >
+                                  <td className="px-4 py-2 text-zinc-200 font-medium truncate max-w-[160px]">
+                                    {row.clubName}
+                                  </td>
+                                  <td className="px-2 py-2 text-center font-mono text-zinc-300 tabular-nums">
+                                    {row.leagueTitles}
+                                  </td>
+                                  <td className="px-2 py-2 text-center font-mono text-zinc-300 tabular-nums">
+                                    {row.cupTitles}
+                                  </td>
+                                  <td className="px-2 py-2 text-center font-mono text-amber-300 tabular-nums">
+                                    {row.totyCount}
+                                  </td>
+                                  <td className="px-4 py-2 text-right font-mono font-bold text-white tabular-nums">
+                                    {row.totalTrophies}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Club All-Time Scorers & Trophy Cabinet */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

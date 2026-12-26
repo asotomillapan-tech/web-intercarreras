@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Activity,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -52,6 +53,12 @@ import {
 import { formatClp } from '../../domain/dtCareer/clubValuation';
 import { TeamCrest } from '../TeamCrest';
 import { EDITORIAL_EASE } from '../MotionPrimitives';
+import { FATIGUE_CRIT_THRESHOLD, FATIGUE_WARN_THRESHOLD } from './DtUnifiedTacticsBoard';
+import {
+  PRESEASON_OBJECTIVES,
+  PRESEASON_PLANS,
+  type PreseasonPlanId,
+} from '../../domain/dtCareer/campusHistory';
 
 interface DtCentralTabProps {
   state: DtCareerState;
@@ -76,6 +83,7 @@ interface DtCentralTabProps {
     stance: FeedReplyStance
   ) => { effectLabel?: string; error?: string };
   onSetWeeklyLoad?: (load: DtWeeklyTrainingLoad) => void;
+  onSetPreseasonPlan?: (planId: PreseasonPlanId) => void;
   onResolveDeadlineDeal?: (
     dealId: string,
     accept: boolean
@@ -98,6 +106,7 @@ export function DtCentralTab({
   onToggleCommentLike,
   onReplyNewsPost,
   onSetWeeklyLoad,
+  onSetPreseasonPlan,
   onResolveDeadlineDeal,
   onDismissDeadlineDay,
 }: DtCentralTabProps) {
@@ -140,6 +149,23 @@ export function DtCentralTab({
 
   const daysUntilNext = nextMatch ? diffDaysISO(state.currentDateISO, nextMatch.dateISO) : null;
   const isMatchday = daysUntilNext === 0 && nextMatch !== null;
+
+  const starterFatigueWarning = useMemo(() => {
+    if (!userClub) return { tired: 0, critical: 0 };
+    const starterSet = new Set(userClub.tactics.starterIds);
+    const starters = state.players.filter((p) => p.teamId === userClub.id && starterSet.has(p.id));
+    let tired = 0;
+    let critical = 0;
+    for (const p of starters) {
+      if (p.fitness < FATIGUE_CRIT_THRESHOLD) {
+        critical += 1;
+        tired += 1;
+      } else if (p.fitness < FATIGUE_WARN_THRESHOLD) {
+        tired += 1;
+      }
+    }
+    return { tired, critical };
+  }, [state.players, userClub]);
 
   const filteredNews = useMemo(() => {
     if (feedFilter === 'ALL') return state.newsFeed;
@@ -483,6 +509,26 @@ export function DtCentralTab({
               </div>
             </div>
 
+            {starterFatigueWarning.tired > 0 && (
+              <div
+                className={`rounded-xl border px-3.5 py-2 flex items-center gap-2 text-xs ${
+                  starterFatigueWarning.critical > 0
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                    : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                }`}
+              >
+                <AlertTriangle
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    starterFatigueWarning.critical > 0 ? 'text-rose-400' : 'text-amber-300'
+                  }`}
+                />
+                <span>
+                  {starterFatigueWarning.tired} titular(es) fatigado(s) (&lt;{FATIGUE_WARN_THRESHOLD}%)
+                  {starterFatigueWarning.critical > 0 ? ` · ${starterFatigueWarning.critical} en riesgo` : ''} — puedes rotarlos en Tácticas.
+                </span>
+              </div>
+            )}
+
             {/* Primary Action Buttons */}
             {isMatchday ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -762,6 +808,129 @@ export function DtCentralTab({
           )}
         </motion.div>
       )}
+
+      {/* Preseason Plan & Objectives Card */}
+      {(() => {
+        const hasPendingFriendlies = state.matches.some(
+          (m) => m.isUserMatch && !m.played && m.competition === 'AMISTOSO'
+        );
+        const friendliesDone = state.preseasonFriendliesPlayed ?? 0;
+        const showPreseason =
+          state.seasonStage === 'SEMESTRE_1' && (hasPendingFriendlies || friendliesDone < 2);
+        if (!showPreseason) return null;
+
+        const userPlayers = state.players.filter((p) => p.teamId === state.userClubId);
+        const avgSharpness = userPlayers.length
+          ? Math.round(
+              userPlayers.reduce((sum, p) => sum + (p.sharpness ?? 70), 0) / userPlayers.length
+            )
+          : 70;
+        const fatiguedStartersCount = userPlayers.filter(
+          (p) => (p.fitness ?? 100) < FATIGUE_WARN_THRESHOLD
+        ).length;
+        const selectedPlanId: PreseasonPlanId = state.preseasonPlanId ?? 'EQUILIBRADO';
+        const selectedPlan =
+          PRESEASON_PLANS.find((pl) => pl.id === selectedPlanId) ?? PRESEASON_PLANS[1];
+        const objectiveDone = (id: string) => {
+          if (id === 'SHARPNESS_80') return avgSharpness >= 78;
+          if (id === 'PLAY_FRIENDLIES') return friendliesDone >= 2;
+          if (id === 'ROTATE_SUB21') return fatiguedStartersCount === 0;
+          return false;
+        };
+
+        return (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
+            className="obsidian-card rounded-3xl p-5 space-y-4 border border-[#707ef9]/25"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#a5b0ff]">
+                  Plan de Pretemporada
+                </p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Define la intensidad física aplicada en tus amistosos antes del debut oficial.
+                </p>
+              </div>
+              <span className="text-[11px] font-mono text-zinc-300 tabular-nums">
+                Amistosos {friendliesDone}/2 · Ritmo {avgSharpness}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {PRESEASON_PLANS.map((plan) => {
+                const active = plan.id === selectedPlanId;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    onClick={() => onSetPreseasonPlan?.(plan.id)}
+                    disabled={!onSetPreseasonPlan}
+                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer disabled:cursor-default ${
+                      active
+                        ? plan.id === 'EXIGENTE'
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                          : plan.id === 'SUAVE'
+                            ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
+                            : 'bg-[#707ef9]/20 border-[#707ef9] text-white'
+                        : 'bg-[#111117] border-white/[0.08] text-zinc-300 hover:border-white/[0.2]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">{plan.label}</span>
+                      <span className="text-[10px] font-mono opacity-80">
+                        +{plan.sharpnessGain} ritmo
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 mt-1 leading-snug">{plan.tagline}</p>
+                    <p className="text-[10px] font-mono text-zinc-500 mt-1.5 tabular-nums">
+                      Físico {plan.fitnessDelta >= 0 ? `+${plan.fitnessDelta}` : plan.fitnessDelta} · Riesgo {plan.injuryRiskLabel}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl bg-[#0c0c10] border border-white/[0.06] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-mono uppercase tracking-[0.08em] text-zinc-400">
+                  Objetivos de preparación
+                </p>
+                <span className="text-[10px] font-mono text-[#c8ceff]">
+                  Intensidad: {selectedPlan.label}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                {PRESEASON_OBJECTIVES.map((obj) => {
+                  const done = objectiveDone(obj.id);
+                  return (
+                    <div
+                      key={obj.id}
+                      className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                        done
+                          ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+                          : 'bg-[#111117] border-white/[0.06] text-zinc-300'
+                      }`}
+                    >
+                      <p className="font-medium flex items-center gap-1.5">
+                        <span
+                          className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                            done ? 'bg-emerald-400' : 'bg-zinc-600'
+                          }`}
+                        />
+                        <span className="truncate">{obj.label}</span>
+                      </p>
+                      <p className="text-[10px] text-zinc-500 mt-1 leading-snug">{obj.detail}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        );
+      })()}
 
       {/* Active Player Promises Tracker */}
       {activePromises.length > 0 && (

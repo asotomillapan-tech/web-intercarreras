@@ -3,6 +3,7 @@ import { EditableNumberInput } from '../shared/EditableNumberInput';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Loader2,
   Minus,
   Plus,
@@ -111,6 +112,9 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
   const [sortMode, setSortMode] = useState<SortMode>('ovr-desc');
   const [clearOverridesOnAuto, setClearOverridesOnAuto] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [bulkScope, setBulkScope] = useState<'filtered' | 'team' | 'div' | 'all'>('filtered');
+  const [showClubTable, setShowClubTable] = useState(true);
+  const [clubSortMode, setClubSortMode] = useState<'final-desc' | 'delta-desc' | 'name-asc'>('final-desc');
 
   draftRef.current = draft;
 
@@ -304,6 +308,74 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
 
   const manualOverrideCount = Object.keys(draft.manualOverrides).length;
 
+  const clubComparisonRows = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        clubId: string;
+        nombre: string;
+        sigla: string;
+        divisionLevel: number;
+        count: number;
+        autoSum: number;
+        finalSum: number;
+        min: number;
+        max: number;
+        manualCount: number;
+      }
+    >();
+    for (const p of realDisciplinePlayers) {
+      const club = clubById.get(p.teamId);
+      if (!club) continue;
+      if (disciplineGroup === 'f7-h' && divFilter !== 'all' && String(club.divisionLevel) !== divFilter) {
+        continue;
+      }
+      const autoOvr = autoPlayerById.get(p.id)?.ovr ?? p.ovr;
+      const existing = map.get(club.id) ?? {
+        clubId: club.id,
+        nombre: club.nombre,
+        sigla: club.sigla,
+        divisionLevel: club.divisionLevel,
+        count: 0,
+        autoSum: 0,
+        finalSum: 0,
+        min: p.ovr,
+        max: p.ovr,
+        manualCount: 0,
+      };
+      existing.count += 1;
+      existing.autoSum += autoOvr;
+      existing.finalSum += p.ovr;
+      existing.min = Math.min(existing.min, p.ovr);
+      existing.max = Math.max(existing.max, p.ovr);
+      if (draft.manualOverrides[p.id]) existing.manualCount += 1;
+      map.set(club.id, existing);
+    }
+    const rows = Array.from(map.values()).map((r) => {
+      const autoAvg = r.count > 0 ? Math.round((r.autoSum / r.count) * 10) / 10 : 0;
+      const finalAvg = r.count > 0 ? Math.round((r.finalSum / r.count) * 10) / 10 : 0;
+      const delta = Math.round((finalAvg - autoAvg) * 10) / 10;
+      return { ...r, autoAvg, finalAvg, delta };
+    });
+    rows.sort((a, b) => {
+      if (clubSortMode === 'delta-desc') return Math.abs(b.delta) - Math.abs(a.delta) || b.finalAvg - a.finalAvg;
+      if (clubSortMode === 'name-asc') return a.nombre.localeCompare(b.nombre, 'es');
+      return b.finalAvg - a.finalAvg || a.nombre.localeCompare(b.nombre, 'es');
+    });
+    return rows;
+  }, [realDisciplinePlayers, clubById, disciplineGroup, divFilter, autoPlayerById, draft.manualOverrides, clubSortMode]);
+
+  const bulkTargetPlayers = useMemo(() => {
+    if (bulkScope === 'filtered') return filteredRows;
+    if (bulkScope === 'team' && teamFilter !== 'all') {
+      return realDisciplinePlayers.filter((p) => p.teamId === teamFilter);
+    }
+    if (bulkScope === 'div' && disciplineGroup === 'f7-h' && divFilter !== 'all') {
+      return realDisciplinePlayers.filter((p) => String(clubById.get(p.teamId)?.divisionLevel ?? 1) === divFilter);
+    }
+    return realDisciplinePlayers;
+  }, [bulkScope, filteredRows, teamFilter, divFilter, disciplineGroup, realDisciplinePlayers, clubById]);
+
   const updateDivBound = (divKey: DivKey, field: keyof OvrDivisionBounds, rawVal: string) => {
     const parsed = Number(rawVal);
     if (!rawVal.trim() || !Number.isFinite(parsed)) return;
@@ -463,6 +535,52 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
       return { ...prev, manualOverrides: nextOverrides };
     });
     setBanner(null);
+  };
+
+  const handleBulkAdjustOvr = (delta: number) => {
+    if (bulkTargetPlayers.length === 0 || delta === 0) return;
+    updateDraft((prev) => {
+      const nextOverrides = { ...prev.manualOverrides };
+      for (const p of bulkTargetPlayers) {
+        const existing = nextOverrides[p.id];
+        const baseOvr = existing?.ovr ?? p.ovr;
+        const clampedOvr = Math.max(40, Math.min(99, Math.round(baseOvr + delta)));
+        nextOverrides[p.id] = {
+          ovr: clampedOvr,
+          ...(existing?.potential !== undefined
+            ? { potential: Math.max(clampedOvr, existing.potential) }
+            : {}),
+          ...(existing?.age !== undefined ? { age: existing.age } : {}),
+        };
+      }
+      return { ...prev, manualOverrides: nextOverrides };
+    });
+    setBanner({
+      kind: 'ok',
+      text: `Ajuste masivo de ${delta > 0 ? `+${delta}` : delta} OVR aplicado a ${bulkTargetPlayers.length} jugador(es) en vista previa. Pulsa "Guardar OVR*" para confirmar.`,
+    });
+  };
+
+  const handleBulkResetScope = () => {
+    if (bulkTargetPlayers.length === 0) return;
+    let removed = 0;
+    updateDraft((prev) => {
+      const nextOverrides = { ...prev.manualOverrides };
+      for (const p of bulkTargetPlayers) {
+        if (nextOverrides[p.id]) {
+          delete nextOverrides[p.id];
+          removed += 1;
+        }
+      }
+      return { ...prev, manualOverrides: nextOverrides };
+    });
+    setBanner({
+      kind: 'ok',
+      text:
+        removed > 0
+          ? `Se revirtieron ${removed} ajuste(s) manual(es) en el grupo seleccionado. Guarda para aplicar.`
+          : 'No había ajustes manuales en el grupo seleccionado.',
+    });
   };
 
   const handleClearAllOverrides = () => {
@@ -766,6 +884,113 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
         </div>
       </div>
 
+      {/* Club Average Comparison Table (Before / After) */}
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => setShowClubTable((v) => !v)}
+            className="flex items-center gap-2 text-left cursor-pointer group"
+          >
+            <ChevronDown
+              className={`w-4 h-4 text-zinc-400 group-hover:text-white transition-transform ${
+                showClubTable ? 'rotate-180' : ''
+              }`}
+            />
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Comparativa por club (Antes / Después)
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                {clubComparisonRows.length} clubes · Haz clic en un club para filtrarlo en el editor
+              </p>
+            </div>
+          </button>
+          {showClubTable && (
+            <select
+              value={clubSortMode}
+              onChange={(e) => setClubSortMode(e.target.value as 'final-desc' | 'delta-desc' | 'name-asc')}
+              className="rounded-lg bg-[#101016] border border-white/[0.08] px-2.5 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#707ef9]"
+            >
+              <option value="final-desc">Ordenar: Promedio final</option>
+              <option value="delta-desc">Ordenar: Mayor cambio</option>
+              <option value="name-asc">Ordenar: Nombre</option>
+            </select>
+          )}
+        </div>
+        {showClubTable && (
+          <div className="overflow-x-auto max-h-[300px] overflow-y-auto">
+            <table className="w-full text-left border-collapse min-w-[600px]">
+              <thead className="sticky top-0 bg-[#101016] border-b border-white/[0.06] text-[10px] uppercase tracking-wider text-zinc-400">
+                <tr>
+                  <th className="py-2 px-4 font-semibold">Club</th>
+                  <th className="py-2 px-3 font-semibold text-center">Div.</th>
+                  <th className="py-2 px-3 font-semibold text-center">Jug.</th>
+                  <th className="py-2 px-3 font-semibold text-center">Antes (Auto)</th>
+                  <th className="py-2 px-3 font-semibold text-center">Después (Final)</th>
+                  <th className="py-2 px-3 font-semibold text-center">Δ Prom.</th>
+                  <th className="py-2 px-3 font-semibold text-center">Rango</th>
+                  <th className="py-2 px-3 font-semibold text-right">Manuales</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] text-xs">
+                {clubComparisonRows.map((row) => {
+                  const isFiltered = teamFilter === row.clubId;
+                  return (
+                    <tr
+                      key={row.clubId}
+                      onClick={() => {
+                        setTeamFilter(isFiltered ? 'all' : row.clubId);
+                        setVisibleLimit(PAGE_SIZE);
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        isFiltered ? 'bg-[#707ef9]/15' : 'hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <td className="py-2 px-4">
+                        <span className="font-medium text-white">{row.nombre}</span>
+                        <span className="ml-1.5 text-[10px] font-mono text-zinc-500">{row.sigla}</span>
+                      </td>
+                      <td className="py-2 px-3 text-center text-zinc-400 tabular-nums">
+                        {disciplineGroup === 'f7-h' ? `${row.divisionLevel}ª` : 'Única'}
+                      </td>
+                      <td className="py-2 px-3 text-center text-zinc-400 tabular-nums">{row.count}</td>
+                      <td className="py-2 px-3 text-center text-zinc-300 font-mono tabular-nums">
+                        {row.autoAvg.toFixed(1)}
+                      </td>
+                      <td className="py-2 px-3 text-center text-white font-mono font-semibold tabular-nums">
+                        {row.finalAvg.toFixed(1)}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono font-semibold tabular-nums">
+                        <span
+                          className={
+                            row.delta > 0
+                              ? 'text-emerald-400'
+                              : row.delta < 0
+                                ? 'text-rose-400'
+                                : 'text-zinc-500'
+                          }
+                        >
+                          {row.delta > 0 ? `+${row.delta.toFixed(1)}` : row.delta.toFixed(1)}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-center text-zinc-400 font-mono tabular-nums">
+                        {row.min}–{row.max}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <span className={row.manualCount > 0 ? 'text-[#c8ceff] font-semibold' : 'text-zinc-600'}>
+                          {row.manualCount}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Manual Per-Player Override Editor */}
       <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c10] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -849,7 +1074,7 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -862,6 +1087,58 @@ export function AdminOvrManager({ state, onSaveOvrConfig }: AdminOvrManagerProps
             />
             <span>Mostrar solo jugadores con ajuste manual</span>
           </label>
+        </div>
+
+        {/* Bulk OVR Action Toolbar */}
+        <div className="rounded-xl border border-white/[0.08] bg-[#101016] p-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-zinc-300">Ajuste masivo:</span>
+            <select
+              value={bulkScope}
+              onChange={(e) => setBulkScope(e.target.value as 'filtered' | 'team' | 'div' | 'all')}
+              aria-label="Alcance del ajuste masivo"
+              className="rounded-lg bg-[#0c0c10] border border-white/[0.1] px-2.5 py-1 text-[11px] text-white focus:outline-none focus:border-[#707ef9]"
+            >
+              <option value="filtered">Filtrados actuales ({filteredRows.length})</option>
+              {teamFilter !== 'all' && (
+                <option value="team">
+                  Club seleccionado ({clubById.get(teamFilter)?.sigla ?? 'Club'})
+                </option>
+              )}
+              {disciplineGroup === 'f7-h' && divFilter !== 'all' && (
+                <option value="div">División seleccionada ({divFilter}ª)</option>
+              )}
+              <option value="all">Toda la categoría ({realDisciplinePlayers.length})</option>
+            </select>
+            <span className="text-[11px] text-zinc-500 tabular-nums">
+              → {bulkTargetPlayers.length} jug.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[-5, -3, -2, -1, 1, 2, 3, 5].map((d) => (
+              <button
+                key={d}
+                type="button"
+                disabled={bulkTargetPlayers.length === 0}
+                onClick={() => handleBulkAdjustOvr(d)}
+                className={`min-w-[34px] px-2 py-1 rounded-lg border text-[11px] font-mono font-semibold tabular-nums cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  d < 0
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-200 hover:bg-rose-500/20'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200 hover:bg-emerald-500/20'
+                }`}
+              >
+                {d > 0 ? `+${d}` : d}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={bulkTargetPlayers.length === 0}
+              onClick={handleBulkResetScope}
+              className="px-2.5 py-1 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-[11px] text-zinc-300 cursor-pointer disabled:opacity-40"
+            >
+              Revertir grupo
+            </button>
+          </div>
         </div>
 
         {/* Table */}

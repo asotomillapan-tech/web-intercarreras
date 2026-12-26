@@ -15,9 +15,12 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  Scale,
   Send,
   Sparkles,
   Tag,
+  TrendingUp,
+  Trophy,
   X,
 } from 'lucide-react';
 import {
@@ -47,6 +50,7 @@ import {
 import { isEligibleForCantera, MAX_CANTERA_SIZE } from '../../domain/dtCareer/transfersAndAcademy';
 import { EDITORIAL_EASE, ModalBackdrop } from '../MotionPrimitives';
 import { ClubStars } from './ClubStars';
+import { DtPlayerCompareModal } from './DtPlayerCompareModal';
 
 function TotyCrownIcon({ year }: { year: number }) {
   return (
@@ -162,6 +166,8 @@ export function DtSquadTab({
   const [sortKey, setSortKey] = useState<SquadSortKey>('ovr');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [comparePlayerAId, setComparePlayerAId] = useState<string | undefined>(undefined);
   const [activeAction, setActiveAction] = useState<
     'menu' | 'talk' | 'promise' | 'training' | 'dorsal' | 'renew'
   >('menu');
@@ -523,6 +529,17 @@ export function DtSquadTab({
               </span>
             </motion.button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setComparePlayerAId(squad[0]?.id);
+              setCompareOpen(true);
+            }}
+            className="min-h-[40px] px-3.5 py-2 rounded-full bg-[#111117] hover:bg-white/[0.08] border border-white/[0.1] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Scale className="w-3.5 h-3.5 text-[#a5b0ff]" />
+            <span>Comparar</span>
+          </button>
           <div className="inline-flex items-center rounded-full bg-[#111117] border border-white/[0.08] p-1 gap-1">
             {(
               [
@@ -1082,7 +1099,7 @@ export function DtSquadTab({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-              className="w-full max-w-lg rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl"
+              className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-[#0c0c10] border border-white/[0.12] overflow-hidden shadow-2xl"
             >
               <div className="px-6 py-4 border-b border-white/[0.08] bg-[#111117] flex items-center justify-between gap-3">
                 <div>
@@ -1094,17 +1111,30 @@ export function DtSquadTab({
                     {selectedPlayer.career} · {selectedPlayer.age} años
                   </p>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Cerrar"
-                  onClick={() => setSelectedPlayerId(null)}
-                  className="p-1.5 text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComparePlayerAId(selectedPlayer.id);
+                      setCompareOpen(true);
+                    }}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-[#707ef9]/15 hover:bg-[#707ef9]/25 border border-[#707ef9]/35 text-[11px] font-medium text-[#c8ceff] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Scale className="w-3 h-3" />
+                    <span>Comparar</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Cerrar"
+                    onClick={() => setSelectedPlayerId(null)}
+                    className="p-1.5 text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="p-6 space-y-4">
+              <div className="p-6 space-y-4 overflow-y-auto">
                 {/* 6-Attribute Breakdown & Current Form / Fitness */}
                 {(() => {
                   const attrs = ensurePlayerAttributes(selectedPlayer);
@@ -1163,6 +1193,228 @@ export function DtSquadTab({
                           </div>
                         ))}
                       </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Season-by-season Evolution Chart & Career Table */}
+                {(() => {
+                  const currentClub = state.clubs.find((c) => c.id === selectedPlayer.teamId);
+                  const currentAvg =
+                    selectedPlayer.stats.pj > 0
+                      ? Number((selectedPlayer.stats.ratingSum / selectedPlayer.stats.pj).toFixed(1))
+                      : 0;
+                  const currentTotyYear = getReigningTotyYear(
+                    selectedPlayer,
+                    state.seasonYear,
+                    state.awardsHistory
+                  );
+                  const pastRows = (selectedPlayer.seasonHistory ?? []).filter(
+                    (h) => h.seasonYear !== state.seasonYear
+                  );
+                  const livePoint: {
+                    seasonYear: number;
+                    clubId: string;
+                    clubName: string;
+                    clubSigla: string;
+                    ovr: number;
+                    potential: number;
+                    pj: number;
+                    goalsOrPoints: number;
+                    assistsOrRebounds: number;
+                    avgRating: number;
+                    wonLeague?: boolean;
+                    wonCup?: boolean;
+                    toty?: boolean;
+                    isCurrent: boolean;
+                  } = {
+                    seasonYear: state.seasonYear,
+                    clubId: selectedPlayer.teamId,
+                    clubName: currentClub?.nombre ?? 'Tu club',
+                    clubSigla: currentClub?.sigla ?? 'CLB',
+                    ovr: selectedPlayer.ovr,
+                    potential: selectedPlayer.potential,
+                    pj: selectedPlayer.stats.pj,
+                    goalsOrPoints: selectedPlayer.stats.goalsOrPoints,
+                    assistsOrRebounds: selectedPlayer.stats.assistsOrRebounds,
+                    avgRating: currentAvg,
+                    toty: currentTotyYear !== null,
+                    isCurrent: true,
+                  };
+                  const timeline = [
+                    ...pastRows.map((r) => ({ ...r, isCurrent: false })),
+                    livePoint,
+                  ].sort((a, b) => a.seasonYear - b.seasonYear);
+
+                  const ovrVals = timeline.flatMap((t) => [t.ovr, t.potential]);
+                  const minY = Math.max(40, Math.min(...ovrVals) - 4);
+                  const maxY = Math.min(99, Math.max(...ovrVals) + 4);
+                  const spanY = Math.max(6, maxY - minY);
+                  const chartW = 320;
+                  const chartH = 74;
+                  const padX = 22;
+                  const padY = 12;
+                  const xAt = (idx: number) =>
+                    timeline.length === 1
+                      ? chartW / 2
+                      : padX + (idx / (timeline.length - 1)) * (chartW - padX * 2);
+                  const yAt = (val: number) =>
+                    padY + ((maxY - val) / spanY) * (chartH - padY * 2);
+                  const ovrPolyline = timeline
+                    .map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.ovr).toFixed(1)}`)
+                    .join(' ');
+                  const potPolyline = timeline
+                    .map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.potential).toFixed(1)}`)
+                    .join(' ');
+                  const totalGoals = timeline.reduce((s, t) => s + t.goalsOrPoints, 0);
+                  const totalAssists = timeline.reduce((s, t) => s + t.assistsOrRebounds, 0);
+                  const totalPj = timeline.reduce((s, t) => s + t.pj, 0);
+                  const deltaOvr =
+                    timeline.length > 1
+                      ? timeline[timeline.length - 1].ovr - timeline[0].ovr
+                      : 0;
+
+                  return (
+                    <div className="rounded-xl bg-[#111117] border border-white/[0.08] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                          <TrendingUp className="w-3.5 h-3.5 text-[#a5b0ff]" />
+                          Evolución e historial
+                        </span>
+                        <span className="font-mono text-zinc-400 tabular-nums">
+                          {totalPj} PJ · {totalGoals} G · {totalAssists} A
+                          {timeline.length > 1 && (
+                            <span
+                              className={`ml-1.5 font-semibold ${
+                                deltaOvr > 0
+                                  ? 'text-emerald-400'
+                                  : deltaOvr < 0
+                                    ? 'text-rose-400'
+                                    : 'text-zinc-400'
+                              }`}
+                            >
+                              ({deltaOvr > 0 ? `+${deltaOvr}` : deltaOvr} OVR)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+
+                      <svg
+                        viewBox={`0 0 ${chartW} ${chartH}`}
+                        className="w-full h-[78px] rounded-lg bg-[#08080c] border border-white/[0.06]"
+                      >
+                        {/* Horizontal grid lines */}
+                        <line x1={padX} y1={padY} x2={chartW - padX} y2={padY} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+                        <line x1={padX} y1={chartH / 2} x2={chartW - padX} y2={chartH / 2} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+                        <line x1={padX} y1={chartH - padY} x2={chartW - padX} y2={chartH - padY} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+                        {timeline.length > 1 && (
+                          <>
+                            <polyline
+                              fill="none"
+                              stroke="rgba(200,206,255,0.35)"
+                              strokeWidth="1.25"
+                              strokeDasharray="3 3"
+                              points={potPolyline}
+                            />
+                            <polyline
+                              fill="none"
+                              stroke="#707ef9"
+                              strokeWidth="2.2"
+                              points={ovrPolyline}
+                            />
+                          </>
+                        )}
+                        {timeline.map((t, i) => (
+                          <g key={t.seasonYear}>
+                            <circle cx={xAt(i)} cy={yAt(t.potential)} r="2.2" fill="#c8ceff" fillOpacity="0.45" />
+                            <circle cx={xAt(i)} cy={yAt(t.ovr)} r="3.6" fill="#707ef9" stroke="#ffffff" strokeWidth="1" />
+                            <text
+                              x={xAt(i)}
+                              y={Math.max(9, yAt(t.ovr) - 6)}
+                              textAnchor="middle"
+                              fill="#e4e7ff"
+                              fontSize="8.5"
+                              fontFamily="monospace"
+                              fontWeight="600"
+                            >
+                              {t.ovr}
+                            </text>
+                            <text
+                              x={xAt(i)}
+                              y={chartH - 2}
+                              textAnchor="middle"
+                              fill="#71717a"
+                              fontSize="7.5"
+                              fontFamily="monospace"
+                            >
+                              {t.seasonYear}
+                            </text>
+                          </g>
+                        ))}
+                      </svg>
+
+                      <div className="overflow-x-auto rounded-lg border border-white/[0.06]">
+                        <table className="w-full text-[10px] font-mono tabular-nums text-left">
+                          <thead className="bg-[#08080c] text-zinc-500 uppercase">
+                            <tr>
+                              <th className="py-1 px-2">Año</th>
+                              <th className="py-1 px-2">Club</th>
+                              <th className="py-1 px-2 text-center">OVR</th>
+                              <th className="py-1 px-2 text-center">PJ</th>
+                              <th className="py-1 px-2 text-center">G</th>
+                              <th className="py-1 px-2 text-center">A</th>
+                              <th className="py-1 px-2 text-center">Nota</th>
+                              <th className="py-1 px-2 text-right">Hitos</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/[0.05] text-zinc-300">
+                            {timeline.map((row) => (
+                              <tr
+                                key={row.seasonYear}
+                                className={row.isCurrent ? 'bg-[#707ef9]/[0.08]' : ''}
+                              >
+                                <td className="py-1 px-2 text-white">
+                                  {row.seasonYear}
+                                  {row.isCurrent ? '*' : ''}
+                                </td>
+                                <td className="py-1 px-2 truncate max-w-[78px]">{row.clubSigla}</td>
+                                <td className="py-1 px-2 text-center text-[#c8ceff] font-semibold">
+                                  {row.ovr}
+                                </td>
+                                <td className="py-1 px-2 text-center">{row.pj}</td>
+                                <td className="py-1 px-2 text-center">{row.goalsOrPoints}</td>
+                                <td className="py-1 px-2 text-center">{row.assistsOrRebounds}</td>
+                                <td className="py-1 px-2 text-center">
+                                  {row.pj > 0 ? row.avgRating.toFixed(1) : '—'}
+                                </td>
+                                <td className="py-1 px-2 text-right">
+                                  <span className="inline-flex items-center justify-end gap-1">
+                                    {row.wonLeague && (
+                                      <span title="Campeón de Liga" className="text-amber-300 inline-flex items-center">
+                                        <Trophy className="w-3 h-3" />
+                                      </span>
+                                    )}
+                                    {row.wonCup && (
+                                      <span title="Campeón de Copa" className="text-sky-300 font-sans text-[9px] font-semibold">
+                                        C
+                                      </span>
+                                    )}
+                                    {row.toty && <TotyCrownIcon year={row.seasonYear} />}
+                                    {!row.wonLeague && !row.wonCup && !row.toty && (
+                                      <span className="text-zinc-600">—</span>
+                                    )}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {timeline.length === 1 && (
+                        <p className="text-[10px] text-zinc-500">
+                          * Temporada en curso. Cada cierre de año quedará guardado aquí para seguir su curva.
+                        </p>
+                      )}
                     </div>
                   );
                 })()}
@@ -1951,6 +2203,16 @@ export function DtSquadTab({
           </ModalBackdrop>
         )}
       </AnimatePresence>
+
+      {compareOpen && (
+        <DtPlayerCompareModal
+          players={state.players}
+          clubs={state.clubs}
+          userClubId={state.userClubId}
+          initialPlayerAId={comparePlayerAId}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -1911,3 +1911,143 @@ export function resolvePlayerInstruction(
   );
   return catalog.find((opt) => opt.id === fallbackId) ?? catalog.find((opt) => opt.category === expectedCat) ?? catalog[0];
 }
+
+export interface DecodedTacticalCode {
+  formation: string;
+  buildUpStyle: DtBuildUpStyleId;
+  defensiveApproach: DtDefensiveApproachId;
+  mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
+  playStyleId?: string;
+}
+
+const BUILD_UP_CODE_MAP: Record<DtBuildUpStyleId, string> = {
+  SHORT_PASSING: 'SP',
+  BALANCED: 'BA',
+  COUNTER_VERTICAL: 'CV',
+  DIRECT_LONG: 'DL',
+  WIDE_OVERLOAD: 'WO',
+};
+
+const DEFENSE_CODE_MAP: Record<DtDefensiveApproachId, string> = {
+  HIGH_BLOCK: 'HB',
+  MID_BLOCK: 'MB',
+  LOW_BLOCK: 'LB',
+  COUNTER_PRESS: 'CP',
+};
+
+const MENTALITY_CODE_MAP: Record<'Defensiva' | 'Equilibrada' | 'Ofensiva', string> = {
+  Defensiva: 'D',
+  Equilibrada: 'E',
+  Ofensiva: 'O',
+};
+
+const VALID_PLAY_STYLE_CODES: Record<string, string> = {
+  TIKI_TAKA: 'TT',
+  POSSESSION_CONTROL: 'PC',
+  GEGENPRESS: 'GP',
+  BALANCED_CONTROL: 'BC',
+  WING_PLAY: 'WP',
+  DIRECT_VERTICAL: 'DV',
+  LOW_BLOCK: 'LB',
+  COUNTER_ATTACK: 'CA',
+};
+
+function computeTacticalChecksum(payload: string): string {
+  const alphabet = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let h = 2166136261;
+  for (let i = 0; i < payload.length; i += 1) {
+    h ^= payload.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const v = Math.abs(h);
+  return `${alphabet[v % alphabet.length]}${alphabet[Math.floor(v / alphabet.length) % alphabet.length]}`;
+}
+
+export function encodeTacticalCode(
+  clubSigla: string,
+  tactics: {
+    formation: string;
+    buildUpStyle?: DtBuildUpStyleId;
+    defensiveApproach?: DtDefensiveApproachId;
+    mentality: 'Defensiva' | 'Equilibrada' | 'Ofensiva';
+    playStyleId?: string;
+  }
+): string {
+  const sigla = (clubSigla || 'NFC').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'NFC';
+  const formToken = tactics.formation.trim().replace(/\s+/g, '_').replace(/&/g, 'AND');
+  const buToken = BUILD_UP_CODE_MAP[tactics.buildUpStyle ?? 'BALANCED'] ?? 'BA';
+  const defToken = DEFENSE_CODE_MAP[tactics.defensiveApproach ?? 'MID_BLOCK'] ?? 'MB';
+  const mentToken = MENTALITY_CODE_MAP[tactics.mentality] ?? 'E';
+  const styleToken = VALID_PLAY_STYLE_CODES[tactics.playStyleId ?? 'BALANCED_CONTROL'] ?? 'BC';
+  const body = `NFC1-${sigla}-${formToken}-${buToken}-${defToken}-${mentToken}-${styleToken}`;
+  return `${body}-${computeTacticalChecksum(body)}`;
+}
+
+export function decodeTacticalCode(
+  rawCode: string,
+  allowedFormations?: string[]
+): { ok: true; data: DecodedTacticalCode } | { ok: false; error: string } {
+  const cleaned = rawCode.trim().toUpperCase().replace(/\s+/g, '');
+  if (!cleaned) {
+    return { ok: false, error: 'Pega un código táctico válido.' };
+  }
+  const parts = cleaned.split('-');
+  if (parts.length < 8 || parts[0] !== 'NFC1') {
+    return { ok: false, error: 'Formato inválido. Ejemplo: NFC1-ING-1-2-3-1-BA-MB-E-BC-XX' };
+  }
+  const checksum = parts[parts.length - 1];
+  const styleToken = parts[parts.length - 2];
+  const mentToken = parts[parts.length - 3];
+  const defToken = parts[parts.length - 4];
+  const buToken = parts[parts.length - 5];
+  const formParts = parts.slice(2, parts.length - 5);
+  const body = parts.slice(0, parts.length - 1).join('-');
+
+  if (computeTacticalChecksum(body) !== checksum) {
+    return { ok: false, error: 'Código alterado o incompleto (verificación fallida).' };
+  }
+
+  const rawFormation = formParts.join('-').replace(/_/g, ' ').replace(/AND/g, '&');
+  const candidates = new Map<string, string>();
+  for (const key of Object.keys(FORMATION_SLOTS)) {
+    candidates.set(key.toUpperCase(), key);
+  }
+  for (const f of allowedFormations ?? []) {
+    candidates.set(f.toUpperCase(), f);
+  }
+  const resolvedFormation = candidates.get(rawFormation.toUpperCase());
+  if (!resolvedFormation) {
+    return { ok: false, error: `Formación no reconocida: ${rawFormation}.` };
+  }
+  if (
+    allowedFormations &&
+    allowedFormations.length > 0 &&
+    !allowedFormations.some((f) => f.toUpperCase() === resolvedFormation.toUpperCase())
+  ) {
+    return {
+      ok: false,
+      error: `La formación ${resolvedFormation} no corresponde a esta disciplina.`,
+    };
+  }
+
+  const buEntry = Object.entries(BUILD_UP_CODE_MAP).find(([, v]) => v === buToken);
+  const defEntry = Object.entries(DEFENSE_CODE_MAP).find(([, v]) => v === defToken);
+  const mentEntry = Object.entries(MENTALITY_CODE_MAP).find(([, v]) => v === mentToken);
+  const styleEntry = Object.entries(VALID_PLAY_STYLE_CODES).find(([, v]) => v === styleToken);
+
+  if (!buEntry || !defEntry || !mentEntry) {
+    return { ok: false, error: 'Parámetros tácticos no válidos en el código.' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      formation: resolvedFormation,
+      buildUpStyle: buEntry[0] as DtBuildUpStyleId,
+      defensiveApproach: defEntry[0] as DtDefensiveApproachId,
+      mentality: mentEntry[0] as 'Defensiva' | 'Equilibrada' | 'Ofensiva',
+      playStyleId: styleEntry?.[0],
+    },
+  };
+}
+

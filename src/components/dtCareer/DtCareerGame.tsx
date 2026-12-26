@@ -1458,6 +1458,9 @@ export function DtCareerGame({
               onSetWeeklyLoad={(load) =>
                 updateCareer((prev) => setWeeklyTrainingLoad(prev, load))
               }
+              onSetPreseasonPlan={(planId) =>
+                updateCareer((prev) => ({ ...prev, preseasonPlanId: planId }))
+              }
               onResolveDeadlineDeal={(dealId, accept) => {
                 let out: { message?: string; error?: string } = {};
                 updateCareer((prev) => {
